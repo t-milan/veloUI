@@ -218,7 +218,7 @@ void benchStartup(const char* fontPath, bool startupOnly) {
     report("SDL_CreateWindow", elapsedMs(t) * 1e6);
 
     t = Clock::now();
-    SDL_Renderer* vsyncRenderer = SDL_CreateRenderer(window, nullptr);
+    SDL_Renderer* vsyncRenderer = velo::App::createGpuRenderer(window);
     SDL_SetRenderVSync(vsyncRenderer, 1);
     std::string label = std::string("SDL_CreateRenderer (") + SDL_GetRendererName(vsyncRenderer) + ", vsync)";
     report(label.c_str(), elapsedMs(t) * 1e6);
@@ -250,7 +250,7 @@ void benchStartup(const char* fontPath, bool startupOnly) {
     benchRendering(vsyncRenderer, font, captionFont, true);
     SDL_DestroyRenderer(vsyncRenderer);
 
-    SDL_Renderer* renderer = SDL_CreateRenderer(window, nullptr);
+    SDL_Renderer* renderer = velo::App::createGpuRenderer(window);
     benchRendering(renderer, font, captionFont, false);
     SDL_DestroyRenderer(renderer);
 

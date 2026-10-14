@@ -36,6 +36,15 @@ const char* App::defaultFontPath() {
 #endif
 }
 
+SDL_Renderer* App::createGpuRenderer(SDL_Window* window) {
+    SDL_Renderer* renderer = nullptr;
+#if defined(_WIN32)
+    if (!SDL_GetHint(SDL_HINT_RENDER_DRIVER)) renderer = SDL_CreateRenderer(window, "direct3d");
+#endif
+    if (!renderer) renderer = SDL_CreateRenderer(window, nullptr); // SDL's choice, or SDL_RENDER_DRIVER
+    return renderer;
+}
+
 // Event-driven SDL application loop
 int App::run(const char* fontPath) {
     if (!fontPath) fontPath = defaultFontPath();
@@ -71,12 +80,12 @@ int App::run(const char* fontPath) {
     }
     SDL_SetWindowPosition(window_, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
 
-    // SDL's best GPU renderer with vsync, falling back to software for very old PCs,
-    // unless the markup asks for software. SDL_RENDER_DRIVER, if set, overrides both.
+    // A GPU renderer with vsync, falling back to software for very old PCs, unless
+    // the markup asks for software. SDL_RENDER_DRIVER, if set, overrides both.
     const bool driverOverride = SDL_GetHint(SDL_HINT_RENDER_DRIVER) != nullptr;
     SDL_Renderer* renderer    = nullptr;
     if (driverOverride || doc_.renderer == RenderBackend::Hardware) {
-        renderer = SDL_CreateRenderer(window_, nullptr); // Honors SDL_RENDER_DRIVER
+        renderer = createGpuRenderer(window_);
         if (renderer) SDL_SetRenderVSync(renderer, 1);
     }
     if (!renderer) {

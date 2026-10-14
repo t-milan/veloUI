@@ -51,6 +51,13 @@ public:
     // A system TTF font that exists on a stock install of the current platform
     static const char* defaultFontPath();
 
+    // The GPU renderer for renderer="hardware", without vsync; null if none can
+    // be created. SDL_RENDER_DRIVER, if set, picks the driver. Otherwise Windows
+    // uses Direct3D 9, which creates as fast as SDL's default Direct3D 11 but
+    // needs ~20 MB less memory, falling back to SDL's choice elsewhere and if
+    // Direct3D 9 is unavailable.
+    static SDL_Renderer* createGpuRenderer(SDL_Window* window);
+
 private:
     void createTitleBar();
     void dispatch(const SDL_Event& event); // Input to menu, title bar and document; marks dirty

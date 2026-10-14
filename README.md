@@ -159,7 +159,7 @@ Reference numbers from a Release build on a modern desktop (Windows 11):
 | Mouse motion through the demo tree          | ~10 ns        |
 | Repaint of the demo, cached text, no present | ~3 µs        |
 | Repaint after a label text change           | ~60 µs        |
-| Renderer creation (Direct3D 11)             | ~170 ms       |
+| Renderer creation (Direct3D 9)              | ~155 ms       |
 
 Idle CPU is 0%, and moving the mouse within a widget doesn't repaint.
 
@@ -168,12 +168,13 @@ first frame is ready. The GPU renderer also accounts for most of the memory:
 
 | `<Window renderer=...>`   | Renderer creation | Private memory | Repaint, 440x262 | Repaint, 2560x1392 |
 | ------------------------- | ----------------- | -------------- | ---------------- | ------------------ |
-| `hardware` (Direct3D 11)  | ~170 ms           | ~57 MB         | ~0.17 ms         | ~0.18 ms           |
+| `hardware` (Direct3D 9)   | ~155 ms           | ~37 MB         | ~0.18 ms         | ~0.21 ms           |
 | `software`                | ~0.2 ms           | ~4.3 MB        | ~0.17 ms         | ~4.1 ms            |
 
-`hardware` uses SDL's default GPU renderer, Direct3D 11 on Windows. With
-`SDL_RENDER_DRIVER=direct3d`, SDL's Direct3D 9 renderer takes about as long
-to create but needs only ~37 MB. Private memory is that of the idle
+On Windows, `hardware` uses SDL's Direct3D 9 renderer. SDL's own default,
+Direct3D 11 (`SDL_RENDER_DRIVER=direct3d11`), takes about as long to create
+but needs ~57 MB. Elsewhere, and if Direct3D 9 is unavailable, `hardware`
+uses SDL's default GPU renderer. Private memory is that of the idle
 diagnostics demo. Repaint is the median time to clear, draw the demo and title
 bar, and present a visible window without vsync.
 
