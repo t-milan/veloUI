@@ -5,6 +5,7 @@
 #include <SDL.h>
 #include <SDL_ttf.h>
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -21,22 +22,76 @@ struct RenderContext {
     TTF_Font* captionFont  = nullptr; // Smaller font for window chrome; falls back to font
 };
 
+// Text metrics for the measure pass. Uses TTF_SizeUTF8 with font, unless
+// measureText is set (lets tests lay out deterministically without fonts).
+struct LayoutContext {
+    TTF_Font* font = nullptr;
+    std::function<SDL_Point(const std::string&)> measureText;
+
+    SDL_Point textSize(const std::string& text) const;
+};
+
+// Placement inside a slot that is larger than the widget's desired size.
+// Stretch fills the slot, unless the widget has an explicit size on that axis,
+// in which case it behaves like Start.
+enum class Align { Stretch, Start, Center, End };
+
+// Cell of a child inside a Grid parent (ignored by other containers)
+struct GridCell {
+    int row        = 0;
+    int column     = 0;
+    int rowSpan    = 1;
+    int columnSpan = 1;
+};
+
+// Layout runs in two passes, started by layoutTree():
+//   1. measure(): bottom-up, every widget computes its desired size
+//   2. arrange(): top-down, each parent gives every child a slot and the child
+//      positions itself in it according to its alignment, then layout() runs
+//      with the final rect so containers can arrange their own children
 class Widget {
 public:
     std::string id;
-    SDL_Rect bounds = {0, 0, 0, 0};
+    SDL_Rect bounds = {0, 0, 0, 0}; // Final rect from the last layout
+
+    int width     = 0; // Explicit size; 0 sizes the widget to its content
+    int height    = 0;
+    Align hAlign  = Align::Stretch;
+    Align vAlign  = Align::Stretch;
+    GridCell cell;
+
     virtual ~Widget() = default;
 
     // Returns true if the event caused a visual state change requiring a redraw
     virtual bool handleEvent(const SDL_Event& e);
-    virtual void layout(const SDL_Rect& available);
     virtual void render(RenderContext& ctx);
+
+    // Pass 1: computes and caches the desired size (explicit size wins over content)
+    SDL_Point measure(const LayoutContext& ctx);
+    const SDL_Point& desiredSize() const { return desired_; }
+
+    // Pass 2: sizes and positions the widget within slot according to its alignment
+    void arrange(const SDL_Rect& slot);
+
+    // Called by arrange() with the final rect. The default stacks children on
+    // top of each other, each arranged in the full rect.
+    virtual void layout(const SDL_Rect& rect);
 
     void addChild(std::unique_ptr<Widget> child);
 
 protected:
+    // Desired size of the content. Containers must measure all their children
+    // here. The default is the largest child.
+    virtual SDL_Point measureContent(const LayoutContext& ctx);
+
     std::vector<std::unique_ptr<Widget>> children;
+
+private:
+    SDL_Point desired_ = {0, 0};
 };
+
+// Runs both layout passes over a widget tree within area
+void layoutTree(Widget& root, const SDL_Rect& area, const LayoutContext& ctx);
 
 // Cached Text Helper (Prevents per-frame CPU surface allocations)
 class CachedText {

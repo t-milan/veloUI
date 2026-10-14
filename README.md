@@ -13,6 +13,9 @@ without a window.
   redraw per batch of events, not one per event.
 - **Retained widget tree.** Widgets keep their geometry and hover/press state;
   `handleEvent` returns whether a redraw is needed.
+- **Two-pass layout.** Widgets measure their desired size, then parents
+  arrange them in slots with alignment. Layout only re-runs on resize or
+  `markDirty()`, not on every hover repaint; see [Layout](#layout).
 - **Cached text.** Each `Label`/`Button` holds its rendered text as an
   `SDL_Texture` and only re-runs `TTF_RenderUTF8_Blended` when the text or
   color changes.
@@ -33,16 +36,18 @@ velo/                      the library (CMake target velo::velo)
   include/velo/
     App.h                  window + event loop host, getById<T>(), markDirty()
     Document.h             UIDocument and UIFactory (markup -> widget tree)
+    Grid.h                 Grid panel and GridLength track sizes
     Icon.h                 built-in procedurally drawn app icon
     Markup.h               XAML-lite parser
     Theme.h                colors, parseHexColor, parseInt
     TitleBar.h             custom title bar, caption buttons, window hit testing
-    Widget.h               Widget base class, CachedText
+    Widget.h               Widget base class, two-pass layout, CachedText
     Widgets.h              StackPanel, Label, Button
   src/
     PlatformChrome.cpp     Windows-specific borderless window fixes
 examples/
   diagnostics/             demo app: Model, IView, View, Presenter + Presenter tests
+  layout/                  layout showcase: Grid, horizontal StackPanel, alignment
 tests/                     headless library tests
   support/check.h          tiny test harness (shared with example tests)
 external/                  SDL2 / SDL2_ttf MinGW dev packages, fetched by CMake (git-ignored)
@@ -94,6 +99,7 @@ Only the Windows/MinGW build has been tested so far.
 ```
 build/bin/diagnostics_demo                 # uses the platform's default font
 build/bin/diagnostics_demo path/to/font.ttf
+build/bin/layout_demo
 ```
 
 The default font is `C:/Windows/Fonts/segoeui.ttf` on Windows,
@@ -108,8 +114,9 @@ ctest --test-dir build --output-on-failure
 ```
 
 - `velo_tests` covers the markup parser, color/int parsing, document building
-  and `getById` type checks, StackPanel layout, button hover/press/click
-  logic, the title bar (caption buttons, drag area, resize-edge hit testing)
+  and `getById` type checks, layout (alignment, both StackPanel orientations,
+  Grid track sizing, spans and placement, using a fake text measurer),
+  button hover/press/click logic, the title bar (caption buttons, drag area, resize-edge hit testing)
   and the built-in icon. It uses synthetic `SDL_Event`s and never opens a
   window.
 - `diagnostics_tests` drives the Presenter through a fake View. It links
@@ -127,15 +134,29 @@ ctest --test-dir build --output-on-failure
 </Window>
 ```
 
-The root must be a `Window` with a single child. Any element can have an `id`,
-which registers it for lookup with `getById<T>()`.
+The root must be a `Window` with a single child, which fills the window's
+content area (unless it has its own alignment).
 
 | Element      | Attributes (default)                                          |
 | ------------ | ------------------------------------------------------------- |
 | `Window`     | `title` ("VeloUI Application"), `width` (420), `height` (250), `bg` (`#18181B`), `chrome` (`custom`), `icon` (built-in) |
-| `StackPanel` | `padding` (24), `spacing` (14). Stacks children vertically; children without a width fill the content width. |
-| `Label`      | `text`, `color` (`#F4F4F5`). Height is fixed at 26 px.        |
+| `StackPanel` | `orientation` (`vertical` or `horizontal`), `padding` (24), `spacing` (14) |
+| `Grid`       | `rows` (`*`), `columns` (`*`), `padding` (0), `spacing` (0), `rowspacing`, `columnspacing` (both default to `spacing`) |
+| `Label`      | `text`, `color` (`#F4F4F5`). Sizes to its text, at least 26 px tall. |
 | `Button`     | `text`, `width` (150), `height` (38)                          |
+
+Every element (except `Window`) also accepts:
+
+| Attribute            | Meaning                                                |
+| -------------------- | ------------------------------------------------------ |
+| `id`                 | Registers the widget for lookup with `getById<T>()`    |
+| `width`, `height`    | Explicit size in pixels; `auto` sizes to content       |
+| `halign`             | `left`, `center` (or `centre`), `right`, `stretch` (default) |
+| `valign`             | `top`, `center` (or `centre`), `bottom`, `stretch` (default) |
+| `row`, `column`      | Cell inside a `Grid` parent (0-based, default 0)       |
+| `rowspan`, `columnspan` | Number of grid rows/columns to cover (default 1)    |
+
+Enum values such as `orientation`, `halign` and `auto` are case-insensitive.
 
 `width` and `height` are the content size: with custom chrome the window is
 32 px taller to fit the title bar. `chrome="system"` uses the operating
@@ -181,10 +202,59 @@ target_link_libraries(hello PRIVATE SDL2::SDL2main velo::velo)
 velo_copy_runtime_dlls(hello)
 ```
 
-Call `markDirty()` whenever you change widget state yourself. Redraws caused by
-input (hover, press) are tracked automatically. For anything beyond a toy,
+Call `markDirty()` whenever you change widget state yourself: it re-runs layout
+(a new label text may change its size) and repaints. Redraws caused by input
+(hover, press) are tracked automatically. For anything beyond a toy,
 put the logic in a Presenter behind a View interface, as `examples/diagnostics`
 does, so it can be tested without SDL.
+
+## Layout
+
+Layout runs in two passes over the widget tree. First every widget measures
+its desired size (labels measure their text; panels add up their children).
+Then each parent gives every child a slot, and the child places itself in
+that slot by its alignment:
+
+- `stretch` fills the slot, unless the widget has an explicit size on that
+  axis, in which case it sits at the start (left/top). That's why a `Button`
+  with its default 150x38 size stays left-aligned in a vertical stack.
+- `left`/`top`, `center`, `right`/`bottom` use the desired size and position
+  it in the slot. A widget never grows beyond its slot.
+
+**StackPanel** gives each child its desired size along the stacking direction
+and the full content size across it. In a vertical stack, `halign` positions
+children horizontally; in a horizontal stack, `valign` positions them
+vertically.
+
+**Grid** sizes each row and column from a comma-separated list:
+
+| Track  | Size                                                              |
+| ------ | ----------------------------------------------------------------- |
+| `auto` | Fits the largest child placed only in that track                  |
+| `120`  | Fixed, in pixels                                                  |
+| `*`    | Shares the space left after fixed and auto tracks; `2*` gets twice the share of `*` |
+
+A child spanning several tracks that doesn't fit grows the last `auto` track
+it covers. Cells outside the grid are clamped to the last row/column.
+
+Centering a row of buttons under a centered heading:
+
+```xml
+<Window title="Example" width="400" height="200">
+    <Grid rows="auto,*,auto" padding="24" spacing="16">
+        <Label text="Are you sure?" halign="center" />
+        <StackPanel row="2" orientation="horizontal" padding="0" spacing="12" halign="center">
+            <Button text="Yes" width="100" />
+            <Button text="No" width="100" />
+        </StackPanel>
+    </Grid>
+</Window>
+```
+
+Layout uses the font for text sizes, so it first runs inside `App::run()`.
+After changing a widget's text or size from code, call `App::markDirty()`; it
+re-runs layout before the next repaint. Repaints caused by input (hover,
+press) skip layout.
 
 ## Window chrome
 
@@ -207,10 +277,12 @@ Window management is still left to the OS, so it behaves like a native window:
 
 ## Current limitations
 
-- Widgets: `StackPanel` (vertical only), `Label` and `Button`.
+- Widgets: `StackPanel`, `Grid`, `Label` and `Button`. No margins, scrolling
+  or text wrapping yet.
 - Mouse input only; no keyboard focus or text entry.
 - One font at a fixed 16 px size.
-- Changing a widget's text doesn't repaint on its own; call `App::markDirty()`.
+- Changing a widget's text doesn't re-layout or repaint on its own; call
+  `App::markDirty()`.
 - The parser does no error reporting; malformed markup produces a partial tree.
 - Custom chrome has only been tested on Windows 11. The Windows 11 Snap
   Layouts flyout (hovering the maximize button) isn't supported.

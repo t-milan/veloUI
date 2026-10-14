@@ -7,11 +7,9 @@
 
 namespace velo {
 
+// Layout needs font metrics, so the first layout happens in run()
 App::App(std::string_view markup, const Theme& theme) : theme_(theme) {
     doc_ = UIFactory::loadFromMarkup(markup, theme_);
-    if (doc_.root) {
-        doc_.root->layout({0, 0, doc_.width, doc_.height});
-    }
 }
 
 const char* App::defaultFontPath() {
@@ -93,6 +91,7 @@ int App::run(const char* fontPath) {
     ctx.theme       = theme_;
     ctx.captionFont = captionFont;
     ctx_            = &ctx;
+    layoutCtx_.font = font;
 
     // Repaint while the user drags a window edge: Windows runs a modal loop during
     // resizing, so the main loop below doesn't get control back until release.
@@ -153,6 +152,7 @@ int App::run(const char* fontPath) {
         } while (SDL_PollEvent(&event)); // Drain queued events before rendering once
 
         if (dirty_ && running) {
+            if (layoutDirty_) relayout();
             renderFrame(ctx);
             dirty_ = false;
         }
@@ -206,8 +206,9 @@ void App::layoutWindow(int w, int h) {
         contentTop = TitleBar::kHeight;
     }
     if (doc_.root) {
-        doc_.root->layout({0, contentTop, w, h - contentTop});
+        layoutTree(*doc_.root, {0, contentTop, w, h - contentTop}, layoutCtx_);
     }
+    layoutDirty_ = false;
 }
 
 void App::relayout() {

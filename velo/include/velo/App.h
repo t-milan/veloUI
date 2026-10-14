@@ -15,7 +15,8 @@ namespace velo {
 // ============================================================================
 // Owns the UI document built from markup and runs the window. Views look up
 // widgets with getById() before run(), and call markDirty() after changing
-// widget state outside of input handling so the next loop iteration repaints.
+// widget state outside of input handling so the next loop iteration re-runs
+// layout (e.g. a longer label text) and repaints.
 //
 // With custom chrome (the default) the window is borderless and App draws its
 // own TitleBar above the document; the document keeps its declared size.
@@ -33,7 +34,7 @@ public:
     UIDocument& document() { return doc_; }
     const Theme& theme() const { return theme_; }
 
-    void markDirty() { dirty_ = true; }
+    void markDirty() { dirty_ = layoutDirty_ = true; }
 
     // Opens the window and blocks until it is closed. A null fontPath uses
     // defaultFontPath(). Returns the process exit code.
@@ -57,7 +58,9 @@ private:
     std::unique_ptr<TitleBar> titleBar_; // Only with custom chrome
     SDL_Window* window_  = nullptr;      // Valid during run()
     RenderContext* ctx_  = nullptr;      // Valid during run()
-    bool dirty_          = true;
+    LayoutContext layoutCtx_;            // Text metrics from the run() font
+    bool dirty_          = true;         // Repaint needed
+    bool layoutDirty_    = true;         // Layout needed before the next repaint
 };
 
 } // namespace velo

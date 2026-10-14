@@ -92,7 +92,7 @@ TEST_CASE(events_route_through_container_to_button) {
             </StackPanel>
         </Window>
     )xaml", velo::Theme{});
-    doc.root->layout({0, 0, 300, 200});
+    velo::layoutTree(*doc.root, {0, 0, 300, 200}, velo::LayoutContext{});
 
     int clicks = 0;
     auto* b    = doc.getById<Button>("b");

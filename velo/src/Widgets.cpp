@@ -1,24 +1,49 @@
 #include "velo/Widgets.h"
 
+#include <algorithm>
+
 namespace velo {
 
 // --- StackPanel ---
-void StackPanel::layout(const SDL_Rect& available) {
-    bounds = available;
-    int currentY = available.y + padding;
-    int contentW = available.w - (padding * 2);
+SDL_Point StackPanel::measureContent(const LayoutContext& ctx) {
+    const bool vertical = orientation == Orientation::Vertical;
+    int along = 0, across = 0;
+    for (auto& child : children) {
+        SDL_Point size = child->measure(ctx);
+        along += vertical ? size.y : size.x;
+        across = std::max(across, vertical ? size.x : size.y);
+    }
+    if (children.size() > 1) along += spacing * static_cast<int>(children.size() - 1);
+
+    return vertical ? SDL_Point{across + padding * 2, along + padding * 2}
+                    : SDL_Point{along + padding * 2, across + padding * 2};
+}
+
+void StackPanel::layout(const SDL_Rect& rect) {
+    bounds = rect;
+    const int contentW = std::max(rect.w - padding * 2, 0);
+    const int contentH = std::max(rect.h - padding * 2, 0);
+    int x = rect.x + padding;
+    int y = rect.y + padding;
 
     for (auto& child : children) {
-        int childW = child->bounds.w > 0 ? child->bounds.w : contentW;
-        int childH = child->bounds.h > 0 ? child->bounds.h : 28;
-        child->layout({available.x + padding, currentY, childW, childH});
-        currentY += childH + spacing;
+        const SDL_Point& size = child->desiredSize();
+        if (orientation == Orientation::Vertical) {
+            child->arrange({rect.x + padding, y, contentW, size.y});
+            y += size.y + spacing;
+        } else {
+            child->arrange({x, rect.y + padding, size.x, contentH});
+            x += size.x + spacing;
+        }
     }
 }
 
 // --- Label ---
-Label::Label(std::string txt, SDL_Color col) : text(std::move(txt)), color(col) {
-    bounds.h = 26;
+Label::Label(std::string txt, SDL_Color col) : text(std::move(txt)), color(col) {}
+
+SDL_Point Label::measureContent(const LayoutContext& ctx) {
+    SDL_Point size = ctx.textSize(text);
+    return {size.x, std::max(size.y, kMinHeight)};
 }
 
 void Label::render(RenderContext& ctx) {
@@ -31,8 +56,13 @@ void Label::render(RenderContext& ctx) {
 
 // --- Button ---
 Button::Button(std::string txt, int w, int h) : text(std::move(txt)) {
-    bounds.w = w;
-    bounds.h = h;
+    width  = w;
+    height = h;
+}
+
+SDL_Point Button::measureContent(const LayoutContext& ctx) {
+    SDL_Point size = ctx.textSize(text);
+    return {size.x + kPaddingX * 2, std::max(size.y, kMinHeight)};
 }
 
 bool Button::handleEvent(const SDL_Event& e) {

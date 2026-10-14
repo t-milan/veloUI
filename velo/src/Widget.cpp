@@ -1,6 +1,16 @@
 #include "velo/Widget.h"
 
+#include <algorithm>
+#include <utility>
+
 namespace velo {
+
+SDL_Point LayoutContext::textSize(const std::string& text) const {
+    if (measureText) return measureText(text);
+    SDL_Point size = {0, 0};
+    if (font && !text.empty()) TTF_SizeUTF8(font, text.c_str(), &size.x, &size.y);
+    return size;
+}
 
 bool Widget::handleEvent(const SDL_Event& e) {
     bool dirty = false;
@@ -10,11 +20,55 @@ bool Widget::handleEvent(const SDL_Event& e) {
     return dirty;
 }
 
-void Widget::layout(const SDL_Rect& available) {
-    bounds = available;
+SDL_Point Widget::measure(const LayoutContext& ctx) {
+    SDL_Point content = measureContent(ctx);
+    desired_          = {width > 0 ? width : content.x, height > 0 ? height : content.y};
+    return desired_;
+}
+
+SDL_Point Widget::measureContent(const LayoutContext& ctx) {
+    SDL_Point size = {0, 0};
     for (auto& child : children) {
-        child->layout(available);
+        SDL_Point childSize = child->measure(ctx);
+        size.x              = std::max(size.x, childSize.x);
+        size.y              = std::max(size.y, childSize.y);
     }
+    return size;
+}
+
+namespace {
+
+// Resolves one axis of arrange(): returns {position, size} within [start, start + available)
+std::pair<int, int> alignAxis(Align align, int explicitSize, int desired, int start, int available) {
+    available = std::max(available, 0);
+    if (align == Align::Stretch && explicitSize <= 0) return {start, available};
+
+    int size = std::min(desired, available);
+    switch (align) {
+    case Align::Center: return {start + (available - size) / 2, size};
+    case Align::End:    return {start + available - size, size};
+    default:            return {start, size};
+    }
+}
+
+} // namespace
+
+void Widget::arrange(const SDL_Rect& slot) {
+    auto [x, w] = alignAxis(hAlign, width, desired_.x, slot.x, slot.w);
+    auto [y, h] = alignAxis(vAlign, height, desired_.y, slot.y, slot.h);
+    layout({x, y, w, h});
+}
+
+void Widget::layout(const SDL_Rect& rect) {
+    bounds = rect;
+    for (auto& child : children) {
+        child->arrange(rect);
+    }
+}
+
+void layoutTree(Widget& root, const SDL_Rect& area, const LayoutContext& ctx) {
+    root.measure(ctx);
+    root.arrange(area);
 }
 
 void Widget::render(RenderContext& ctx) {

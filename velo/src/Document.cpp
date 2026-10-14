@@ -1,8 +1,49 @@
 #include "velo/Document.h"
 
+#include "velo/Grid.h"
 #include "velo/Widgets.h"
 
+#include <algorithm>
+#include <cctype>
+
 namespace velo {
+
+namespace {
+
+std::string toLower(std::string s) {
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return s;
+}
+
+// "auto" means size to content (0); missing or unparseable keeps fallback
+int parseSize(const std::string& value, int fallback) {
+    return toLower(value) == "auto" ? 0 : parseInt(value, fallback);
+}
+
+// left/top/start, center/centre, right/bottom/end, stretch (case-insensitive)
+Align parseAlign(const std::string& value, Align fallback) {
+    const std::string v = toLower(value);
+    if (v == "left" || v == "top" || v == "start") return Align::Start;
+    if (v == "center" || v == "centre") return Align::Center;
+    if (v == "right" || v == "bottom" || v == "end") return Align::End;
+    if (v == "stretch") return Align::Stretch;
+    return fallback;
+}
+
+// Attributes every element supports: size, alignment and grid cell
+void applyCommonAttributes(Widget& widget, const MarkupNode& node) {
+    widget.width  = parseSize(node.attr("width"), widget.width);
+    widget.height = parseSize(node.attr("height"), widget.height);
+    widget.hAlign = parseAlign(node.attr("halign"), widget.hAlign);
+    widget.vAlign = parseAlign(node.attr("valign"), widget.vAlign);
+
+    widget.cell.row        = parseInt(node.attr("row"), 0);
+    widget.cell.column     = parseInt(node.attr("column"), 0);
+    widget.cell.rowSpan    = parseInt(node.attr("rowspan"), 1);
+    widget.cell.columnSpan = parseInt(node.attr("columnspan"), 1);
+}
+
+} // namespace
 
 UIDocument UIFactory::loadFromMarkup(std::string_view markup, const Theme& theme) {
     UIDocument doc;
@@ -27,21 +68,32 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
     std::unique_ptr<Widget> widget;
 
     if (node.tag == "StackPanel") {
-        auto panel     = std::make_unique<StackPanel>();
-        panel->padding = parseInt(node.attr("padding"), 24);
-        panel->spacing = parseInt(node.attr("spacing"), 14);
-        widget         = std::move(panel);
+        auto panel         = std::make_unique<StackPanel>();
+        panel->orientation = toLower(node.attr("orientation")) == "horizontal"
+                                 ? StackPanel::Orientation::Horizontal
+                                 : StackPanel::Orientation::Vertical;
+        panel->padding     = parseInt(node.attr("padding"), 24);
+        panel->spacing     = parseInt(node.attr("spacing"), 14);
+        widget             = std::move(panel);
+    } else if (node.tag == "Grid") {
+        auto grid           = std::make_unique<Grid>();
+        grid->rows          = parseGridLengths(node.attr("rows"));
+        grid->columns       = parseGridLengths(node.attr("columns"));
+        grid->padding       = parseInt(node.attr("padding"), 0);
+        int spacing         = parseInt(node.attr("spacing"), 0);
+        grid->rowSpacing    = parseInt(node.attr("rowspacing"), spacing);
+        grid->columnSpacing = parseInt(node.attr("columnspacing"), spacing);
+        widget              = std::move(grid);
     } else if (node.tag == "Label") {
         SDL_Color col = parseHexColor(node.attr("color"), theme.textPrimary);
         widget        = std::make_unique<Label>(node.attr("text"), col);
     } else if (node.tag == "Button") {
-        int w  = parseInt(node.attr("width"), 150);
-        int h  = parseInt(node.attr("height"), 38);
-        widget = std::make_unique<Button>(node.attr("text"), w, h);
+        widget = std::make_unique<Button>(node.attr("text"), 150, 38); // Default size; attributes override
     } else {
         widget = std::make_unique<Widget>();
     }
 
+    applyCommonAttributes(*widget, node);
     widget->id = node.attr("id");
     if (!widget->id.empty()) {
         doc.idRegistry[widget->id] = widget.get();

@@ -62,14 +62,14 @@ TEST_CASE(button_defaults_when_size_omitted) {
     auto* button = doc.getById<Button>("b");
     CHECK(button != nullptr);
     if (button) {
-        CHECK_EQ(button->bounds.w, 150);
-        CHECK_EQ(button->bounds.h, 38);
+        CHECK_EQ(button->width, 150);
+        CHECK_EQ(button->height, 38);
     }
 }
 
 TEST_CASE(stack_panel_lays_out_children_vertically) {
     auto doc = UIFactory::loadFromMarkup(kMarkup, velo::Theme{});
-    doc.root->layout({0, 0, 440, 230});
+    velo::layoutTree(*doc.root, {0, 0, 440, 230}, velo::LayoutContext{});
 
     // padding 28, spacing 16, label height 26, content width 440 - 2*28 = 384
     CHECK(sameRect(doc.getById<Label>("lblTitle")->bounds, 28, 28, 384, 26));
