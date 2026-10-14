@@ -1,7 +1,9 @@
 // Keyboard focus: Tab order, click to focus, focus rings, keyboard activation
-// of buttons and how keys are routed between the focused widget, the menu bar
-// and Window::onKeyDown. Uses real windows on SDL's offscreen video driver.
+// of buttons, default and cancel buttons, and how keys are routed between the
+// focused widget, the menu bar and Window::onKeyDown. Uses real windows on
+// SDL's offscreen video driver.
 #include <velo/Application.h>
+#include <velo/MessageBox.h>
 #include <velo/Widgets.h>
 
 #include <check.h>
@@ -341,4 +343,71 @@ TEST_CASE(focus_alt_space_is_left_to_the_menu_bar) {
     f.app.processEvents();
     CHECK_EQ(clicks, 0);
     CHECK(!menuCaptures(window)); // Alt with another key isn't a tap
+}
+
+TEST_CASE(focus_enter_and_esc_click_the_default_and_cancel_buttons) {
+    AppFixture f;
+    Window& window = f.app.createWindow(R"(
+        <Window title="Dialog-like" width="400" height="300">
+            <StackPanel>
+                <Button id="other" text="Other" />
+                <Button id="ok" text="OK" default="true" />
+                <Button id="cancel" text="Cancel" cancel="true" />
+            </StackPanel>
+        </Window>)");
+    int other = 0, ok = 0, cancel = 0, keys = 0;
+    countClicks(window, "other", other);
+    countClicks(window, "ok", ok);
+    countClicks(window, "cancel", cancel);
+    countKeys(window, keys);
+    CHECK(window.getById<Button>("ok")->isDefault);
+    CHECK(window.getById<Button>("cancel")->isCancel);
+
+    tap(window, SDLK_RETURN); // Nothing focused
+    tap(window, SDLK_ESCAPE);
+    f.app.processEvents();
+    CHECK_EQ(ok, 1);
+    CHECK_EQ(cancel, 1);
+
+    // A focused button takes Enter itself; Esc still cancels
+    window.setFocus(byId(window, "other"));
+    tap(window, SDLK_RETURN);
+    tap(window, SDLK_ESCAPE);
+    f.app.processEvents();
+    CHECK_EQ(other, 1);
+    CHECK_EQ(ok, 1);
+    CHECK_EQ(cancel, 2);
+
+    // With modifiers, Enter is someone else's
+    window.setFocus(nullptr);
+    tap(window, SDLK_RETURN, SDL_KMOD_LCTRL);
+    f.app.processEvents();
+    CHECK_EQ(ok, 1);
+    CHECK_EQ(keys, 1);
+}
+
+TEST_CASE(focus_enter_and_esc_reach_on_key_down_without_such_buttons) {
+    AppFixture f;
+    Window& window = f.app.createWindow(kForm);
+    int keys       = 0;
+    countKeys(window, keys);
+    tap(window, SDLK_RETURN);
+    tap(window, SDLK_ESCAPE);
+    f.app.processEvents();
+    CHECK_EQ(keys, 2);
+}
+
+TEST_CASE(focus_message_box_tab_then_enter_picks_the_focused_button) {
+    AppFixture f;
+    Window& window = f.app.createWindow(kForm);
+    int result     = -2;
+    Window& box    = velo::showMessageBox(window, "Question", "Save?", {"Save", "Discard", "Cancel"},
+                                          [&result](int button) { result = button; });
+    CHECK(box.focusedWidget() == byId(box, "button0"));
+    CHECK(box.getById<Button>("button0")->isDefault);
+    tap(box, SDLK_TAB);
+    tap(box, SDLK_RETURN);
+    f.app.processEvents();
+    CHECK_EQ(result, 1);
+    CHECK(!window.hasDialog());
 }

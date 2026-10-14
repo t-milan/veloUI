@@ -3,6 +3,7 @@
 #include "PlatformChrome.h"
 #include "velo/Application.h"
 #include "velo/Icon.h"
+#include "velo/Widgets.h"
 
 #include <algorithm>
 #include <iostream>
@@ -44,6 +45,17 @@ Widget* focusableAt(Widget& widget, int x, int y) {
         if (Widget* hit = focusableAt(**it, x, y)) return hit;
     }
     return widget.acceptsFocus() ? &widget : nullptr;
+}
+
+// The first button marked as cancel button (or else default button), in markup order
+Button* findButton(Widget& widget, bool cancel) {
+    if (auto* button = dynamic_cast<Button*>(&widget)) {
+        if (cancel ? button->isCancel : button->isDefault) return button;
+    }
+    for (const auto& child : widget.getChildren()) {
+        if (Button* found = findButton(*child, cancel)) return found;
+    }
+    return nullptr;
 }
 
 } // namespace
@@ -439,6 +451,17 @@ void Window::dispatchKey(const SDL_Event& event) {
 
     const bool plainOrShift = !(key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI));
     if (key.key == SDLK_TAB && plainOrShift && moveFocus((key.mod & SDL_KMOD_SHIFT) != 0)) return;
+
+    // Enter and Esc click the default and cancel buttons, as in native dialogs
+    const bool enter  = key.key == SDLK_RETURN || key.key == SDLK_KP_ENTER;
+    const bool escape = key.key == SDLK_ESCAPE;
+    if ((enter || escape) && plainOrShift && !(key.mod & SDL_KMOD_SHIFT) && doc_.root) {
+        if (Button* button = findButton(*doc_.root, escape)) {
+            if (!key.repeat) button->click();
+            dirty_ = true;
+            return;
+        }
+    }
     if (onKeyDown) onKeyDown(key);
 }
 

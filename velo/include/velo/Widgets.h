@@ -54,6 +54,8 @@ private:
 class Button : public Widget {
 public:
     std::function<void()> onClick;
+    bool isDefault = false; // Enter clicks it unless the focused widget uses Enter; drawn with a stronger border
+    bool isCancel  = false; // Esc clicks it unless something else uses Esc
 
     Button(std::string txt, int w, int h);
 

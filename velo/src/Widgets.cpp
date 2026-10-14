@@ -131,16 +131,17 @@ void Button::render(RenderContext& ctx) {
     SDL_SetRenderDrawColor(ctx.renderer, bg.r, bg.g, bg.b, bg.a);
     fillRect(ctx.renderer, body);
 
-    // Crisp 1px border highlight
-    SDL_SetRenderDrawColor(ctx.renderer, ctx.theme.btnBorder.r, ctx.theme.btnBorder.g,
-                           ctx.theme.btnBorder.b, ctx.theme.btnBorder.a);
+    // Crisp 1px border highlight; 2px and stronger on the default button
+    const SDL_Color& border = isDefault ? ctx.theme.defaultBorder : ctx.theme.btnBorder;
+    SDL_SetRenderDrawColor(ctx.renderer, border.r, border.g, border.b, border.a);
     drawRect(ctx.renderer, body);
+    if (isDefault) drawRect(ctx.renderer, {body.x + 1, body.y + 1, body.w - 2, body.h - 2});
 
-    // Focus ring inside the body, so it never overlaps neighbouring widgets
+    // Focus ring inside the body, clear of the default border and of neighbouring widgets
     if (isFocused() && ctx.focusVisible) {
         const SDL_Color& ring = ctx.theme.focusRing;
         SDL_SetRenderDrawColor(ctx.renderer, ring.r, ring.g, ring.b, ring.a);
-        drawRect(ctx.renderer, {body.x + 2, body.y + 2, body.w - 4, body.h - 4});
+        drawRect(ctx.renderer, {body.x + 3, body.y + 3, body.w - 6, body.h - 6});
     }
 
     // Centered cached label

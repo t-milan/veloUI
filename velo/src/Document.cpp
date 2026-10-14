@@ -116,7 +116,10 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
         SDL_Color col = parseHexColor(node.attr("color"), theme.textPrimary);
         widget        = std::make_unique<Label>(node.attr("text"), col);
     } else if (node.tag == "Button") {
-        widget = std::make_unique<Button>(node.attr("text"), 150, 38); // Default size; attributes override
+        auto button       = std::make_unique<Button>(node.attr("text"), 150, 38); // Default size; attributes override
+        button->isDefault = parseBool(node.attr("default"), false);
+        button->isCancel  = parseBool(node.attr("cancel"), false);
+        widget            = std::move(button);
     } else {
         widget = std::make_unique<Widget>();
     }

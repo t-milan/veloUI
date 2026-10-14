@@ -35,6 +35,9 @@ without a window.
 - **Windows and dialogs.** Any number of windows, modal dialogs and message
   boxes in VeloUI's style. Dialogs never block the event loop: results arrive
   in callbacks; see [Windows and dialogs](#windows-and-dialogs).
+- **Keyboard focus.** Tab and Shift+Tab move between buttons, Space and Enter
+  press them, and Enter and Esc reach a dialog's default and cancel buttons;
+  see [Keyboard focus](#keyboard-focus).
 
 ## Project layout
 
@@ -50,17 +53,18 @@ velo/                      the library (CMake target velo::velo)
     MessageBox.h           showMessageBox(): modal message box with buttons
     Theme.h                colors, parseHexColor, parseInt
     TitleBar.h             custom title bar, caption buttons, window hit testing
-    Widget.h               Widget base class, two-pass layout, CachedText
+    Widget.h               Widget base class, two-pass layout, keyboard focus hooks, CachedText
     Widgets.h              StackPanel, Label, Button
-    Window.h               a window or dialog: getById<T>(), markDirty(), openDialog(), close()
+    Window.h               a window or dialog: getById<T>(), markDirty(), openDialog(), close(), focus
   src/
     PlatformChrome.cpp     Windows-specific borderless window fixes
 examples/
   diagnostics/             demo app: Model, IView, View, Presenter + Presenter tests
-  layout/                  layout showcase: Grid, horizontal StackPanel, alignment, menu bar, message boxes
+  layout/                  layout showcase: Grid, horizontal StackPanel, alignment, menu bar, message boxes, focus
 bench/                     velo_bench micro-benchmarks (opt-in)
 tests/                     headless library tests
   support/check.h          tiny test harness (shared with example tests)
+  support/sdl_events.h     offscreen app fixture and synthetic SDL input for window tests
 external/                  SDL3 / SDL3_ttf MinGW dev packages, fetched by CMake (git-ignored)
 ```
 
@@ -134,8 +138,10 @@ ctest --test-dir build --output-on-failure
   Grid track sizing, spans and placement, using a fake text measurer),
   button hover/press/click logic, the title bar (caption buttons, drag area, resize-edge hit testing),
   the menu bar (markup, shortcut parsing, dropdown layout, mouse and keyboard navigation),
-  the built-in icon, and windows and dialogs (event routing, modality, closing
-  and quitting, message boxes, sizing to content). It uses synthetic
+  the built-in icon, windows and dialogs (event routing, modality, closing
+  and quitting, message boxes, sizing to content), and keyboard focus (Tab
+  order, click to focus, button keys, default and cancel buttons, key routing
+  with a menu bar). It uses synthetic
   `SDL_Event`s; the window tests run SDL's offscreen "dummy" video driver, so
   nothing appears on screen.
 - `diagnostics_tests` drives the Presenter through a fake View. It links
@@ -211,7 +217,7 @@ one `Menu` (see [Menus](#menus)), before or after the content.
 | `StackPanel` | `orientation` (`vertical` or `horizontal`), `padding` (24), `spacing` (14) |
 | `Grid`       | `rows` (`*`), `columns` (`*`), `padding` (0), `spacing` (0), `rowspacing`, `columnspacing` (both default to `spacing`) |
 | `Label`      | `text`, `color` (`#F4F4F5`). Sizes to its text, at least 26 px tall. |
-| `Button`     | `text`, `width` (150), `height` (38)                          |
+| `Button`     | `text`, `width` (150), `height` (38), `default` (`false`), `cancel` (`false`) |
 | `Menu`       | Menu bar; contains top-level `MenuItem`s                      |
 | `MenuItem`   | `header`, `shortcut`, `enabled` (`true`), `checkable` (`false`), `checked` (`false`) |
 | `Separator`  | Line between items of a dropdown                              |
@@ -227,6 +233,7 @@ Every element (except `Window`) also accepts:
 | `valign`             | `top`, `center` (or `centre`), `bottom`, `stretch` (default) |
 | `row`, `column`      | Cell inside a `Grid` parent (0-based, default 0)       |
 | `rowspan`, `columnspan` | Number of grid rows/columns to cover (default 1)    |
+| `tabstop`            | `false` leaves a focusable widget out of the Tab order |
 
 Enum values such as `orientation`, `halign` and `auto` are case-insensitive.
 
@@ -441,8 +448,9 @@ dialog.getById<velo::Button>("ok")->onClick = [&dialog] { /* apply */ dialog.clo
 dialog.onClosed = [&] { /* runs however the dialog closed */ };
 ```
 
-`showMessageBox()` builds a sized-to-fit message box in VeloUI's style. Enter
-picks the first button, Esc and the close button dismiss it (-1):
+`showMessageBox()` builds a sized-to-fit message box in VeloUI's style. The
+first button is the default and starts focused, so Enter picks it unless Tab
+moved the focus to another button; Esc and the close button dismiss it (-1):
 
 ```cpp
 velo::showMessageBox(window, "Unsaved changes", "Save before closing?", {"Save", "Discard", "Cancel"},
@@ -460,10 +468,48 @@ Closing:
   loop, so it's safe to close a window from its own button.
 - The application quits once its last top-level window has closed.
 
-`onKeyDown` receives key presses the menu bar doesn't use, until VeloUI has
-keyboard focus. `setTitle()` renames a window. `Application::processEvents()`
+`onKeyDown` receives the key presses that nothing else used (see
+[Keyboard focus](#keyboard-focus)). `setTitle()` renames a window. `Application::processEvents()`
 handles the queued events once, without waiting, for driving VeloUI from
 another loop or tests.
+
+## Keyboard focus
+
+Each window has at most one focused widget, which gets key presses first.
+Buttons take focus; labels and panels don't.
+
+- **Tab** and **Shift+Tab** move through the tab stops in markup order (not
+  by position on screen), wrapping around. `tabstop="false"` leaves a widget
+  out; it can still be focused by clicking it.
+- **Clicking** a widget that takes focus focuses it. Clicking anything else
+  leaves the focus where it was.
+- **Focus rings** appear once the keyboard moves focus and disappear when a
+  click focuses a widget, as on Windows. A widget isn't `isFocused()` while
+  its window is inactive; the window remembers it and restores it.
+- **Dialogs** start on their first tab stop; top-level windows start with
+  nothing focused.
+- **Buttons**: Space presses the focused button and clicks it on release
+  (moving the focus away first cancels), Enter clicks it at once.
+- **Default and cancel buttons**: Enter clicks the `default="true"` button,
+  unless the focused widget uses Enter itself (a focused button clicks
+  itself instead). Esc clicks the `cancel="true"` button. The default button
+  has a stronger border.
+
+A key press goes to the first of these that uses it:
+
+1. An open menu, or the menu bar when it has keyboard focus
+2. The focused widget. This comes before menu shortcuts, so a widget keeps
+   keys it uses (a future text box keeps `Del` even if an Edit menu declares
+   it). Left Alt always goes to the menu bar.
+3. Menu shortcuts, Alt and F10
+4. Tab and Shift+Tab
+5. Enter and Esc for the default and cancel buttons
+6. `Window::onKeyDown`
+
+From code, `focusedWidget()` returns the focused widget, `setFocus(widget)`
+focuses one (or clears the focus with `nullptr`), and `moveFocus()` does what
+Tab does. Custom widgets take focus by overriding `acceptsFocus()` and
+`handleKey()`, which returns whether the widget used the key.
 
 ## Window chrome
 
@@ -491,8 +537,9 @@ Window management is still left to the OS, so it behaves like a native window:
 
 - Widgets: `StackPanel`, `Grid`, `Label` and `Button`. No margins, scrolling
   or text wrapping yet.
-- Keyboard input reaches only the menu bar and `Window::onKeyDown`; widgets
-  have no keyboard focus or text entry.
+- No text entry yet: only buttons take keyboard focus. Arrow keys don't
+  move between buttons, the Tab order can't be changed, and widgets can't
+  be disabled.
 - Message box lines don't wrap; break long messages with `\n`.
 - Menus can't nest (no submenus), and top-level menus must contain items.
   A dropdown taller than the screen doesn't scroll.

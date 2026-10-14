@@ -53,8 +53,9 @@ Window& showMessageBox(Window& parent, const std::string& title, const std::stri
     row->spacing     = 8;
     row->hAlign      = Align::End;
     for (size_t i = 0; i < labels.size(); ++i) {
-        auto button      = std::make_unique<Button>(labels[i], 0, kButtonHeight);
-        button->minWidth = kButtonMinimum;
+        auto button       = std::make_unique<Button>(labels[i], 0, kButtonHeight);
+        button->minWidth  = kButtonMinimum;
+        button->isDefault = i == 0; // Enter picks it; the dialog also starts with it focused
         button->id       = "button" + std::to_string(i);
         doc.idRegistry[button->id] = button.get();
         row->addChild(std::move(button));
@@ -72,12 +73,8 @@ Window& showMessageBox(Window& parent, const std::string& title, const std::stri
             box.close();
         };
     }
-    box.onKeyDown = [&box, result](const SDL_KeyboardEvent& key) {
-        if (key.key == SDLK_RETURN || key.key == SDLK_KP_ENTER) {
-            *result = 0;
-            box.close();
-            return true;
-        }
+    // Esc dismisses without picking a button (-1), so there is no cancel button
+    box.onKeyDown = [&box](const SDL_KeyboardEvent& key) {
         if (key.key == SDLK_ESCAPE) {
             box.close();
             return true;

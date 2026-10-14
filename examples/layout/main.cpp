@@ -1,5 +1,5 @@
-// Layout showcase: Grid, horizontal StackPanel and alignment, plus a menu bar
-// and message boxes
+// Layout showcase: Grid, horizontal StackPanel and alignment, plus a menu bar,
+// message boxes and keyboard focus (Tab, and Enter for the default button)
 #include <velo/Application.h>
 #include <velo/Menu.h>
 #include <velo/MessageBox.h>
@@ -42,7 +42,7 @@ int main(int argc, char* argv[]) {
                 <Label id="lblStatus" row="2" text="Not refreshed yet" color="#A1A1AA" halign="center" />
 
                 <StackPanel row="3" orientation="horizontal" padding="0" spacing="12" halign="center">
-                    <Button id="btnRefresh" text="Refresh" width="120" height="36" />
+                    <Button id="btnRefresh" text="Refresh" width="120" height="36" default="true" />
                     <Button id="btnClose" text="Close" width="120" height="36" />
                 </StackPanel>
             </Grid>
