@@ -29,6 +29,9 @@ without a window.
 - **Custom window chrome.** Windows are borderless with a title bar drawn by
   VeloUI (icon, title, minimize/maximize/close) that still behaves natively;
   see [Window chrome](#window-chrome).
+- **Menu bar.** An optional `File`/`Edit`/`Help` style menu bar with dropdowns,
+  access keys, shortcuts and native keyboard and mouse behavior; see
+  [Menus](#menus).
 
 ## Project layout
 
@@ -40,6 +43,7 @@ velo/                      the library (CMake target velo::velo)
     Grid.h                 Grid panel and GridLength track sizes
     Icon.h                 built-in procedurally drawn app icon
     Markup.h               XAML-lite parser
+    Menu.h                 MenuBar, MenuItem and keyboard Shortcut parsing
     Theme.h                colors, parseHexColor, parseInt
     TitleBar.h             custom title bar, caption buttons, window hit testing
     Widget.h               Widget base class, two-pass layout, CachedText
@@ -48,7 +52,7 @@ velo/                      the library (CMake target velo::velo)
     PlatformChrome.cpp     Windows-specific borderless window fixes
 examples/
   diagnostics/             demo app: Model, IView, View, Presenter + Presenter tests
-  layout/                  layout showcase: Grid, horizontal StackPanel, alignment
+  layout/                  layout showcase: Grid, horizontal StackPanel, alignment, menu bar
 bench/                     velo_bench micro-benchmarks (opt-in)
 tests/                     headless library tests
   support/check.h          tiny test harness (shared with example tests)
@@ -123,7 +127,8 @@ ctest --test-dir build --output-on-failure
 - `velo_tests` covers the markup parser, color/int parsing, document building
   and `getById` type checks, layout (alignment, both StackPanel orientations,
   Grid track sizing, spans and placement, using a fake text measurer),
-  button hover/press/click logic, the title bar (caption buttons, drag area, resize-edge hit testing)
+  button hover/press/click logic, the title bar (caption buttons, drag area, resize-edge hit testing),
+  the menu bar (markup, shortcut parsing, dropdown layout, mouse and keyboard navigation)
   and the built-in icon. It uses synthetic `SDL_Event`s and never opens a
   window.
 - `diagnostics_tests` drives the Presenter through a fake View. It links
@@ -182,8 +187,9 @@ better to large or maximized windows.
 </Window>
 ```
 
-The root must be a `Window` with a single child, which fills the window's
-content area (unless it has its own alignment).
+The root must be a `Window` with a single content child, which fills the
+window's content area (unless it has its own alignment). It may also contain
+one `Menu` (see [Menus](#menus)), before or after the content.
 
 | Element      | Attributes (default)                                          |
 | ------------ | ------------------------------------------------------------- |
@@ -192,6 +198,9 @@ content area (unless it has its own alignment).
 | `Grid`       | `rows` (`*`), `columns` (`*`), `padding` (0), `spacing` (0), `rowspacing`, `columnspacing` (both default to `spacing`) |
 | `Label`      | `text`, `color` (`#F4F4F5`). Sizes to its text, at least 26 px tall. |
 | `Button`     | `text`, `width` (150), `height` (38)                          |
+| `Menu`       | Menu bar; contains top-level `MenuItem`s                      |
+| `MenuItem`   | `header`, `shortcut`, `enabled` (`true`), `checkable` (`false`), `checked` (`false`) |
+| `Separator`  | Line between items of a dropdown                              |
 
 Every element (except `Window`) also accepts:
 
@@ -306,6 +315,72 @@ After changing a widget's text or size from code, call `App::markDirty()`; it
 re-runs layout before the next repaint. Repaints caused by input (hover,
 press) skip layout.
 
+## Menus
+
+```xml
+<Window title="Editor" width="480" height="300">
+    <Menu>
+        <MenuItem header="_File">
+            <MenuItem id="mnuOpen" header="_Open..." shortcut="Ctrl+O" />
+            <MenuItem id="mnuSave" header="_Save" shortcut="Ctrl+S" enabled="false" />
+            <Separator />
+            <MenuItem id="mnuExit" header="E_xit" />
+        </MenuItem>
+        <MenuItem header="_View">
+            <MenuItem id="mnuWrap" header="_Word Wrap" checked="true" />
+        </MenuItem>
+        <MenuItem header="_Help">
+            <MenuItem id="mnuAbout" header="_About" shortcut="F1" />
+        </MenuItem>
+    </Menu>
+    <StackPanel>...</StackPanel>
+</Window>
+```
+
+```cpp
+app.getById<velo::MenuItem>("mnuExit")->onClick = &velo::App::quit;
+app.getById<velo::MenuItem>("mnuAbout")->onClick = [&] {
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "About", "Editor 1.0", app.window());
+};
+```
+
+The menu bar is a 28 px row between the title bar and the content (with
+`chrome="system"`, at the top of the client area). Like the title bar, it adds
+to the window's declared `height`. Dropdowns are drawn over the content.
+
+- **`header`**: an underscore marks the access key (`_File`, `E_xit`); `__` is
+  a literal underscore.
+- **`shortcut`**: shown right-aligned and active whenever no menu is open.
+  Modifiers `Ctrl`, `Shift`, `Alt` plus a single character or one of `F1`-`F24`,
+  `Enter`, `Esc`, `Space`, `Tab`, `Backspace`, `Del`, `Ins`, `Home`, `End`,
+  `PgUp`, `PgDn`, `Up`, `Down`, `Left`, `Right` (case-insensitive). A shortcut
+  must match the held modifiers exactly, so `Ctrl+S` doesn't fire on
+  `Ctrl+Shift+S`.
+- **`enabled="false"`** greys an item out and disables its shortcut; on a
+  top-level menu it disables the whole menu.
+- **`checked="true"`** (which implies `checkable`) draws a check mark;
+  activating a checkable item toggles `checked` before `onClick` runs.
+
+It behaves like a native Windows menu bar:
+
+- **Mouse.** Pressing a header opens its menu and pressing it again closes it.
+  While a menu is open, hovering another header switches to it. An item
+  activates when the button is released over it, so press-drag-release works.
+  Clicking outside, including on the title bar, only closes the menu.
+- **Keyboard.** Tap `Alt` or `F10` to focus the bar (access keys are
+  underlined), or press `Alt`+letter to open a menu directly. `Left`/`Right`
+  move between menus, `Up`/`Down`/`Home`/`End` between items (skipping
+  separators and disabled items), `Enter`/`Space` activate, a letter
+  activates the item with that access key, and `Esc` steps back out.
+- The menu closes when the window loses focus.
+
+Menu commands run after the closed menu has been repainted, so a command that
+blocks, such as a message box, never shows over a stale dropdown. Items are
+`Widget`s, so `getById<velo::MenuItem>()` finds them; after changing `enabled`,
+`checked` or a header from code, call `App::markDirty()`. `App::quit()` asks
+the event loop to exit, and `App::window()` returns the `SDL_Window` (e.g. as
+a message box parent).
+
 ## Window chrome
 
 With the default `chrome="custom"`, the window is borderless and VeloUI draws
@@ -329,7 +404,11 @@ Window management is still left to the OS, so it behaves like a native window:
 
 - Widgets: `StackPanel`, `Grid`, `Label` and `Button`. No margins, scrolling
   or text wrapping yet.
-- Mouse input only; no keyboard focus or text entry.
+- Keyboard input reaches only the menu bar; widgets have no keyboard focus or
+  text entry.
+- Menus can't nest (no submenus), and top-level menus must contain items.
+  Dropdowns are drawn inside the window, so a long menu is cut off at the
+  bottom edge of a small window.
 - One font at a fixed 16 px size.
 - Changing a widget's text doesn't re-layout or repaint on its own; call
   `App::markDirty()`.

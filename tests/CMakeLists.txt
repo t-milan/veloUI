@@ -8,6 +8,7 @@ add_executable(velo_tests
     test_document.cpp
     test_layout.cpp
     test_markup.cpp
+    test_menu.cpp
     test_titlebar.cpp
     test_widgets.cpp
 )

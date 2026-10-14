@@ -7,6 +7,20 @@
 
 namespace velo {
 
+namespace {
+
+// A mouse position outside the window, which clears the hover state of widgets
+SDL_Event pointerOutside(Uint32 windowID) {
+    SDL_Event outside{};
+    outside.type            = SDL_MOUSEMOTION;
+    outside.motion.windowID = windowID;
+    outside.motion.x        = -1;
+    outside.motion.y        = -1;
+    return outside;
+}
+
+} // namespace
+
 // Layout needs font metrics, so the first layout happens in run()
 App::App(std::string_view markup, const Theme& theme) : theme_(theme) {
     doc_ = UIFactory::loadFromMarkup(markup, theme_);
@@ -40,10 +54,11 @@ int App::run(const char* fontPath) {
         windowFlags |= SDL_WINDOW_BORDERLESS;
     }
 
-    // The document keeps its declared size; custom chrome adds the title bar above it
+    // The document keeps its declared size; custom chrome and a menu bar add their height above it
+    const int chromeHeight = (customChrome ? TitleBar::kHeight : 0) + (doc_.menu ? MenuBar::kHeight : 0);
     window_ = SDL_CreateWindow(
         doc_.title.c_str(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-        doc_.width, doc_.height + (customChrome ? TitleBar::kHeight : 0), windowFlags
+        doc_.width, doc_.height + chromeHeight, windowFlags
     );
     if (!window_) {
         std::cerr << "SDL_CreateWindow Error: " << SDL_GetError() << "\n";
@@ -85,7 +100,7 @@ int App::run(const char* fontPath) {
         createTitleBar();
         titleBar_->setIcon(icon); // Title bar takes ownership
         SDL_SetWindowHitTest(window_, &App::hitTest, this);
-        SDL_SetWindowMinimumSize(window_, TitleBar::kButtonWidth * 3 + 120, TitleBar::kHeight + 60);
+        SDL_SetWindowMinimumSize(window_, TitleBar::kButtonWidth * 3 + 120, chromeHeight + 60);
         detail::installBorderlessMaximizeFix(window_);
     } else if (icon) {
         SDL_FreeSurface(icon);
@@ -97,13 +112,19 @@ int App::run(const char* fontPath) {
     ctx.theme       = theme_;
     ctx.captionFont = captionFont;
     ctx_            = &ctx;
-    layoutCtx_.font = font;
+    layoutCtx_.font        = font;
+    layoutCtx_.captionFont = captionFont;
 
     // Repaint while the user drags a window edge: Windows runs a modal loop during
     // resizing, so the main loop below doesn't get control back until release.
     SDL_AddEventWatch(&App::liveResizeWatch, this);
 
     bool running = true;
+    auto paint   = [&]() {
+        if (layoutDirty_) layoutWindow(laidOutSize_.x, laidOutSize_.y);
+        renderFrame(ctx);
+        dirty_ = false;
+    };
 
     // Initial paint
     relayout();
@@ -139,19 +160,17 @@ int App::run(const char* fontPath) {
                         titleBar_->setActive(event.window.event == SDL_WINDOWEVENT_FOCUS_GAINED);
                         dirty_ = true;
                     }
+                    if (doc_.menu && event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+                        doc_.menu->close(); // Native menus close when the window is deactivated
+                        dirty_ = true;
+                    }
                     break;
-                case SDL_WINDOWEVENT_LEAVE: {
+                case SDL_WINDOWEVENT_LEAVE:
                     // SDL clamps the pointer's last position to the window edge when it
                     // leaves, which can leave an edge widget hovered (e.g. the close button
                     // after restoring from maximized). Tell widgets it is outside instead.
-                    SDL_Event outside{};
-                    outside.type            = SDL_MOUSEMOTION;
-                    outside.motion.windowID = event.window.windowID;
-                    outside.motion.x        = -1;
-                    outside.motion.y        = -1;
-                    dispatch(outside);
+                    dispatch(pointerOutside(event.window.windowID));
                     break;
-                }
                 default:
                     break;
                 }
@@ -160,11 +179,11 @@ int App::run(const char* fontPath) {
             }
         } while (SDL_PollEvent(&event)); // Drain queued events before rendering once
 
-        if (dirty_ && running) {
-            if (layoutDirty_) layoutWindow(laidOutSize_.x, laidOutSize_.y);
-            renderFrame(ctx);
-            dirty_ = false;
-        }
+        if (dirty_ && running) paint();
+
+        // Menu commands run once the closed menu is on screen, so a command that
+        // blocks (e.g. a message box) doesn't leave a stale dropdown behind it
+        if (doc_.menu && running && doc_.menu->runPendingCommands() && dirty_) paint();
     }
 
     SDL_DelEventWatch(&App::liveResizeWatch, this);
@@ -172,6 +191,7 @@ int App::run(const char* fontPath) {
 
     // Destroy widgets (and their cached SDL_Textures) BEFORE destroying the renderer
     titleBar_.reset();
+    doc_.menu.reset();
     doc_.root.reset();
     doc_.idRegistry.clear();
     if (captionFont) TTF_CloseFont(captionFont);
@@ -196,14 +216,31 @@ void App::createTitleBar() {
             SDL_MaximizeWindow(window);
         }
     };
-    titleBar_->onClose = []() {
-        SDL_Event quit{};
-        quit.type = SDL_QUIT;
-        SDL_PushEvent(&quit);
-    };
+    titleBar_->onClose = &App::quit;
+}
+
+void App::quit() {
+    SDL_Event quit{};
+    quit.type = SDL_QUIT;
+    SDL_PushEvent(&quit);
 }
 
 void App::dispatch(const SDL_Event& event) {
+    if (MenuBar* menu = doc_.menu.get()) {
+        // While a menu is open or has keyboard focus, input belongs to it alone,
+        // including the click outside that closes it
+        const bool captured = menu->capturesInput();
+        dirty_ |= menu->handleEvent(event);
+        if (captured) return;
+        if (menu->capturesInput()) {
+            // Just opened: nothing under the menu stays hovered or pressed
+            const SDL_Event outside = pointerOutside(SDL_GetWindowID(window_));
+            if (titleBar_) titleBar_->handleEvent(outside);
+            if (doc_.root) doc_.root->handleEvent(outside);
+            dirty_ = true;
+            return;
+        }
+    }
     if (titleBar_) dirty_ |= titleBar_->handleEvent(event);
     if (doc_.root) dirty_ |= doc_.root->handleEvent(event);
 }
@@ -213,6 +250,10 @@ void App::layoutWindow(int w, int h) {
     if (titleBar_) {
         titleBar_->layout({0, 0, w, TitleBar::kHeight});
         contentTop = TitleBar::kHeight;
+    }
+    if (doc_.menu) {
+        layoutTree(*doc_.menu, {0, contentTop, w, MenuBar::kHeight}, layoutCtx_);
+        contentTop += MenuBar::kHeight;
     }
     if (doc_.root) {
         layoutTree(*doc_.root, {0, contentTop, w, h - contentTop}, layoutCtx_);
@@ -236,13 +277,19 @@ void App::renderFrame(RenderContext& ctx) {
         doc_.root->render(ctx);
     }
     if (titleBar_) {
-        titleBar_->render(ctx); // Drawn last so content never overlaps the chrome
+        titleBar_->render(ctx); // Drawn after the content so it never overlaps the chrome
+    }
+    if (doc_.menu) {
+        doc_.menu->render(ctx); // Last: an open dropdown covers the content
     }
     SDL_RenderPresent(ctx.renderer);
 }
 
 SDL_HitTestResult SDLCALL App::hitTest(SDL_Window* window, const SDL_Point* point, void* data) {
     auto* self = static_cast<App*>(data);
+    // While a menu has the input, a click anywhere (even on the title bar or an
+    // edge) must reach it so it can close
+    if (self->doc_.menu && self->doc_.menu->capturesInput()) return SDL_HITTEST_NORMAL;
     int w, h;
     SDL_GetWindowSize(window, &w, &h);
     bool resizable = (SDL_GetWindowFlags(window) & SDL_WINDOW_MAXIMIZED) == 0;

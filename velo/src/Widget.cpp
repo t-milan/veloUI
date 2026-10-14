@@ -5,19 +5,21 @@
 
 namespace velo {
 
-SDL_Point LayoutContext::textSize(const std::string& text) const {
+SDL_Point LayoutContext::textSize(const std::string& text, TTF_Font* withFont) const {
     if (measureText) return measureText(text);
+    if (!withFont) withFont = font;
     SDL_Point size = {0, 0};
-    if (font && !text.empty()) TTF_SizeUTF8(font, text.c_str(), &size.x, &size.y);
+    if (withFont && !text.empty()) TTF_SizeUTF8(withFont, text.c_str(), &size.x, &size.y);
     return size;
 }
 
-SDL_Point TextMeasureCache::measure(const LayoutContext& ctx, const std::string& text) {
+SDL_Point TextMeasureCache::measure(const LayoutContext& ctx, const std::string& text, TTF_Font* font) {
     if (ctx.measureText) return ctx.measureText(text);
-    if (!valid_ || font_ != ctx.font || text_ != text) {
-        size_  = ctx.textSize(text);
+    if (!font) font = ctx.font;
+    if (!valid_ || font_ != font || text_ != text) {
+        size_  = ctx.textSize(text, font);
         text_  = text;
-        font_  = ctx.font;
+        font_  = font;
         valid_ = true;
     }
     return size_;

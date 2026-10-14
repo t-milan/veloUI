@@ -25,10 +25,13 @@ struct RenderContext {
 // Text metrics for the measure pass. Uses TTF_SizeUTF8 with font, unless
 // measureText is set (lets tests lay out deterministically without fonts).
 struct LayoutContext {
-    TTF_Font* font = nullptr;
+    TTF_Font* font        = nullptr;
+    TTF_Font* captionFont = nullptr; // Smaller font for window chrome and menus; falls back to font
     std::function<SDL_Point(const std::string&)> measureText;
 
-    SDL_Point textSize(const std::string& text) const;
+    // A null withFont uses font
+    SDL_Point textSize(const std::string& text, TTF_Font* withFont = nullptr) const;
+    TTF_Font* chromeFont() const { return captionFont ? captionFont : font; }
 };
 
 // Remembers the size of the last measured string, so layout passes (e.g. on
@@ -36,7 +39,8 @@ struct LayoutContext {
 // from a custom LayoutContext::measureText are not cached.
 class TextMeasureCache {
 public:
-    SDL_Point measure(const LayoutContext& ctx, const std::string& text);
+    // A null font uses ctx.font
+    SDL_Point measure(const LayoutContext& ctx, const std::string& text, TTF_Font* font = nullptr);
 
 private:
     std::string text_;

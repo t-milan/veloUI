@@ -30,6 +30,21 @@ Align parseAlign(const std::string& value, Align fallback) {
     return fallback;
 }
 
+// "true"/"false" (case-insensitive); anything else keeps fallback
+bool parseBool(const std::string& value, bool fallback) {
+    const std::string v = toLower(value);
+    if (v == "true") return true;
+    if (v == "false") return false;
+    return fallback;
+}
+
+void registerId(Widget& widget, const MarkupNode& node, UIDocument& doc) {
+    widget.id = node.attr("id");
+    if (!widget.id.empty()) {
+        doc.idRegistry[widget.id] = &widget;
+    }
+}
+
 // Attributes every element supports: size, alignment and grid cell
 void applyCommonAttributes(Widget& widget, const MarkupNode& node) {
     widget.width  = parseSize(node.attr("width"), widget.width);
@@ -59,8 +74,13 @@ UIDocument UIFactory::loadFromMarkup(std::string_view markup, const Theme& theme
         doc.renderer     = toLower(rootNode.attr("renderer")) == "software" ? RenderBackend::Software
                                                                             : RenderBackend::Hardware;
 
-        if (!rootNode.children.empty()) {
-            doc.root = buildWidget(rootNode.children.front(), doc, theme);
+        // An optional <Menu> plus one content element, in either order
+        for (const auto& child : rootNode.children) {
+            if (child.tag == "Menu") {
+                if (!doc.menu) doc.menu = buildMenu(child, doc);
+            } else if (!doc.root) {
+                doc.root = buildWidget(child, doc, theme);
+            }
         }
     }
     return doc;
@@ -96,15 +116,42 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
     }
 
     applyCommonAttributes(*widget, node);
-    widget->id = node.attr("id");
-    if (!widget->id.empty()) {
-        doc.idRegistry[widget->id] = widget.get();
-    }
+    registerId(*widget, node, doc);
 
     for (const auto& childNode : node.children) {
         widget->addChild(buildWidget(childNode, doc, theme));
     }
     return widget;
+}
+
+std::unique_ptr<MenuBar> UIFactory::buildMenu(const MarkupNode& node, UIDocument& doc) {
+    auto bar = std::make_unique<MenuBar>();
+    registerId(*bar, node, doc);
+    for (const auto& child : node.children) {
+        if (child.tag == "MenuItem") bar->addMenu(buildMenuItem(child, doc, true));
+    }
+    return bar;
+}
+
+std::unique_ptr<MenuItem> UIFactory::buildMenuItem(const MarkupNode& node, UIDocument& doc, bool topLevel) {
+    auto item       = std::make_unique<MenuItem>(node.attr("header"));
+    item->enabled   = parseBool(node.attr("enabled"), true);
+    item->checked   = parseBool(node.attr("checked"), false);
+    item->checkable = parseBool(node.attr("checkable"), item->checked);
+    item->setShortcut(node.attr("shortcut"));
+    registerId(*item, node, doc);
+
+    // Top-level menus hold commands and separators; deeper nesting is not supported
+    if (topLevel) {
+        for (const auto& child : node.children) {
+            if (child.tag == "MenuItem") {
+                item->addItem(buildMenuItem(child, doc, false));
+            } else if (child.tag == "Separator") {
+                item->addItem(MenuItem::separator());
+            }
+        }
+    }
+    return item;
 }
 
 } // namespace velo

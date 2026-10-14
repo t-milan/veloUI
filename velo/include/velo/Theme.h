@@ -27,6 +27,16 @@ struct Theme {
     SDL_Color captionPressed    = {255, 255, 255, 14};  // Fainter overlay while pressed
     SDL_Color closeHover        = {196, 43, 28, 255};   // #C42B1C (Windows 11 close button)
     SDL_Color closePressed      = {179, 41, 28, 255};   // Close button at 90% over the dark background
+
+    // Menu bar and dropdown menus
+    SDL_Color menuBarBg        = {0, 0, 0, 0};         // Transparent: inherits the window background
+    SDL_Color menuText         = {228, 228, 231, 255}; // #E4E4E7 (Zinc 200)
+    SDL_Color menuTextDisabled = {113, 113, 122, 255}; // #71717A (Zinc 500)
+    SDL_Color menuShortcutText = {161, 161, 170, 255}; // #A1A1AA (Zinc 400)
+    SDL_Color menuHighlight    = {255, 255, 255, 24};  // White overlay on the hot header or item
+    SDL_Color menuBg           = {39, 39, 42, 255};    // #27272A (Zinc 800)
+    SDL_Color menuBorder       = {63, 63, 70, 255};    // #3F3F46 (Zinc 700)
+    SDL_Color menuSeparator    = {63, 63, 70, 255};    // #3F3F46 (Zinc 700)
 };
 
 inline SDL_Color parseHexColor(std::string_view hex, SDL_Color fallback) {

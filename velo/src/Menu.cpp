@@ -1,0 +1,595 @@
+#include "velo/Menu.h"
+
+#include <algorithm>
+#include <cctype>
+
+namespace velo {
+
+namespace {
+
+constexpr int kBarPadding       = 4;   // Before the first header
+constexpr int kHeaderPadding    = 10;  // Each side of a header's text
+constexpr int kHeaderInset      = 3;   // Top and bottom gap of the header highlight
+constexpr int kDropdownPadding  = 4;   // Above the first and below the last item
+constexpr int kItemHeight       = 28;
+constexpr int kSeparatorHeight  = 9;
+constexpr int kGutter           = 32;  // Left of the item text; holds the check mark
+constexpr int kShortcutGap      = 32;  // Minimum gap between item text and shortcut
+constexpr int kRightPadding     = 16;
+constexpr int kMinDropdownWidth = 160;
+
+std::string toLower(std::string_view s) {
+    std::string out(s);
+    std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return out;
+}
+
+std::string_view trim(std::string_view s) {
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) s.remove_prefix(1);
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.remove_suffix(1);
+    return s;
+}
+
+// name must be lowercase
+SDL_Keycode keyFromName(std::string_view name) {
+    if (name.size() == 1) return static_cast<unsigned char>(name[0]);
+
+    if (name.size() >= 2 && name[0] == 'f' &&
+        std::all_of(name.begin() + 1, name.end(), [](char c) { return std::isdigit(static_cast<unsigned char>(c)); })) {
+        int n = parseInt(name.substr(1));
+        if (n >= 1 && n <= 12) return SDLK_F1 + (n - 1);
+        if (n >= 13 && n <= 24) return SDLK_F13 + (n - 13);
+        return SDLK_UNKNOWN;
+    }
+
+    static constexpr struct {
+        std::string_view name;
+        SDL_Keycode key;
+    } kNamedKeys[] = {
+        {"enter", SDLK_RETURN},  {"return", SDLK_RETURN},   {"esc", SDLK_ESCAPE},       {"escape", SDLK_ESCAPE},
+        {"space", SDLK_SPACE},   {"tab", SDLK_TAB},         {"backspace", SDLK_BACKSPACE},
+        {"del", SDLK_DELETE},    {"delete", SDLK_DELETE},   {"ins", SDLK_INSERT},       {"insert", SDLK_INSERT},
+        {"home", SDLK_HOME},     {"end", SDLK_END},         {"pgup", SDLK_PAGEUP},      {"pageup", SDLK_PAGEUP},
+        {"pgdn", SDLK_PAGEDOWN}, {"pagedown", SDLK_PAGEDOWN}, {"up", SDLK_UP},          {"down", SDLK_DOWN},
+        {"left", SDLK_LEFT},     {"right", SDLK_RIGHT},
+    };
+    for (const auto& named : kNamedKeys) {
+        if (named.name == name) return named.key;
+    }
+    return SDLK_UNKNOWN;
+}
+
+// Letters and digits, which can be access keys; 0 for anything else
+char accessKeyOf(SDL_Keycode key) {
+    if ((key >= SDLK_a && key <= SDLK_z) || (key >= SDLK_0 && key <= SDLK_9)) return static_cast<char>(key);
+    return 0;
+}
+
+bool contains(const SDL_Rect& r, int x, int y) {
+    return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+}
+
+void fillRect(SDL_Renderer* renderer, const SDL_Rect& rect, SDL_Color color) {
+    SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a);
+    SDL_RenderFillRect(renderer, &rect);
+}
+
+} // namespace
+
+// --- Shortcut ---
+bool Shortcut::matches(const SDL_KeyboardEvent& e) const {
+    const Uint16 mod = e.keysym.mod;
+    return valid() && e.keysym.sym == key &&
+           ctrl == ((mod & KMOD_CTRL) != 0) &&
+           shift == ((mod & KMOD_SHIFT) != 0) &&
+           alt == ((mod & KMOD_ALT) != 0);
+}
+
+Shortcut parseShortcut(std::string_view text) {
+    const std::string lower = toLower(text);
+    std::string_view rest   = lower;
+    Shortcut shortcut;
+
+    for (size_t plus; (plus = rest.find('+')) != std::string_view::npos; rest.remove_prefix(plus + 1)) {
+        std::string_view modifier = trim(rest.substr(0, plus));
+        if (modifier == "ctrl" || modifier == "control") {
+            shortcut.ctrl = true;
+        } else if (modifier == "shift") {
+            shortcut.shift = true;
+        } else if (modifier == "alt") {
+            shortcut.alt = true;
+        } else {
+            return {};
+        }
+    }
+    shortcut.key = keyFromName(trim(rest));
+    return shortcut.valid() ? shortcut : Shortcut{};
+}
+
+// --- MenuItem ---
+MenuItem::MenuItem(std::string_view header) { setHeader(header); }
+
+std::unique_ptr<MenuItem> MenuItem::separator() {
+    auto item        = std::make_unique<MenuItem>("");
+    item->separator_ = true;
+    return item;
+}
+
+void MenuItem::setHeader(std::string_view header) {
+    text_.clear();
+    accessKey_   = 0;
+    accessIndex_ = -1;
+    for (size_t i = 0; i < header.size(); ++i) {
+        if (header[i] == '_' && i + 1 < header.size()) {
+            const char next = header[++i];
+            if (next == '_') {
+                text_ += '_'; // "__" is a literal underscore
+                continue;
+            }
+            // The first marker before a letter or digit sets the access key; the marker itself is hidden
+            if (accessIndex_ < 0 && std::isalnum(static_cast<unsigned char>(next))) {
+                accessIndex_ = static_cast<int>(text_.size());
+                accessKey_   = static_cast<char>(std::tolower(static_cast<unsigned char>(next)));
+            }
+            text_ += next;
+            continue;
+        }
+        text_ += header[i];
+    }
+}
+
+void MenuItem::setShortcut(std::string text) {
+    shortcut_     = parseShortcut(text);
+    shortcutText_ = std::move(text);
+}
+
+MenuItem* MenuItem::addItem(std::unique_ptr<MenuItem> item) {
+    items_.push_back(std::move(item));
+    return items_.back().get();
+}
+
+void MenuItem::activate() {
+    if (checkable) checked = !checked;
+    if (onClick) onClick();
+}
+
+// --- MenuBar ---
+MenuBar::MenuBar() { height = kHeight; }
+
+MenuItem* MenuBar::addMenu(std::unique_ptr<MenuItem> menu) {
+    menus_.push_back(std::move(menu));
+    return menus_.back().get();
+}
+
+void MenuBar::close() {
+    closeMenus();
+    altHeld_ = altTap_ = false;
+}
+
+void MenuBar::closeMenus() {
+    openIndex_ = hotIndex_ = itemIndex_ = -1;
+    focused_ = keyboardCues_ = false;
+}
+
+bool MenuBar::runPendingCommands() {
+    if (pending_.empty()) return false;
+    std::vector<MenuItem*> commands;
+    commands.swap(pending_); // Commands may queue more, e.g. by sending key events
+    for (MenuItem* item : commands) item->activate();
+    return true;
+}
+
+bool MenuBar::handleEvent(const SDL_Event& e) {
+    switch (e.type) {
+    case SDL_KEYDOWN:         return handleKeyDown(e.key);
+    case SDL_KEYUP:           return handleKeyUp(e.key);
+    case SDL_MOUSEMOTION:     return handleMouseMotion(e.motion.x, e.motion.y);
+    case SDL_MOUSEBUTTONDOWN: return handleMouseDown(e.button.x, e.button.y, e.button.button);
+    case SDL_MOUSEBUTTONUP:   return handleMouseUp(e.button.x, e.button.y, e.button.button);
+    default:                  return false;
+    }
+}
+
+bool MenuBar::handleKeyDown(const SDL_KeyboardEvent& key) {
+    const SDL_Keycode sym = key.keysym.sym;
+    const Uint16 mod      = key.keysym.mod;
+
+    if (sym == SDLK_LALT || sym == SDLK_RALT) {
+        if (key.repeat || (mod & KMOD_CTRL)) return false; // AltGr (Ctrl+Alt) types characters
+        altHeld_ = true;
+        altTap_  = !capturesInput();
+        if (capturesInput()) closeMenus(); // Alt dismisses an open menu
+        return true;                       // Access keys are underlined while Alt is held
+    }
+    altTap_ = false;
+
+    if (!capturesInput()) {
+        if (MenuItem* item = findShortcut(key)) {
+            pending_.push_back(item);
+            return false;
+        }
+        if (key.repeat) return false;
+        if (sym == SDLK_F10 && !(mod & (KMOD_CTRL | KMOD_SHIFT | KMOD_ALT))) {
+            focusBar(adjacentMenu(-1, 1));
+            return focused_;
+        }
+        if ((mod & KMOD_ALT) && !(mod & KMOD_CTRL)) {
+            const int menu = menuWithAccessKey(accessKeyOf(sym));
+            if (menu >= 0) {
+                keyboardCues_ = true;
+                open(menu, true);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // The menu owns the keyboard while it has focus
+    switch (sym) {
+    case SDLK_ESCAPE:
+        if (isOpen()) {
+            focusBar(openIndex_); // Back to the bar, with the header still highlighted
+        } else {
+            closeMenus();
+        }
+        return true;
+    case SDLK_F10:
+        closeMenus();
+        return true;
+    case SDLK_LEFT:
+    case SDLK_RIGHT: {
+        const int step = sym == SDLK_RIGHT ? 1 : -1;
+        if (isOpen()) {
+            open(adjacentMenu(openIndex_, step), true);
+        } else {
+            hotIndex_ = adjacentMenu(hotIndex_, step);
+        }
+        return true;
+    }
+    case SDLK_UP:
+    case SDLK_DOWN:
+        if (!isOpen()) open(hotIndex_, false); // Down opens on the first item, Up on the last
+        moveHighlight(sym == SDLK_DOWN ? 1 : -1);
+        return true;
+    case SDLK_HOME:
+    case SDLK_END:
+        if (isOpen()) {
+            itemIndex_ = -1;
+            moveHighlight(sym == SDLK_HOME ? 1 : -1);
+        }
+        return true;
+    case SDLK_RETURN:
+    case SDLK_KP_ENTER:
+    case SDLK_SPACE:
+        if (!isOpen()) {
+            open(hotIndex_, true);
+        } else if (itemIndex_ >= 0) {
+            choose(*openMenu()->items_[itemIndex_]);
+        }
+        return true;
+    default:
+        break;
+    }
+
+    const char accessKey = accessKeyOf(sym);
+    if (!accessKey || key.repeat || (mod & KMOD_CTRL)) return false;
+    if (!isOpen()) {
+        const int menu = menuWithAccessKey(accessKey);
+        if (menu >= 0) open(menu, true);
+        return true;
+    }
+
+    // A unique access key activates its item; a shared one cycles the highlight through them
+    const auto& items = openMenu()->items_;
+    const int count   = static_cast<int>(items.size());
+    int first = -1, matches = 0;
+    for (int step = 1; step <= count; ++step) {
+        const int i = (itemIndex_ + step + count) % count;
+        if (items[i]->selectable() && items[i]->accessKey_ == accessKey) {
+            if (first < 0) first = i;
+            ++matches;
+        }
+    }
+    if (matches == 1) {
+        choose(*items[first]);
+    } else if (matches > 1) {
+        itemIndex_ = first;
+    }
+    return true;
+}
+
+bool MenuBar::handleKeyUp(const SDL_KeyboardEvent& key) {
+    if ((key.keysym.sym != SDLK_LALT && key.keysym.sym != SDLK_RALT) || !altHeld_) return false;
+    altHeld_ = false;
+    if (altTap_) {
+        // Alt pressed and released on its own focuses the bar
+        altTap_ = false;
+        focusBar(adjacentMenu(-1, 1));
+        keyboardCues_ = focused_;
+    }
+    return true;
+}
+
+bool MenuBar::handleMouseMotion(int x, int y) {
+    const int menu = menuAt(x, y);
+    if (isOpen()) {
+        if (menu >= 0) {
+            if (menu == openIndex_ || !canOpen(menu)) return false;
+            open(menu, false); // Hovering another header switches menus
+            return true;
+        }
+        // Only selectable items highlight; leaving the dropdown clears the highlight
+        const int item = itemAt(x, y);
+        const int next = item >= 0 && openMenu()->items_[item]->selectable() ? item : -1;
+        if (next == itemIndex_) return false;
+        itemIndex_ = next;
+        return true;
+    }
+    if (focused_ && menu < 0) return false; // Keyboard focus stays when the mouse leaves the bar
+    if (menu == hotIndex_) return false;
+    hotIndex_ = menu;
+    return true;
+}
+
+bool MenuBar::handleMouseDown(int x, int y, Uint8 button) {
+    altTap_        = false;
+    const int menu = menuAt(x, y);
+    if (button == SDL_BUTTON_LEFT && menu >= 0) {
+        // Headers toggle on press, like native menus
+        if (menu == openIndex_) {
+            closeMenus();
+            hotIndex_ = menu;
+        } else {
+            open(menu, false);
+        }
+        return true;
+    }
+    if (!capturesInput()) return false;
+    if (isOpen() && contains(openMenu()->dropdown_, x, y)) return false; // Items act on release
+    closeMenus(); // A click anywhere else only dismisses the menu
+    hotIndex_ = menu;
+    return true;
+}
+
+bool MenuBar::handleMouseUp(int x, int y, Uint8 button) {
+    if (!isOpen() || button != SDL_BUTTON_LEFT) return false;
+    const int item = itemAt(x, y);
+    if (item < 0 || !openMenu()->items_[item]->selectable()) return false; // Disabled items keep the menu open
+    choose(*openMenu()->items_[item]);
+    return true;
+}
+
+bool MenuBar::canOpen(int index) const {
+    return index >= 0 && index < static_cast<int>(menus_.size()) &&
+           menus_[index]->enabled && !menus_[index]->items_.empty();
+}
+
+void MenuBar::open(int index, bool highlightFirst) {
+    if (!canOpen(index)) return;
+    openIndex_ = hotIndex_ = index;
+    itemIndex_ = -1;
+    focused_   = false;
+    if (highlightFirst) moveHighlight(1);
+}
+
+void MenuBar::focusBar(int index) {
+    if (!canOpen(index)) return;
+    openIndex_ = itemIndex_ = -1;
+    hotIndex_  = index;
+    focused_   = true;
+}
+
+void MenuBar::choose(MenuItem& item) {
+    pending_.push_back(&item);
+    closeMenus();
+}
+
+void MenuBar::moveHighlight(int step) {
+    MenuItem* menu = openMenu();
+    if (!menu) return;
+    const auto& items = menu->items_;
+    const int count   = static_cast<int>(items.size());
+    int i             = itemIndex_;
+    for (int tries = 0; tries < count; ++tries) {
+        i = i < 0 ? (step > 0 ? 0 : count - 1) : (i + step + count) % count;
+        if (items[i]->selectable()) {
+            itemIndex_ = i;
+            return;
+        }
+    }
+}
+
+int MenuBar::adjacentMenu(int from, int step) const {
+    const int count = static_cast<int>(menus_.size());
+    for (int i = 1; i <= count; ++i) {
+        const int index = ((from + step * i) % count + count) % count;
+        if (canOpen(index)) return index;
+    }
+    return from;
+}
+
+int MenuBar::menuAt(int x, int y) const {
+    if (!contains(bounds, x, y)) return -1;
+    for (size_t i = 0; i < menus_.size(); ++i) {
+        if (contains(menus_[i]->bounds, x, y)) return static_cast<int>(i);
+    }
+    return -1;
+}
+
+int MenuBar::itemAt(int x, int y) const {
+    MenuItem* menu = openMenu();
+    if (!menu || !contains(menu->dropdown_, x, y)) return -1;
+    for (size_t i = 0; i < menu->items_.size(); ++i) {
+        if (contains(menu->items_[i]->bounds, x, y)) return static_cast<int>(i);
+    }
+    return -1;
+}
+
+int MenuBar::menuWithAccessKey(char key) const {
+    if (!key) return -1;
+    for (size_t i = 0; i < menus_.size(); ++i) {
+        if (menus_[i]->accessKey_ == key && canOpen(static_cast<int>(i))) return static_cast<int>(i);
+    }
+    return -1;
+}
+
+MenuItem* MenuBar::findShortcut(const SDL_KeyboardEvent& key) const {
+    for (const auto& menu : menus_) {
+        if (!menu->enabled) continue;
+        for (const auto& item : menu->items_) {
+            if (item->selectable() && item->shortcut_.matches(key)) return item.get();
+        }
+    }
+    return nullptr;
+}
+
+SDL_Point MenuBar::measureContent(const LayoutContext& ctx) {
+    TTF_Font* font    = ctx.chromeFont();
+    auto measureLabel = [&](MenuItem& item) {
+        item.textSize_ = item.measuredText_.measure(ctx, item.text_, font);
+        if (item.accessIndex_ >= 0) {
+            item.accessX_ = item.measuredPrefix_.measure(ctx, item.text_.substr(0, item.accessIndex_), font).x;
+            item.accessW_ = item.measuredKey_.measure(ctx, item.text_.substr(item.accessIndex_, 1), font).x;
+        }
+    };
+
+    int barWidth = kBarPadding;
+    for (auto& menu : menus_) {
+        measureLabel(*menu);
+        barWidth += menu->textSize_.x + kHeaderPadding * 2;
+
+        // Dropdown size: widest text and widest shortcut, plus a 1 px border all round
+        int textW = 0, shortcutW = 0;
+        int dropdownH = kDropdownPadding * 2 + 2;
+        for (auto& item : menu->items_) {
+            if (item->separator_) {
+                dropdownH += kSeparatorHeight;
+                continue;
+            }
+            measureLabel(*item);
+            item->shortcutSize_ = item->shortcutText_.empty()
+                                      ? SDL_Point{0, 0}
+                                      : item->measuredShortcut_.measure(ctx, item->shortcutText_, font);
+            textW     = std::max(textW, item->textSize_.x);
+            shortcutW = std::max(shortcutW, item->shortcutSize_.x);
+            dropdownH += kItemHeight;
+        }
+        const int dropdownW = kGutter + textW + (shortcutW > 0 ? kShortcutGap + shortcutW : 0) + kRightPadding + 2;
+        menu->dropdown_.w   = std::max(dropdownW, kMinDropdownWidth);
+        menu->dropdown_.h   = dropdownH;
+    }
+    return {barWidth, kHeight};
+}
+
+void MenuBar::layout(const SDL_Rect& rect) {
+    bounds = rect;
+    int x  = rect.x + kBarPadding;
+    for (auto& menu : menus_) {
+        const int w  = menu->textSize_.x + kHeaderPadding * 2;
+        menu->bounds = {x, rect.y, w, rect.h};
+        x += w;
+
+        // Drops down below its header, shifted left if it would run past the right edge
+        SDL_Rect& dropdown = menu->dropdown_;
+        dropdown.x         = std::max(rect.x, std::min(menu->bounds.x, rect.x + rect.w - dropdown.w));
+        dropdown.y         = rect.y + rect.h;
+        int y              = dropdown.y + 1 + kDropdownPadding;
+        for (auto& item : menu->items_) {
+            const int h  = item->separator_ ? kSeparatorHeight : kItemHeight;
+            item->bounds = {dropdown.x + 1, y, dropdown.w - 2, h};
+            y += h;
+        }
+    }
+}
+
+void MenuBar::render(RenderContext& ctx) {
+    const Theme& theme = ctx.theme;
+    TTF_Font* font     = ctx.captionFont ? ctx.captionFont : ctx.font;
+
+    if (theme.menuBarBg.a > 0) fillRect(ctx.renderer, bounds, theme.menuBarBg);
+
+    for (size_t i = 0; i < menus_.size(); ++i) {
+        MenuItem& menu      = *menus_[i];
+        const SDL_Rect& box = menu.bounds;
+        if (static_cast<int>(i) == hotIndex_) {
+            fillRect(ctx.renderer, {box.x, box.y + kHeaderInset, box.w, box.h - kHeaderInset * 2}, theme.menuHighlight);
+        }
+        renderText(ctx, menu, box.x + kHeaderPadding, box.y + box.h / 2,
+                   menu.enabled ? theme.menuText : theme.menuTextDisabled, font);
+    }
+
+    if (MenuItem* menu = openMenu()) renderDropdown(ctx, *menu);
+}
+
+void MenuBar::renderDropdown(RenderContext& ctx, MenuItem& menu) {
+    const Theme& theme     = ctx.theme;
+    SDL_Renderer* renderer = ctx.renderer;
+    TTF_Font* font         = ctx.captionFont ? ctx.captionFont : ctx.font;
+    const SDL_Rect& box    = menu.dropdown_;
+
+    // Soft shadow: overlapping translucent rects, darkest next to the dropdown
+    for (int offset = 3; offset >= 1; --offset) {
+        fillRect(renderer, {box.x + offset, box.y + offset, box.w, box.h}, {0, 0, 0, 30});
+    }
+    fillRect(renderer, box, theme.menuBg);
+    SDL_SetRenderDrawColor(renderer, theme.menuBorder.r, theme.menuBorder.g, theme.menuBorder.b, theme.menuBorder.a);
+    SDL_RenderDrawRect(renderer, &box);
+
+    for (size_t i = 0; i < menu.items_.size(); ++i) {
+        MenuItem& item       = *menu.items_[i];
+        const SDL_Rect& slot = item.bounds;
+        const int cy         = slot.y + slot.h / 2;
+
+        if (item.separator_) {
+            const SDL_Color& line = theme.menuSeparator;
+            SDL_SetRenderDrawColor(renderer, line.r, line.g, line.b, line.a);
+            SDL_RenderDrawLine(renderer, slot.x + 8, cy, slot.x + slot.w - 9, cy);
+            continue;
+        }
+
+        if (static_cast<int>(i) == itemIndex_) {
+            fillRect(renderer, {slot.x + 3, slot.y + 1, slot.w - 6, slot.h - 2}, theme.menuHighlight);
+        }
+
+        const SDL_Color color = item.enabled ? theme.menuText : theme.menuTextDisabled;
+        if (item.checked) {
+            // Check mark centered in the gutter, drawn twice for a 2 px stroke
+            const int cx = box.x + kGutter / 2;
+            SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a);
+            for (int dy = 0; dy <= 1; ++dy) {
+                SDL_RenderDrawLine(renderer, cx - 5, cy + dy - 1, cx - 2, cy + dy + 2);
+                SDL_RenderDrawLine(renderer, cx - 2, cy + dy + 2, cx + 4, cy + dy - 4);
+            }
+        }
+
+        renderText(ctx, item, box.x + kGutter, cy, color, font);
+
+        if (!item.shortcutText_.empty()) {
+            item.shortcutCache_.update(ctx, item.shortcutText_, item.enabled ? theme.menuShortcutText : theme.menuTextDisabled, font);
+            const CachedText& text = item.shortcutCache_;
+            if (text.texture) {
+                SDL_Rect dst = {box.x + box.w - 1 - kRightPadding - text.width, cy - text.height / 2, text.width, text.height};
+                SDL_RenderCopy(renderer, text.texture, nullptr, &dst);
+            }
+        }
+    }
+}
+
+// Draws the item's text vertically centered on cy, underlining its access key when cues are on
+void MenuBar::renderText(RenderContext& ctx, MenuItem& item, int x, int cy, SDL_Color color, TTF_Font* font) {
+    item.textCache_.update(ctx, item.text_, color, font);
+    const CachedText& text = item.textCache_;
+    if (!text.texture) return;
+
+    const int top = cy - text.height / 2;
+    SDL_Rect dst  = {x, top, text.width, text.height};
+    SDL_RenderCopy(ctx.renderer, text.texture, nullptr, &dst);
+
+    if (accessKeysVisible() && item.accessIndex_ >= 0 && font) {
+        const int underlineY = top + TTF_FontAscent(font) + 2;
+        SDL_SetRenderDrawColor(ctx.renderer, color.r, color.g, color.b, color.a);
+        SDL_RenderDrawLine(ctx.renderer, x + item.accessX_, underlineY, x + item.accessX_ + item.accessW_ - 1, underlineY);
+    }
+}
+
+} // namespace velo

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "velo/Markup.h"
+#include "velo/Menu.h"
 #include "velo/Theme.h"
 #include "velo/Widget.h"
 
@@ -29,6 +30,7 @@ struct UIDocument {
     RenderBackend renderer = RenderBackend::Hardware; // renderer="hardware" or "software"
 
     std::unique_ptr<Widget> root;
+    std::unique_ptr<MenuBar> menu; // From a <Menu> element; null if the window has none
     std::unordered_map<std::string, Widget*> idRegistry;
 
     template <typename T>
@@ -44,6 +46,8 @@ public:
 
 private:
     static std::unique_ptr<Widget> buildWidget(const MarkupNode& node, UIDocument& doc, const Theme& theme);
+    static std::unique_ptr<MenuBar> buildMenu(const MarkupNode& node, UIDocument& doc);
+    static std::unique_ptr<MenuItem> buildMenuItem(const MarkupNode& node, UIDocument& doc, bool topLevel);
 };
 
 } // namespace velo

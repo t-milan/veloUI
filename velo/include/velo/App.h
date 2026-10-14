@@ -19,7 +19,8 @@ namespace velo {
 // layout (e.g. a longer label text) and repaints.
 //
 // With custom chrome (the default) the window is borderless and App draws its
-// own TitleBar above the document; the document keeps its declared size.
+// own TitleBar above the document; the document keeps its declared size. A
+// <Menu> in the markup adds a MenuBar between the title bar and the content.
 class App {
 public:
     explicit App(std::string_view markup, const Theme& theme = Theme{});
@@ -36,6 +37,12 @@ public:
 
     void markDirty() { dirty_ = layoutDirty_ = true; }
 
+    // Asks the event loop to exit, like closing the window (e.g. for File > Exit)
+    static void quit();
+
+    // The window, e.g. as the parent of a message box; valid during run()
+    SDL_Window* window() const { return window_; }
+
     // Opens the window and blocks until it is closed. A null fontPath uses
     // defaultFontPath(). Returns the process exit code.
     int run(const char* fontPath = nullptr);
@@ -45,7 +52,7 @@ public:
 
 private:
     void createTitleBar();
-    void dispatch(const SDL_Event& event); // Input to title bar and document; marks dirty
+    void dispatch(const SDL_Event& event); // Input to menu, title bar and document; marks dirty
     void layoutWindow(int w, int h);
     void relayout(); // Lays out for the current window size, unless already done
     void renderFrame(RenderContext& ctx);
