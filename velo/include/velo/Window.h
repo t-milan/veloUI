@@ -113,7 +113,10 @@ private:
     void focusAt(int x, int y);               // Focuses the widget clicked at x, y, if it accepts focus
     Widget* nextTabStop(bool backward) const;
     void setActive(bool active);              // The window gained or lost the system's focus
+    void updateTextInput();                   // SDL text input on while a focused widget wants it
     void releasePointer();                    // Nothing stays hovered or pressed, e.g. under a menu
+    Uint64 nextTick() const;                  // When the focused widget's tick() is due; 0 for never
+    void tick(Uint64 now);                    // Runs it if due
     void pointerLeft();                       // The pointer left the window or the dropdown popup
     void requestClose();
 
@@ -141,6 +144,8 @@ private:
     Widget* focus_     = nullptr; // Kept while the window is inactive, when the widget isn't isFocused()
     bool focusVisible_ = false;
     bool active_       = true;    // SDL activates windows when it shows them
+    bool textInput_    = false;   // SDL text input is on for this window
+    bool dropText_     = false;   // The last key press went to the menu: its text must not be typed
 
     // Dropdown popup (only with a menu, and unless the platform can't create one)
     SDL_Window* popup_           = nullptr;

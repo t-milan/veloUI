@@ -7,6 +7,7 @@ add_library(velo STATIC
     src/Menu.cpp
     src/MessageBox.cpp
     src/PlatformChrome.cpp
+    src/TextBox.cpp
     src/TitleBar.cpp
     src/Widget.cpp
     src/Widgets.cpp

@@ -1,0 +1,492 @@
+#include "velo/TextBox.h"
+
+#include <algorithm>
+#include <utility>
+
+namespace velo {
+
+namespace {
+
+bool isContinuation(char c) { return (static_cast<unsigned char>(c) & 0xC0) == 0x80; }
+
+size_t nextBoundary(const std::string& s, size_t i) {
+    if (i >= s.size()) return s.size();
+    for (++i; i < s.size() && isContinuation(s[i]); ++i) {}
+    return i;
+}
+
+size_t prevBoundary(const std::string& s, size_t i) {
+    if (i == 0) return 0;
+    for (--i; i > 0 && isContinuation(s[i]); --i) {}
+    return i;
+}
+
+// Moves i back to the start of the code point it is in
+size_t toBoundary(const std::string& s, size_t i) {
+    i = std::min(i, s.size());
+    while (i > 0 && i < s.size() && isContinuation(s[i])) --i;
+    return i;
+}
+
+// Word movement treats runs of spaces, of word characters (letters, digits, '_'
+// and anything non-ASCII) and of other characters (punctuation) as units
+enum class CharClass { Space, Word, Other };
+
+CharClass classOf(char c) {
+    const unsigned char u = static_cast<unsigned char>(c);
+    if (u == ' ' || u == '\t') return CharClass::Space;
+    if (u >= 0x80 || (u >= '0' && u <= '9') || (u >= 'a' && u <= 'z') || (u >= 'A' && u <= 'Z') || u == '_') {
+        return CharClass::Word;
+    }
+    return CharClass::Other;
+}
+
+// Typed or pasted text without line breaks and control characters; pasting
+// keeps only the first line, like a native single-line edit box
+std::string singleLine(std::string_view input) {
+    std::string out;
+    out.reserve(input.size());
+    for (char c : input) {
+        if (c == '\r' || c == '\n') break;
+        const unsigned char u = static_cast<unsigned char>(c);
+        if (u >= 0x20 && u != 0x7F) out += c;
+    }
+    return out;
+}
+
+// The key as on an unshifted keyboard (Shift+Z arrives as 'Z'), so shortcuts
+// follow the keyboard layout
+SDL_Keycode unshiftedKey(const SDL_KeyboardEvent& e) {
+    if (e.scancode == SDL_SCANCODE_UNKNOWN) {
+        return e.key >= 'A' && e.key <= 'Z' ? e.key + ('a' - 'A') : e.key;
+    }
+    return SDL_GetKeyFromScancode(e.scancode, SDL_KMOD_NONE, true);
+}
+
+// Keys that type a character, which then arrives as SDL_EVENT_TEXT_INPUT.
+// Keypad keys are left out: they type only with Num Lock on.
+bool typesText(SDL_Keycode key) {
+    if (key & (SDLK_SCANCODE_MASK | SDLK_EXTENDED_MASK)) return false;
+    return key >= SDLK_SPACE && key != SDLK_DELETE;
+}
+
+void setDrawColor(SDL_Renderer* renderer, const SDL_Color& c) {
+    SDL_SetRenderDrawColor(renderer, c.r, c.g, c.b, c.a);
+}
+
+} // namespace
+
+TextBox::TextBox(std::string txt) : text_(singleLine(txt)) {
+    caret_ = anchor_ = text_.size();
+}
+
+TextBox::~TextBox() {
+    if (ibeam_) {
+        if (SDL_GetCursor() == ibeam_) SDL_SetCursor(SDL_GetDefaultCursor());
+        SDL_DestroyCursor(ibeam_);
+    }
+}
+
+void TextBox::setText(std::string_view newText) {
+    text_   = singleLine(newText);
+    caret_  = anchor_ = text_.size();
+    undo_.clear();
+    redo_.clear();
+    lastEdit_ = Edit::None;
+    scrollToCaret();
+}
+
+std::string TextBox::selectedText() const {
+    return text_.substr(selectionStart(), selectionEnd() - selectionStart());
+}
+
+void TextBox::select(size_t anchor, size_t caret) {
+    anchor_   = toBoundary(text_, anchor);
+    caret_    = toBoundary(text_, caret);
+    lastEdit_ = Edit::None;
+    scrollToCaret();
+    restartBlink();
+}
+
+// --- Measuring and layout ---
+SDL_Point TextBox::measureContent(const LayoutContext& ctx) {
+    font_        = ctx.font;
+    measureText_ = ctx.measureText;
+    lineHeight_  = ctx.textSize("Ag").y;
+    return {kDefaultWidth, std::max(lineHeight_ + kPaddingY * 2, kMinHeight)};
+}
+
+void TextBox::layout(const SDL_Rect& rect) {
+    bounds = rect;
+    scrollToCaret(); // The visible width may have changed
+}
+
+int TextBox::textWidth(size_t bytes) const {
+    if (bytes == 0) return 0;
+    if (measureText_) return measureText_(text_.substr(0, bytes)).x;
+    int w = 0, h = 0;
+    if (font_) TTF_GetStringSize(font_, text_.c_str(), bytes, &w, &h);
+    return w;
+}
+
+size_t TextBox::indexAt(int x) const {
+    const int target = x - (bounds.x + kPaddingX) + scrollX_;
+    if (target <= 0 || text_.empty()) return 0;
+
+    std::vector<size_t> stops = {0};
+    for (size_t i = 0; i < text_.size();) {
+        i = nextBoundary(text_, i);
+        stops.push_back(i);
+    }
+    if (textWidth(stops.back()) <= target) return stops.back();
+
+    // The first boundary at or past target (widths only grow), then the nearer of it and the one before
+    size_t lo = 1, hi = stops.size() - 1;
+    while (lo < hi) {
+        const size_t mid = (lo + hi) / 2;
+        if (textWidth(stops[mid]) < target) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    const int before = textWidth(stops[lo - 1]);
+    const int after  = textWidth(stops[lo]);
+    return target - before < after - target ? stops[lo - 1] : stops[lo];
+}
+
+void TextBox::scrollToCaret() {
+    const int view   = std::max(bounds.w - kPaddingX * 2, 1);
+    const int caretX = textWidth(caret_);
+    if (caretX < scrollX_) {
+        scrollX_ = caretX;
+    } else if (caretX > scrollX_ + view - 1) { // The caret is 1 px wide
+        scrollX_ = caretX - view + 1;
+    }
+    // No empty space after the end of the text while some is scrolled out
+    scrollX_ = std::clamp(scrollX_, 0, std::max(textWidth(text_.size()) - view + 1, 0));
+}
+
+// --- Caret blinking ---
+void TextBox::restartBlink() {
+    blinkStart_ = SDL_GetTicks();
+    nextBlink_  = blinkStart_ + kBlinkMs;
+    caretOn_    = true;
+}
+
+Uint64 TextBox::nextTick() const {
+    return isFocused() ? nextBlink_ : 0;
+}
+
+bool TextBox::tick(Uint64 now) {
+    if (!nextBlink_ || now < nextBlink_) return false;
+    if (now - blinkStart_ >= kBlinkTimeoutMs) { // Idle: stop with the caret on
+        const bool changed = !caretOn_;
+        caretOn_   = true;
+        nextBlink_ = 0;
+        return changed;
+    }
+    caretOn_ = !caretOn_;
+    nextBlink_ += kBlinkMs;
+    if (nextBlink_ <= now) nextBlink_ = now + kBlinkMs; // After a stall, don't catch up
+    return true;
+}
+
+void TextBox::focusChanged(bool focused) {
+    dragging_ = false;
+    lastEdit_ = Edit::None;
+    if (focused) restartBlink();
+}
+
+// --- Editing ---
+void TextBox::moveCaret(size_t to, bool extend) {
+    caret_ = to;
+    if (!extend) anchor_ = to;
+    lastEdit_ = Edit::None;
+    scrollToCaret();
+    restartBlink();
+}
+
+void TextBox::replaceSelection(std::string_view replacement, Edit kind) {
+    // Typing or deleting continues the previous undo step of its kind
+    const bool merge = kind != Edit::Other && kind == lastEdit_;
+    if (!merge) {
+        undo_.push_back({text_, caret_, anchor_});
+        if (undo_.size() > kUndoLimit) undo_.erase(undo_.begin());
+    }
+    redo_.clear();
+    lastEdit_ = kind;
+
+    const size_t start = selectionStart();
+    text_.replace(start, selectionEnd() - start, replacement);
+    caret_ = anchor_ = start + replacement.size();
+}
+
+void TextBox::textEdited() {
+    scrollToCaret();
+    restartBlink();
+    if (onTextChanged) onTextChanged();
+}
+
+void TextBox::deleteBackward(bool word) {
+    const Edit kind = hasSelection() ? Edit::Other : Edit::Deleting;
+    if (kind == Edit::Deleting) {
+        if (caret_ == 0) return;
+        anchor_ = word ? wordLeft(caret_) : prevBoundary(text_, caret_);
+    }
+    replaceSelection({}, kind);
+    textEdited();
+}
+
+void TextBox::deleteForward(bool word) {
+    const Edit kind = hasSelection() ? Edit::Other : Edit::Deleting;
+    if (kind == Edit::Deleting) {
+        if (caret_ == text_.size()) return;
+        anchor_ = word ? wordRight(caret_) : nextBoundary(text_, caret_);
+    }
+    replaceSelection({}, kind);
+    textEdited();
+}
+
+void TextBox::copy() const {
+    if (hasSelection()) SDL_SetClipboardText(selectedText().c_str());
+}
+
+void TextBox::cut() {
+    if (!hasSelection()) return;
+    copy();
+    replaceSelection({}, Edit::Other);
+    textEdited();
+}
+
+void TextBox::paste() {
+    char* clipboard = SDL_GetClipboardText();
+    const std::string line = singleLine(clipboard ? clipboard : "");
+    SDL_free(clipboard);
+    if (line.empty()) return;
+    replaceSelection(line, Edit::Other);
+    textEdited();
+}
+
+void TextBox::restore(std::vector<Snapshot>& from, std::vector<Snapshot>& to) {
+    if (from.empty()) return;
+    to.push_back({text_, caret_, anchor_});
+    Snapshot& state = from.back();
+    text_   = std::move(state.text);
+    caret_  = state.caret;
+    anchor_ = state.anchor;
+    from.pop_back();
+    lastEdit_ = Edit::None;
+    textEdited();
+}
+
+void TextBox::undo() { restore(undo_, redo_); }
+void TextBox::redo() { restore(redo_, undo_); }
+
+size_t TextBox::wordLeft(size_t from) const {
+    size_t i = from;
+    while (i > 0 && classOf(text_[i - 1]) == CharClass::Space) --i;
+    if (i > 0) {
+        const CharClass run = classOf(text_[i - 1]);
+        while (i > 0 && classOf(text_[i - 1]) == run) --i;
+    }
+    return i;
+}
+
+size_t TextBox::wordRight(size_t from) const {
+    size_t i = from;
+    const size_t n = text_.size();
+    if (i < n && classOf(text_[i]) != CharClass::Space) {
+        const CharClass run = classOf(text_[i]);
+        while (i < n && classOf(text_[i]) == run) ++i;
+    }
+    while (i < n && classOf(text_[i]) == CharClass::Space) ++i;
+    return i;
+}
+
+void TextBox::selectWordAt(size_t index) {
+    if (text_.empty()) return;
+    // The character under the pointer; at the end, the last one
+    const size_t at     = index < text_.size() ? index : prevBoundary(text_, index);
+    const CharClass run = classOf(text_[at]);
+    size_t start = at, end = at;
+    while (start > 0 && classOf(text_[start - 1]) == run) --start;
+    while (end < text_.size() && classOf(text_[end]) == run) ++end;
+    select(start, end);
+}
+
+// --- Input ---
+bool TextBox::handleKey(const SDL_KeyboardEvent& key) {
+    if (!key.down) return false;
+    // Left Alt belongs to menu access keys, GUI (Windows key) to the system.
+    // Right Alt is AltGr on many layouts and types characters.
+    if (key.mod & (SDL_KMOD_LALT | SDL_KMOD_GUI)) return false;
+    const bool ctrl  = (key.mod & SDL_KMOD_CTRL) != 0;
+    const bool shift = (key.mod & SDL_KMOD_SHIFT) != 0;
+
+    switch (key.key) {
+    case SDLK_LEFT:
+    case SDLK_RIGHT: {
+        const bool left = key.key == SDLK_LEFT;
+        size_t to;
+        if (hasSelection() && !shift && !ctrl) {
+            to = left ? selectionStart() : selectionEnd(); // Collapses the selection
+        } else if (ctrl) {
+            to = left ? wordLeft(caret_) : wordRight(caret_);
+        } else {
+            to = left ? prevBoundary(text_, caret_) : nextBoundary(text_, caret_);
+        }
+        moveCaret(to, shift);
+        return true;
+    }
+    case SDLK_HOME:
+        moveCaret(0, shift);
+        return true;
+    case SDLK_END:
+        moveCaret(text_.size(), shift);
+        return true;
+    case SDLK_BACKSPACE:
+        deleteBackward(ctrl);
+        return true;
+    case SDLK_DELETE:
+        if (shift && !ctrl) {
+            cut();
+        } else {
+            deleteForward(ctrl);
+        }
+        return true;
+    case SDLK_INSERT:
+        if (ctrl && !shift) {
+            copy();
+            return true;
+        }
+        if (shift && !ctrl) {
+            paste();
+            return true;
+        }
+        return false;
+    default:
+        break;
+    }
+
+    // With AltGr, Windows also reports Ctrl: those keys type characters
+    if (ctrl && !(key.mod & SDL_KMOD_RALT)) {
+        switch (unshiftedKey(key)) {
+        case SDLK_A: selectAll(); return true;
+        case SDLK_C: copy(); return true;
+        case SDLK_X: cut(); return true;
+        case SDLK_V: paste(); return true;
+        case SDLK_Z: shift ? redo() : undo(); return true;
+        case SDLK_Y: redo(); return true;
+        default:     return false; // Other shortcuts belong to the window and its menu
+        }
+    }
+    // A character key: its text arrives as text input. Taking the key keeps it
+    // from menu shortcuts and onKeyDown while typing.
+    return typesText(key.key);
+}
+
+bool TextBox::handleTextInput(std::string_view input) {
+    const std::string typed = singleLine(input);
+    if (typed.empty()) return false;
+    replaceSelection(typed, hasSelection() ? Edit::Other : Edit::Typing);
+    textEdited();
+    return true;
+}
+
+bool TextBox::handleEvent(const SDL_Event& e) {
+    switch (e.type) {
+    case SDL_EVENT_MOUSE_MOTION: {
+        const int x = toPixel(e.motion.x), y = toPixel(e.motion.y);
+        const bool inside = x >= bounds.x && x < bounds.x + bounds.w && y >= bounds.y && y < bounds.y + bounds.h;
+        if (inside != hovered_) {
+            hovered_ = inside;
+            updateCursor();
+        }
+        if (!dragging_) return false;
+        const size_t to = indexAt(x);
+        if (to == caret_) return false;
+        moveCaret(to, true);
+        return true;
+    }
+    case SDL_EVENT_MOUSE_BUTTON_DOWN: {
+        const int x = toPixel(e.button.x), y = toPixel(e.button.y);
+        const bool inside = x >= bounds.x && x < bounds.x + bounds.w && y >= bounds.y && y < bounds.y + bounds.h;
+        if (e.button.button != SDL_BUTTON_LEFT || !inside) return false;
+        if (e.button.clicks >= 3) {
+            selectAll();
+        } else if (e.button.clicks == 2) {
+            selectWordAt(indexAt(x));
+        } else {
+            moveCaret(indexAt(x), (SDL_GetModState() & SDL_KMOD_SHIFT) != 0);
+            dragging_ = true;
+        }
+        return true;
+    }
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+        if (e.button.button == SDL_BUTTON_LEFT) dragging_ = false;
+        return false;
+    default:
+        return false;
+    }
+}
+
+void TextBox::updateCursor() {
+    if (hovered_) {
+        if (!ibeam_) ibeam_ = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_TEXT);
+        if (ibeam_) SDL_SetCursor(ibeam_);
+    } else if (ibeam_ && SDL_GetCursor() == ibeam_) { // Unless another widget set its own since
+        SDL_SetCursor(SDL_GetDefaultCursor());
+    }
+}
+
+// --- Rendering ---
+void TextBox::render(RenderContext& ctx) {
+    const Theme& theme     = ctx.theme;
+    SDL_Renderer* renderer = ctx.renderer;
+    const bool focused     = isFocused();
+
+    setDrawColor(renderer, theme.inputBg);
+    fillRect(renderer, bounds);
+    setDrawColor(renderer, focused ? theme.inputBorderFocus : theme.inputBorder);
+    drawRect(renderer, bounds);
+
+    const SDL_Rect view = {bounds.x + kPaddingX, bounds.y + 1, std::max(bounds.w - kPaddingX * 2, 0),
+                           std::max(bounds.h - 2, 0)};
+    if (view.w <= 0 || view.h <= 0) return;
+    SDL_SetRenderClipRect(renderer, &view);
+
+    const int originX = view.x - scrollX_;
+    const int lineH   = lineHeight_ > 0 ? lineHeight_ : view.h;
+    const int lineY   = bounds.y + (bounds.h - lineH) / 2;
+
+    // Like native edit boxes, the selection only shows while focused
+    if (focused && hasSelection()) {
+        const int from = textWidth(selectionStart());
+        setDrawColor(renderer, theme.selectionBg);
+        fillRect(renderer, {originX + from, lineY, textWidth(selectionEnd()) - from, lineH});
+    }
+
+    if (!text_.empty()) {
+        textCache_.update(ctx, text_, theme.textPrimary);
+        if (textCache_.texture) {
+            drawTexture(renderer, textCache_.texture, {originX, bounds.y + (bounds.h - textCache_.height) / 2,
+                                                       textCache_.width, textCache_.height});
+        }
+    } else if (!placeholder.empty()) {
+        placeholderCache_.update(ctx, placeholder, theme.inputPlaceholder);
+        if (placeholderCache_.texture) {
+            drawTexture(renderer, placeholderCache_.texture,
+                        {view.x, bounds.y + (bounds.h - placeholderCache_.height) / 2, placeholderCache_.width,
+                         placeholderCache_.height});
+        }
+    }
+
+    if (focused && caretOn_) {
+        setDrawColor(renderer, theme.caret);
+        fillRect(renderer, {originX + textWidth(caret_), lineY, 1, lineH});
+    }
+    SDL_SetRenderClipRect(renderer, nullptr);
+}
+
+} // namespace velo

@@ -250,6 +250,7 @@ void Window::close() {
     }
 
     open_ = false;
+    updateTextInput();
     if (doc_.menu) doc_.menu->close();
     if (popupShown_) {
         SDL_HideWindow(popup_);
@@ -363,6 +364,13 @@ void Window::dispatch(const SDL_Event& input) {
         dispatchKey(input);
         return;
     }
+    if (input.type == SDL_EVENT_TEXT_INPUT) {
+        // Text follows its key press. If the menu took that key (an access key,
+        // which may also have closed the menu), the text isn't typed.
+        const bool menuHasKeys = dropText_ || (doc_.menu && doc_.menu->capturesInput());
+        if (!menuHasKeys && focus_ && input.text.text && focus_->handleTextInput(input.text.text)) dirty_ = true;
+        return;
+    }
 
     SDL_Event event = input;
     if (popupShown_ && (event.type == SDL_EVENT_MOUSE_MOTION || event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
@@ -422,10 +430,12 @@ void Window::dispatch(const SDL_Event& input) {
 void Window::dispatchKey(const SDL_Event& event) {
     const SDL_KeyboardEvent& key = event.key;
     MenuBar* menu                = doc_.menu.get();
+    if (key.down) dropText_ = false;
 
     // While a menu is open or has keyboard focus, keys belong to it alone
     if (menu && menu->capturesInput()) {
         dirty_ |= menu->handleEvent(event);
+        dropText_ |= key.down;
         return;
     }
 
@@ -441,9 +451,13 @@ void Window::dispatchKey(const SDL_Event& event) {
     if (menu) {
         const bool shortcut = key.down && menu->findShortcut(key);
         dirty_ |= menu->handleEvent(event);
-        if (shortcut) return;
+        if (shortcut) {
+            dropText_ = true;
+            return;
+        }
         if (menu->capturesInput()) {
             releasePointer(); // Opened or focused by the keyboard
+            dropText_ = true;
             return;
         }
     }
@@ -478,6 +492,7 @@ bool Window::setFocus(Widget* widget) {
     if (focus_) focus_->setFocused(false);
     focus_ = widget;
     if (focus_) focus_->setFocused(active_);
+    updateTextInput();
     dirty_ = true;
     return true;
 }
@@ -518,6 +533,31 @@ void Window::focusAt(int x, int y) {
 void Window::setActive(bool active) {
     active_ = active;
     if (focus_) focus_->setFocused(active);
+    updateTextInput();
+}
+
+void Window::updateTextInput() {
+    const bool wanted = open_ && active_ && focus_ && focus_->wantsTextInput();
+    if (wanted) {
+        // Where input method windows (e.g. for Chinese or Japanese) appear
+        SDL_SetTextInputArea(window_, &focus_->bounds, 0);
+    }
+    if (wanted == textInput_) return;
+    textInput_ = wanted;
+    if (wanted) {
+        SDL_StartTextInput(window_);
+    } else {
+        SDL_StopTextInput(window_);
+    }
+}
+
+Uint64 Window::nextTick() const {
+    return open_ && active_ && focus_ ? focus_->nextTick() : 0;
+}
+
+void Window::tick(Uint64 now) {
+    const Uint64 due = nextTick();
+    if (due && now >= due) dirty_ |= focus_->tick(now);
 }
 
 // Dropdowns go in a popup window so they can extend past the window's edges.

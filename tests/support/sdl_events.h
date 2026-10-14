@@ -65,6 +65,15 @@ inline void tap(velo::Window& window, SDL_Keycode code, SDL_Keymod mod = SDL_KMO
     key(window, code, false, mod);
 }
 
+// Text input as SDL sends it after a key press; utf8 must outlive the event (a literal)
+inline void typeText(velo::Window& window, const char* utf8) {
+    SDL_Event e{};
+    e.type          = SDL_EVENT_TEXT_INPUT;
+    e.text.windowID = idOf(window);
+    e.text.text     = utf8;
+    push(e);
+}
+
 inline void windowEvent(velo::Window& window, Uint32 type) {
     SDL_Event e{};
     e.type            = type;

@@ -36,11 +36,12 @@ public:
     Window& createWindow(UIDocument document);
 
     // Runs the event loop, sleeping at 0% CPU until input or a window event
-    // arrives. Returns the process exit code.
+    // arrives, or a focused widget's tick() is due (a blinking caret). Returns
+    // the process exit code.
     int run();
 
-    // Handles all queued events, runs menu commands and repaints what changed,
-    // without waiting. Returns false once the application should quit. run() is
+    // Handles all queued events, runs due ticks and menu commands and repaints
+    // what changed, without waiting. Returns false once the application should quit. run() is
     // this in a loop; call it directly to drive VeloUI from another loop (or tests).
     bool processEvents();
 
@@ -65,6 +66,7 @@ private:
 
     Window& addWindow(UIDocument document, Window* parent);
     Window* findWindow(SDL_WindowID id) const; // Also finds a window by its dropdown popup
+    Uint64 nextTick() const;                   // The earliest tick due in any window; 0 if none
     void handleEvent(const SDL_Event& event);
     void windowClosed(Window& window);         // Quits after the last top-level window
     void destroyClosedWindows();

@@ -1,6 +1,7 @@
 #include "velo/Document.h"
 
 #include "velo/Grid.h"
+#include "velo/TextBox.h"
 #include "velo/Widgets.h"
 
 #include <algorithm>
@@ -120,6 +121,10 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
         button->isDefault = parseBool(node.attr("default"), false);
         button->isCancel  = parseBool(node.attr("cancel"), false);
         widget            = std::move(button);
+    } else if (node.tag == "TextBox") {
+        auto box         = std::make_unique<TextBox>(node.attr("text"));
+        box->placeholder = node.attr("placeholder");
+        widget           = std::move(box);
     } else {
         widget = std::make_unique<Widget>();
     }

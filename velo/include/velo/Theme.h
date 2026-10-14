@@ -21,6 +21,14 @@ struct Theme {
     SDL_Color defaultBorder = {191, 219, 254, 255}; // #BFDBFE (Blue 200): the default button
     SDL_Color focusRing     = {244, 244, 245, 255}; // #F4F4F5 (Zinc 100): keyboard focus
 
+    // Text boxes
+    SDL_Color inputBg           = {39, 39, 42, 255};    // #27272A (Zinc 800)
+    SDL_Color inputBorder       = {63, 63, 70, 255};    // #3F3F46 (Zinc 700)
+    SDL_Color inputBorderFocus  = {59, 130, 246, 255};  // #3B82F6 (Blue 500)
+    SDL_Color inputPlaceholder  = {113, 113, 122, 255}; // #71717A (Zinc 500)
+    SDL_Color selectionBg       = {37, 99, 235, 170};   // #2563EB (Blue 600), translucent
+    SDL_Color caret             = {244, 244, 245, 255}; // #F4F4F5 (Zinc 100)
+
     // Custom window chrome (title bar)
     SDL_Color titleBarBg        = {0, 0, 0, 0};         // Transparent: inherits the window background
     SDL_Color titleText         = {228, 228, 231, 255}; // #E4E4E7 (Zinc 200)

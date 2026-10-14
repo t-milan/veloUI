@@ -83,9 +83,16 @@ Window& Application::addWindow(UIDocument document, Window* parent) {
 }
 
 int Application::run() {
-    // Demand-driven loop: sleeps at 0% CPU until an input or window event arrives
+    // Demand-driven loop: sleeps at 0% CPU until an input or window event arrives,
+    // or a widget's timed state (a caret blink) is due
     while (processEvents()) {
-        SDL_WaitEvent(nullptr);
+        const Uint64 due = nextTick();
+        const Uint64 now = SDL_GetTicks();
+        if (!due) {
+            SDL_WaitEvent(nullptr);
+        } else if (due > now) {
+            SDL_WaitEventTimeout(nullptr, static_cast<Sint32>(std::min<Uint64>(due - now, SDL_MAX_SINT32)));
+        }
     }
 
     // After quit(), close what is still open, so every onClosed runs
@@ -108,9 +115,11 @@ bool Application::processEvents() {
     }
 
     // Indexed loops: windows may open (dialogs) while these run
+    const Uint64 now = SDL_GetTicks();
     for (size_t i = 0; i < windows_.size() && !quitting_; ++i) {
         Window& window = *windows_[i];
         if (!window.open_) continue;
+        window.tick(now);
         window.syncDropdownPopup();
         window.paint();
     }
@@ -132,6 +141,15 @@ bool Application::processEvents() {
 
 void Application::quit() {
     quitting_ = true;
+}
+
+Uint64 Application::nextTick() const {
+    Uint64 due = 0;
+    for (const auto& window : windows_) {
+        const Uint64 next = window->nextTick();
+        if (next && (!due || next < due)) due = next;
+    }
+    return due;
 }
 
 Window* Application::findWindow(SDL_WindowID id) const {
@@ -160,6 +178,7 @@ void Application::handleEvent(const SDL_Event& event) {
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
         case SDL_EVENT_MOUSE_BUTTON_UP:   id = event.button.windowID; break;
         case SDL_EVENT_MOUSE_WHEEL:       id = event.wheel.windowID; break;
+        case SDL_EVENT_TEXT_INPUT:        id = event.text.windowID; break;
         default:                          return;
         }
     }

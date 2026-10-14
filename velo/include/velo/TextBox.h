@@ -1,0 +1,139 @@
+#pragma once
+
+#include "velo/Widget.h"
+
+#include <algorithm>
+#include <functional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace velo {
+
+// ============================================================================
+// TEXT BOX (Single-Line Text Entry)
+// ============================================================================
+// Behaves like a native edit box. While focused:
+//  - Typing inserts at the caret, replacing the selection
+//  - Left/Right and Home/End move the caret, Ctrl+Left/Right by words; with
+//    Shift they extend the selection
+//  - Backspace/Delete remove a character or the selection, with Ctrl a word
+//  - Ctrl+A selects everything. Ctrl+C/X/V (or Ctrl+Ins, Shift+Del, Shift+Ins)
+//    copy, cut and paste; pasting keeps only the first line. Ctrl+Z undoes,
+//    Ctrl+Y or Ctrl+Shift+Z redoes.
+//  - Enter, Esc, Tab, Up/Down and other Ctrl shortcuts are left to the window,
+//    so default and cancel buttons, Tab and menu shortcuts keep working
+// With the mouse, a click places the caret, Shift+click and dragging select,
+// a double-click selects a word and a triple-click everything.
+//
+// Text wider than the box scrolls to keep the caret in view. The caret blinks
+// for kBlinkTimeoutMs after the last input and then stays on, so an idle window
+// still uses no CPU. Positions (caret, selection) are byte offsets into the
+// UTF-8 text, always at code point boundaries.
+class TextBox : public Widget {
+public:
+    static constexpr int kMinHeight         = 32;
+    static constexpr int kDefaultWidth      = 160; // Content width without an explicit width
+    static constexpr int kPaddingX          = 8;
+    static constexpr Uint64 kBlinkMs        = 530;   // Windows' default caret blink time
+    static constexpr Uint64 kBlinkTimeoutMs = 10000; // As GTK; then the caret stays on
+    static constexpr size_t kUndoLimit      = 100;
+
+    std::string placeholder;             // Shown dimmed while the text is empty
+    std::function<void()> onTextChanged; // After the user changed the text (not after setText)
+
+    explicit TextBox(std::string txt = "");
+    ~TextBox() override;
+
+    // Replaces the text, puts the caret at its end and clears the undo history.
+    // Call Window::markDirty() afterwards.
+    void setText(std::string_view newText);
+    const std::string& getText() const { return text_; }
+
+    size_t caret() const { return caret_; }
+    size_t selectionStart() const { return std::min(caret_, anchor_); }
+    size_t selectionEnd() const { return std::max(caret_, anchor_); }
+    bool hasSelection() const { return caret_ != anchor_; }
+    std::string selectedText() const;
+
+    // Selects from anchor to caret (clamped, and moved back to code point
+    // boundaries); select(n, n) just places the caret
+    void select(size_t anchor, size_t caret);
+    void selectAll() { select(0, text_.size()); }
+
+    int scrollOffset() const { return scrollX_; } // Pixels of text scrolled out on the left
+    bool caretVisible() const { return caretOn_; } // Blink phase; drawn only while focused
+
+    bool acceptsFocus() const override { return true; }
+    bool wantsTextInput() const override { return true; }
+    bool handleEvent(const SDL_Event& e) override;
+    bool handleKey(const SDL_KeyboardEvent& key) override;
+    bool handleTextInput(std::string_view input) override;
+    Uint64 nextTick() const override;
+    bool tick(Uint64 now) override;
+    void layout(const SDL_Rect& rect) override;
+    void render(RenderContext& ctx) override;
+
+protected:
+    // kDefaultWidth wide; tall enough for a line of text, at least kMinHeight
+    SDL_Point measureContent(const LayoutContext& ctx) override;
+    void focusChanged(bool focused) override;
+
+private:
+    static constexpr int kPaddingY = 6;
+
+    enum class Edit { None, Typing, Deleting, Other }; // Consecutive typing or deleting undoes as one step
+
+    struct Snapshot {
+        std::string text;
+        size_t caret  = 0;
+        size_t anchor = 0;
+    };
+
+    void moveCaret(size_t to, bool extend);
+    void replaceSelection(std::string_view replacement, Edit kind);
+    void deleteBackward(bool word);
+    void deleteForward(bool word);
+    void copy() const;
+    void cut();
+    void paste();
+    void undo();
+    void redo();
+    void restore(std::vector<Snapshot>& from, std::vector<Snapshot>& to);
+    void textEdited(); // After any edit by the user: scroll, caret, onTextChanged
+
+    size_t wordLeft(size_t from) const;  // Start of the word before from (Ctrl+Left)
+    size_t wordRight(size_t from) const; // Start of the next word after from (Ctrl+Right)
+    void selectWordAt(size_t index);
+
+    int textWidth(size_t bytes) const; // Width of the first bytes of the text
+    size_t indexAt(int x) const;       // The code point boundary nearest to window x
+    void scrollToCaret();
+    void restartBlink();
+    void updateCursor(); // I-beam while hovered
+
+    std::string text_;
+    size_t caret_  = 0;
+    size_t anchor_ = 0; // Other end of the selection; equals caret_ without one
+    int scrollX_   = 0;
+
+    std::vector<Snapshot> undo_, redo_;
+    Edit lastEdit_ = Edit::None;
+
+    bool hovered_  = false;
+    bool dragging_ = false;
+    SDL_Cursor* ibeam_ = nullptr;
+
+    bool caretOn_      = true;
+    Uint64 blinkStart_ = 0;
+    Uint64 nextBlink_  = 0; // 0: not blinking
+
+    // From the last measure pass, for caret positions and hit testing
+    TTF_Font* font_ = nullptr;
+    std::function<SDL_Point(const std::string&)> measureText_;
+    int lineHeight_ = 0;
+
+    CachedText textCache_, placeholderCache_;
+};
+
+} // namespace velo

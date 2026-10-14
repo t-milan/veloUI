@@ -8,6 +8,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace velo {
@@ -114,6 +115,18 @@ public:
     // the window then repaints and passes the key on to nobody else. Leave keys
     // with Left Alt held alone, so menu access keys keep working.
     virtual bool handleKey(const SDL_KeyboardEvent&) { return false; }
+
+    // Text entry: while a widget that wants it is focused, the window turns on
+    // SDL text input and passes typed text (UTF-8) to handleTextInput(), which
+    // returns true if the widget used it
+    virtual bool wantsTextInput() const { return false; }
+    virtual bool handleTextInput(std::string_view) { return false; }
+
+    // Timed state of the focused widget, such as a blinking caret. nextTick() is
+    // when tick() should next run, in SDL_GetTicks() milliseconds, or 0 for
+    // never; the event loop sleeps until then. tick() returns true to repaint.
+    virtual Uint64 nextTick() const { return 0; }
+    virtual bool tick(Uint64) { return false; }
 
     const std::vector<std::unique_ptr<Widget>>& getChildren() const { return children; }
 
