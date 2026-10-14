@@ -39,6 +39,17 @@ void fillRoundedRect(SDL_Renderer* renderer, const SDL_Rect& rect, int radius, S
 void fillRoundedRectWithBorder(SDL_Renderer* renderer, const SDL_Rect& rect, int radius, SDL_Color fill,
                                SDL_Color border, int borderWidth = 1);
 
+// The outline of a rounded rectangle, width pixels wide inside rect, with
+// antialiased corners; the inside is left as it is
+void strokeRoundedRect(SDL_Renderer* renderer, const SDL_Rect& rect, int radius, SDL_Color color, int width = 1);
+
+// Antialiased line glyphs, scaled to rect and drawn in color
+enum class Glyph {
+    CheckMark,   // Check box mark
+    ChevronDown, // Combo box arrow
+};
+void drawGlyph(SDL_Renderer* renderer, Glyph glyph, const SDL_Rect& rect, SDL_Color color);
+
 // The pixel containing a float mouse coordinate (-0.5 is outside, not pixel 0)
 inline int toPixel(float coordinate) { return static_cast<int>(SDL_floorf(coordinate)); }
 
@@ -116,6 +127,10 @@ public:
 
     virtual bool acceptsFocus() const { return false; }
 
+    // False leaves the widget out of the Tab order for now, on top of tabStop:
+    // a group of radio buttons is one tab stop, its checked button
+    virtual bool inTabOrder() const { return true; }
+
     // True while the widget has the focus of its window and that window is active
     bool isFocused() const { return focused_; }
 
@@ -136,6 +151,24 @@ public:
     virtual Uint64 nextTick() const { return 0; }
     virtual bool tick(Uint64) { return false; }
 
+    // A popup is drawn above everything else, past the window's edges if need
+    // be, like a combo box's dropdown list. Only the focused widget can have one
+    // open; while it is open, the widget gets all mouse input (including the
+    // click outside that should close it) and nothing else does. Window shows it
+    // in a popup window, or inside the window if it can't create one.
+    //
+    // popup() is the open popup in window coordinates, null if none.
+    // setPopupArea() says where popups may appear, in window coordinates (the
+    // monitor's work area, which can extend past the window); the window calls
+    // it when the widget gets focus and when the window moves. renderPopup()
+    // draws the popup with origin, in window coordinates, at the target's
+    // top-left. closePopup() closes it, e.g. when a menu or a dialog opens.
+    virtual const SDL_Rect* popup() const { return nullptr; }
+    virtual void setPopupArea(const SDL_Rect&) {}
+    virtual void renderPopup(RenderContext&, SDL_Point /*origin*/) {}
+    virtual void closePopup() {}
+
+    Widget* parent() const { return parent_; } // Null for the root of a tree
     const std::vector<std::unique_ptr<Widget>>& getChildren() const { return children; }
 
     // Pass 1: computes and caches the desired size (explicit size wins over content)
@@ -159,6 +192,10 @@ protected:
     // Called when isFocused() changes, e.g. to cancel a key press in progress
     virtual void focusChanged(bool) {}
 
+    // From handleKey(): asks the window to focus another of its widgets, as the
+    // arrow keys move between radio buttons. Focus rings then show.
+    void passFocus(Widget& to) { focusRequest_ = &to; }
+
     std::vector<std::unique_ptr<Widget>> children;
 
 private:
@@ -166,8 +203,10 @@ private:
 
     void setFocused(bool focused);
 
-    SDL_Point desired_ = {0, 0};
-    bool focused_      = false;
+    SDL_Point desired_    = {0, 0};
+    bool focused_         = false;
+    Widget* parent_       = nullptr;
+    Widget* focusRequest_ = nullptr; // Set by passFocus(), taken by the window
 };
 
 // Runs both layout passes over a widget tree within area
@@ -182,7 +221,7 @@ public:
     ~CachedText() { destroy(); }
 
     void destroy();
-    // Re-renders only when text, color or font changed. A null font uses ctx.font.
+    // Re-renders only when text, color, font or renderer changed. A null font uses ctx.font.
     void update(RenderContext& ctx, const std::string& newText, SDL_Color newColor, TTF_Font* newFont = nullptr);
 
     SDL_Texture* texture = nullptr;
@@ -191,8 +230,9 @@ public:
 
 private:
     std::string text;
-    SDL_Color color = {0, 0, 0, 0};
-    TTF_Font* font  = nullptr;
+    SDL_Color color        = {0, 0, 0, 0};
+    TTF_Font* font         = nullptr;
+    SDL_Renderer* renderer = nullptr;
 };
 
 } // namespace velo

@@ -22,8 +22,9 @@ class Application;
 //
 // With custom chrome (the default) the window is borderless and draws its own
 // TitleBar above the document; the document keeps its declared size. A <Menu>
-// adds a MenuBar between the title bar and the content; its dropdowns open in
-// a popup window, so they can extend past the window.
+// adds a MenuBar between the title bar and the content. Its dropdowns, and
+// the popup of the focused widget (a combo box's list), open in a popup
+// window, so they can extend past the window.
 //
 // A window stays valid until its onClosed has run and control returns to the
 // event loop, which then destroys it. Closing a window closes its dialogs
@@ -102,9 +103,10 @@ private:
     Window(Application& app, UIDocument document, Window* parent);
 
     void createTitleBar(SDL_Surface* icon);
-    void createDropdownPopup();
-    void updateDropdownArea();  // Monitor work area, in window coordinates, for dropdown placement
-    void syncDropdownPopup();   // Shows, moves or hides the popup to match the open menu
+    bool createPopup();                // The popup window; false if it can't be created
+    void updatePopupArea();            // Where dropdowns and popups may go, in window coordinates
+    const SDL_Rect* openPopup() const; // The open menu dropdown, else the focused widget's popup
+    void syncPopup();                  // Shows, moves or hides the popup window to match openPopup()
     bool isPopupEvent(const SDL_Event& event) const;
 
     void handleEvent(const SDL_Event& event); // Window and input events for this window or its popup
@@ -151,12 +153,16 @@ private:
     bool defaultIcon_  = false;   // Drawn by VeloUI in the theme's accent color
     bool dropText_     = false;   // The last key press went to the menu: its text must not be typed
 
-    // Dropdown popup (only with a menu, and unless the platform can't create one)
+    // Popup window for menu dropdowns and widget popups, created along with the
+    // menu bar or when a widget's popup first opens. If that fails, they are
+    // drawn inside the window.
     SDL_Window* popup_           = nullptr;
     SDL_Renderer* popupRenderer_ = nullptr;
     SDL_WindowID popupID_        = 0;
     SDL_Rect popupRect_          = {0, 0, 0, 0}; // Its placement, in window coordinates
     bool popupShown_             = false;
+    bool popupFailed_            = false;
+    SDL_Rect popupArea_          = {0, 0, 0, 0}; // The monitor's work area, or the window after popupFailed_
 };
 
 } // namespace velo

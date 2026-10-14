@@ -33,15 +33,23 @@ struct Theme {
     SDL_Color accentText    = {255, 255, 255, 255}; // #FFFFFF
     SDL_Color defaultBorder = {255, 255, 255, 20};  // 2 px, translucent over the accent
 
-    int cornerRadius = 4; // Buttons and text boxes; more than half their height makes pills
+    int cornerRadius = 4; // Buttons, text boxes, combo boxes and check boxes; more than half their height makes pills
 
-    // Text boxes
+    // Text boxes, also the closed combo box
     SDL_Color inputBg          = {255, 255, 255, 255}; // #FFFFFF
     SDL_Color inputBorder      = {0, 0, 0, 30};        // Translucent over inputBg
     SDL_Color inputBorderFocus = {0, 95, 184, 255};    // #005FB8
     SDL_Color inputPlaceholder = {138, 138, 138, 255}; // #8A8A8A
     SDL_Color selectionBg      = {0, 95, 184, 60};     // Translucent: the text stays readable
     SDL_Color caret            = {26, 26, 26, 255};    // #1A1A1A
+
+    // Check boxes and radio buttons while unchecked. Checked, they are filled
+    // with the accent color (accentNormal, accentHover, accentActive) and
+    // marked in accentText.
+    SDL_Color toggleBg        = {237, 237, 237, 255}; // #EDEDED
+    SDL_Color toggleBgHover   = {229, 229, 229, 255}; // #E5E5E5
+    SDL_Color toggleBgPressed = {226, 226, 226, 255}; // #E2E2E2
+    SDL_Color toggleBorder    = {0, 0, 0, 114};       // Translucent over the fill
 
     // Custom window chrome (title bar)
     SDL_Color titleBarBg        = {0, 0, 0, 0};         // Transparent: inherits the window background
@@ -53,7 +61,7 @@ struct Theme {
     SDL_Color closePressed      = {200, 64, 49, 255};   // Close button at 90% over the light background
     SDL_Color dialogBorder      = {208, 208, 208, 255}; // #D0D0D0: sets dialogs apart from their parent
 
-    // Menu bar and dropdown menus
+    // Menu bar and dropdown menus, also combo box lists
     SDL_Color menuBarBg        = {0, 0, 0, 0};         // Transparent: inherits the window background
     SDL_Color menuText         = {26, 26, 26, 255};    // #1A1A1A
     SDL_Color menuTextDisabled = {160, 160, 160, 255}; // #A0A0A0

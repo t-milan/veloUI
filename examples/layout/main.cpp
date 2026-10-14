@@ -1,10 +1,13 @@
 // Layout showcase: Grid, horizontal StackPanel and alignment, plus a menu bar,
-// message boxes, keyboard focus (Tab, and Enter for the default button) and a
-// dialog with a text box (File > Rename Window...)
+// message boxes, keyboard focus (Tab, and Enter for the default button), a
+// dialog with a text box (File > Rename Window...) and one with a combo box,
+// check box and radio buttons (View > Options...)
 #include <velo/Application.h>
+#include <velo/ComboBox.h>
 #include <velo/Menu.h>
 #include <velo/MessageBox.h>
 #include <velo/TextBox.h>
+#include <velo/ToggleButton.h>
 #include <velo/Widgets.h>
 
 #include <SDL3/SDL_main.h> // Entry point: WinMain on Windows
@@ -25,6 +28,8 @@ int main(int argc, char* argv[]) {
                 </MenuItem>
                 <MenuItem header="_View">
                     <MenuItem id="mnuStatus" header="_Status Line" checked="true" />
+                    <Separator />
+                    <MenuItem id="mnuOptions" header="_Options..." shortcut="F9" />
                 </MenuItem>
                 <MenuItem header="_Help">
                     <MenuItem id="mnuAbout" header="_About VeloUI" shortcut="F1" />
@@ -56,10 +61,11 @@ int main(int argc, char* argv[]) {
     velo::Window& window = app.createWindow(kMarkup);
 
     int refreshes = 0;
+    int step      = 1; // View > Options: count by ones or tens
     auto* status  = window.getById<velo::Label>("lblStatus");
     auto* reset   = window.getById<velo::MenuItem>("mnuReset");
     auto refresh  = [&]() {
-        ++refreshes;
+        refreshes += step;
         status->setText("Refreshed " + std::to_string(refreshes) + (refreshes == 1 ? " time" : " times"));
         reset->enabled = true;
         window.markDirty(); // Re-runs layout, so the longer text stays centered
@@ -118,6 +124,56 @@ int main(int argc, char* argv[]) {
     showStatus->onClick = [&]() {
         status->setText(showStatus->checked ? "Status line shown" : "");
         window.markDirty();
+    };
+
+    // A dialog with a combo box, a check box and radio buttons; OK applies them
+    int theme = 0; // Index into the combo box's items
+    window.getById<velo::MenuItem>("mnuOptions")->onClick = [&]() {
+        velo::Window& dialog = window.openDialog(R"xaml(
+            <Window title="Options" width="auto" height="auto" resizable="false">
+                <StackPanel padding="20" spacing="8" minwidth="320">
+                    <Label text="Theme" color="secondary" />
+                    <ComboBox id="cmbTheme">
+                        <Item text="Follow the system" />
+                        <Item text="Light" />
+                        <Item text="Dark" />
+                        <Item text="Classic" />
+                        <Item text="Nord" />
+                    </ComboBox>
+                    <CheckBox id="chkStatus" text="Show the status line" />
+                    <Label text="Count refreshes" color="secondary" />
+                    <RadioButton id="optOnes" text="By ones" />
+                    <RadioButton id="optTens" text="By tens" />
+                    <StackPanel orientation="horizontal" padding="0" spacing="8" halign="right">
+                        <Button id="btnOk" text="OK" width="96" height="32" default="true" />
+                        <Button id="btnCancel" text="Cancel" width="96" height="32" cancel="true" />
+                    </StackPanel>
+                </StackPanel>
+            </Window>
+        )xaml");
+        auto* themes  = dialog.getById<velo::ComboBox>("cmbTheme");
+        auto* showBox = dialog.getById<velo::CheckBox>("chkStatus");
+        auto* tens    = dialog.getById<velo::RadioButton>("optTens");
+        themes->setSelectedIndex(theme);
+        showBox->setChecked(showStatus->checked);
+        (step == 10 ? tens : dialog.getById<velo::RadioButton>("optOnes"))->setChecked(true);
+        dialog.markDirty();
+
+        auto* ok    = dialog.getById<velo::Button>("btnOk");
+        ok->onClick = [&app, &dialog, &theme, &step, showStatus, themes, showBox, tens]() {
+            theme = themes->selectedIndex();
+            switch (theme) {
+            case 1:  app.setTheme(velo::Theme::light()); break;
+            case 2:  app.setTheme(velo::Theme::dark()); break;
+            case 3:  app.setTheme(velo::Theme::classic()); break;
+            case 4:  app.setTheme(velo::Theme::nord()); break;
+            default: app.followSystemTheme(); break;
+            }
+            if (showBox->isChecked() != showStatus->checked) showStatus->activate(); // Toggles, as the menu does
+            step = tens->isChecked() ? 10 : 1;
+            dialog.close();
+        };
+        dialog.getById<velo::Button>("btnCancel")->onClick = [&dialog]() { dialog.close(); };
     };
 
     return app.run();

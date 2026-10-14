@@ -18,9 +18,8 @@ without a window.
 - **Two-pass layout.** Widgets measure their desired size, then parents
   arrange them in slots with alignment. Layout only re-runs on resize or
   `markDirty()`, not on every hover repaint; see [Layout](#layout).
-- **Cached text.** Each `Label`, `Button` and `TextBox` holds its rendered text as an
-  `SDL_Texture` and only re-runs `TTF_RenderText_Blended` when the text or
-  color changes.
+- **Cached text.** Each widget holds its rendered text as an `SDL_Texture`
+  and only re-runs `TTF_RenderText_Blended` when the text or color changes.
 - **Zero-dependency markup parser.** A single-pass `std::string_view` parser,
   no XML library.
 - **Renderer choice.** Uses the hardware renderer with vsync and falls back
@@ -37,13 +36,16 @@ without a window.
 - **Windows and dialogs.** Any number of windows, modal dialogs and message
   boxes in VeloUI's style. Dialogs never block the event loop: results arrive
   in callbacks; see [Windows and dialogs](#windows-and-dialogs).
-- **Keyboard focus.** Tab and Shift+Tab move between buttons and text boxes,
-  Space and Enter press buttons, and Enter and Esc reach a dialog's default
-  and cancel buttons; see [Keyboard focus](#keyboard-focus).
+- **Keyboard focus.** Tab and Shift+Tab move between the widgets that take
+  focus, Space and Enter press buttons, and Enter and Esc reach a dialog's
+  default and cancel buttons; see [Keyboard focus](#keyboard-focus).
 - **Themes.** Windows 11 light and dark, following the OS's dark mode as it
   changes, plus a classic and a Nord theme; see [Themes](#themes).
 - **Text entry.** A single-line `TextBox` with selection, clipboard, undo and
   word movement that behaves like a native edit box; see [Text boxes](#text-boxes).
+- **Choices.** `CheckBox`, `RadioButton` groups and a `ComboBox` drop-down
+  list with native mouse and keyboard behavior; see
+  [Check boxes, radio buttons and combo boxes](#check-boxes-radio-buttons-and-combo-boxes).
 
 ## Project layout
 
@@ -51,6 +53,7 @@ without a window.
 velo/                      the library (CMake target velo::velo)
   include/velo/
     Application.h          SDL lifetime, fonts and the event loop; creates windows
+    ComboBox.h             drop-down list
     Document.h             UIDocument and UIFactory (markup -> widget tree)
     Grid.h                 Grid panel and GridLength track sizes
     Icon.h                 built-in procedurally drawn app icon
@@ -60,9 +63,10 @@ velo/                      the library (CMake target velo::velo)
     TextBox.h              single-line text entry
     Theme.h                themes (light, dark, classic, nord, system), parseHexColor, parseInt
     TitleBar.h             custom title bar, caption buttons, window hit testing
-    Widget.h               Widget base class, two-pass layout, focus/text input/tick hooks,
-                           drawing helpers (incl. rounded rectangles), CachedText
-    Widgets.h              StackPanel, Label, Button
+    ToggleButton.h         CheckBox and RadioButton
+    Widget.h               Widget base class, two-pass layout, focus/text input/tick/popup hooks,
+                           drawing helpers (incl. rounded rectangles and glyphs), CachedText
+    Widgets.h              StackPanel, Label, ButtonBase, Button
     Window.h               a window or dialog: getById<T>(), markDirty(), openDialog(), close(), focus, theme()
   src/
     PlatformChrome.cpp     Windows-specific window fixes: borderless maximize, corners, dark frame
@@ -70,7 +74,9 @@ velo/                      the library (CMake target velo::velo)
 examples/
   diagnostics/             demo app: Model, IView, View, Presenter + Presenter tests
   layout/                  layout showcase: Grid, horizontal StackPanel, alignment, menu bar, message boxes,
-                           focus, a rename dialog with a text box (File > Rename Window..., F2)
+                           focus, a rename dialog with a text box (File > Rename Window..., F2),
+                           an options dialog with a combo box, check box and radio buttons
+                           (View > Options..., F9)
 bench/                     velo_bench micro-benchmarks (opt-in)
 tests/                     headless library tests
   support/check.h          tiny test harness (shared with example tests)
@@ -159,6 +165,10 @@ ctest --test-dir build --output-on-failure
     cancel buttons, key routing with a menu bar
   - text boxes: editing, UTF-8, selection, word movement, undo, mouse,
     scrolling, caret blinking, text input routing, clipboard
+  - check boxes and radio buttons: markup, toggling, radio groups, their Tab
+    order and arrow keys
+  - combo boxes: markup, keys while closed and open, mouse, list placement
+    and scrolling, how the open list takes the input in a window
   - themes: the presets, theme colors from markup, switching themes
 
   It uses synthetic `SDL_Event`s; the window tests run SDL's offscreen
@@ -238,6 +248,10 @@ one `Menu` (see [Menus](#menus)), before or after the content.
 | `Label`      | `text`, `color` (`primary`, `secondary` or `#RRGGBB`). Sizes to its text, at least 26 px tall. |
 | `Button`     | `text`, `width` (150), `height` (38), `default` (`false`), `cancel` (`false`) |
 | `TextBox`    | `text`, `placeholder`. 160 px wide unless stretched or given a `width`; at least 32 px tall. |
+| `CheckBox`   | `text`, `checked` (`false`). Left-aligned by default; at least 32 px tall. |
+| `RadioButton` | `text`, `checked` (`false`), `group` (none: the radio buttons of the same parent) |
+| `ComboBox`   | `placeholder`, `selectedindex` (-1: none); contains `Item`s. As wide as its widest item; at least 32 px tall. |
+| `Item`       | `text`: an entry of a `ComboBox`                             |
 | `Menu`       | Menu bar; contains top-level `MenuItem`s                      |
 | `MenuItem`   | `header`, `shortcut`, `enabled` (`true`), `checkable` (`false`), `checked` (`false`) |
 | `Separator`  | Line between items of a dropdown                              |
@@ -500,11 +514,13 @@ waiting, for driving VeloUI from another loop or tests.
 ## Keyboard focus
 
 Each window has at most one focused widget, which gets key presses first.
-Buttons and text boxes take focus; labels and panels don't.
+Buttons, text boxes, check boxes, radio buttons and combo boxes take focus;
+labels and panels don't.
 
 - **Tab** and **Shift+Tab** move through the tab stops in markup order (not
   by position on screen), wrapping around. `tabstop="false"` leaves a widget
-  out; it can still be focused by clicking it.
+  out; it can still be focused by clicking it. A group of radio buttons is a
+  single tab stop, and the arrow keys move within it.
 - **Clicking** a widget that takes focus focuses it. Clicking anything else
   leaves the focus where it was.
 - **Focus rings** appear once the keyboard moves focus and disappear when a
@@ -539,7 +555,16 @@ Custom widgets take focus by overriding `acceptsFocus()` and `handleKey()`,
 which returns whether the widget used the key. A widget that edits text also
 overrides `wantsTextInput()` and `handleTextInput()`, and one with timed
 state (like the caret) overrides `nextTick()` and `tick()`: the event loop
-sleeps until the focused widget's next tick is due.
+sleeps until the focused widget's next tick is due. `inTabOrder()` takes a
+widget out of the Tab order for the moment (radio buttons use it), and
+`passFocus()` hands the focus to another widget from `handleKey()`.
+
+A focused widget can also show a popup, as the combo box does with its list:
+`popup()` returns its rect while it is open, and `renderPopup()` draws it.
+The window shows it in the same kind of popup window as menu dropdowns
+(inside the window if it can't create one), sends the widget all mouse input
+while it is open, tells it where popups may go with `setPopupArea()`, and
+closes it with `closePopup()` when a menu or dialog opens.
 
 ## Text boxes
 
@@ -587,6 +612,71 @@ characters (including those from input methods) arrive as text rather than
 key presses. Text from a key press that the menu bar used, such as an access
 key, is never typed into the box.
 
+## Check boxes, radio buttons and combo boxes
+
+```xml
+<ComboBox id="cmbSize" placeholder="Pick a size" selectedindex="1">
+    <Item text="Small" />
+    <Item text="Medium" />
+    <Item text="Large" />
+</ComboBox>
+<CheckBox id="chkWrap" text="Wrap long lines" checked="true" />
+<RadioButton id="optLf" text="LF" group="eol" checked="true" />
+<RadioButton id="optCrLf" text="CRLF" group="eol" />
+```
+
+```cpp
+auto* size = window.getById<velo::ComboBox>("cmbSize");
+size->onSelectionChanged = [&] { std::cout << size->selectedText() << "\n"; };
+size->addItem("Huge");                 // Call window.markDirty() after changing items
+size->setSelectedIndex(3);             // From code: no callback
+
+auto* wrap = window.getById<velo::CheckBox>("chkWrap");
+wrap->onChanged = [&] { std::cout << (wrap->isChecked() ? "on\n" : "off\n"); };
+
+auto* crlf = window.getById<velo::RadioButton>("optCrLf");
+crlf->onChecked = [&] { std::cout << "CRLF\n"; };
+crlf->setChecked(true);                // Unchecks LF
+```
+
+**Check boxes and radio buttons** draw a 20 px box or circle followed by
+their text, checked in the theme's accent color like Windows 11's. They are
+left-aligned by default, so only the mark and its text take clicks. A click,
+or Space while focused, toggles a check box or checks a radio button; Enter
+is left to the default button. `onChanged` and `onChecked` run after the
+user's changes, not after `setChecked()`.
+
+Checking a radio button unchecks the others in its group. Radio buttons with
+the same `group` form a group wherever they are in the window; those without
+one form a group with the other ungrouped radio buttons of the same parent.
+A group is a single tab stop, its checked button (or its first, while none is
+checked), and the arrow keys move to the previous or next button of the group
+and check it, as in native dialogs. Markup should check at most one button
+per group.
+
+**Combo boxes** pick one item of a list, like a native drop-down list (the
+text can't be edited). The box shows the selected item, or the placeholder
+while nothing is selected, and is as wide as its widest item unless given a
+`width` or stretched.
+
+- **Mouse**: pressing the box opens the list and pressing it again closes it.
+  An item is picked on release over it, so press-drag-release works. A press
+  anywhere else just closes the list. The wheel scrolls a long list.
+- **Keys while closed**: Up/Down, Home/End and PgUp/PgDn select another item
+  without opening the list, and a letter or digit selects the next item
+  starting with it. Space, F4 and Alt+Down/Up open the list.
+- **Keys while open**: the same keys move the highlight. Enter, Space, F4 and
+  Alt+Down/Up pick the highlighted item, Tab picks it and moves on, and Esc
+  closes the list without picking anything (and without reaching the cancel
+  button). Shortcuts and menu access keys close the list and work as usual.
+- The list opens in a popup window, like menu dropdowns: below the box, above
+  it if it doesn't fit below, otherwise on the side with more room. It shows
+  up to 10 items and scrolls to keep the highlighted one in view; a thin
+  thumb shows where in the list it is. The selected item is marked with an
+  accent bar.
+- `onSelectionChanged` runs after the user picked another item, once the
+  list has closed, not after `setSelectedIndex()` or `setItems()`.
+
 ## Themes
 
 By default an application follows the OS: `Theme::dark()` while Windows is in
@@ -610,7 +700,9 @@ app.followSystemTheme();                              // Back to following dark 
 
 For your own theme, start from one of these and change its fields, e.g.
 `accentNormal`, `windowBg` or `cornerRadius` (a radius above half a widget's
-height makes pills). `isDark` asks Windows for a matching window frame: the
+height makes pills). Combo boxes use the text box colors (`input...`) and
+their lists the menu colors (`menu...`); unchecked check boxes and radio
+buttons use `toggleBg`, `toggleBgHover`, `toggleBgPressed` and `toggleBorder`. `isDark` asks Windows for a matching window frame: the
 border of custom-chrome windows and the title bar with `chrome="system"`.
 The built-in window icon is drawn in `accentNormal`.
 
@@ -648,8 +740,8 @@ Window management is still left to the OS, so it behaves like a native window:
 
 ## Current limitations
 
-- Widgets: `StackPanel`, `Grid`, `Label`, `Button` and `TextBox`. No margins, scrolling
-  or text wrapping yet.
+- Widgets: `StackPanel`, `Grid`, `Label`, `Button`, `TextBox`, `CheckBox`,
+  `RadioButton` and `ComboBox`. No margins, scrolling or text wrapping yet.
 - Keyboard focus: arrow keys don't move between buttons, the Tab order
   can't be changed, and widgets can't be disabled.
 - Text boxes are single-line, with no password mode, read-only mode or
@@ -658,6 +750,10 @@ Window management is still left to the OS, so it behaves like a native window:
   untested. The caret moves by code point, not by grapheme cluster (an emoji
   with a modifier takes several presses), and right-to-left text isn't
   supported.
+- Combo boxes can't be edited and have no disabled items; their lists scroll
+  with the keys and the wheel, but the scroll thumb can't be dragged. Typing
+  a letter matches only the first character of items, and only ASCII. Check
+  boxes have no third (indeterminate) state.
 - Message box lines don't wrap; break long messages with `\n`.
 - Menus can't nest (no submenus), and top-level menus must contain items.
   A dropdown taller than the screen doesn't scroll.

@@ -1,5 +1,6 @@
 add_library(velo STATIC
     src/Application.cpp
+    src/ComboBox.cpp
     src/Document.cpp
     src/Grid.cpp
     src/Icon.cpp
@@ -10,6 +11,7 @@ add_library(velo STATIC
     src/TextBox.cpp
     src/Theme.cpp
     src/TitleBar.cpp
+    src/ToggleButton.cpp
     src/Widget.cpp
     src/Widgets.cpp
     src/Window.cpp

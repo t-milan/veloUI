@@ -59,10 +59,36 @@ private:
     TextMeasureCache measured;
 };
 
+// --- ButtonBase: pressing and clicking, shared by buttons, check boxes and radio buttons ---
+// A left-button press inside and release inside clicks. While focused, Space
+// presses it and clicks on release; moving the focus away first cancels.
+class ButtonBase : public Widget {
+public:
+    bool isHovered() const { return hovered; }
+    bool isPressed() const { return pressed || spaceDown; }
+
+    // What a click or key press does
+    virtual void click() = 0;
+
+    bool acceptsFocus() const override { return true; }
+    bool handleEvent(const SDL_Event& e) override;
+    bool handleKey(const SDL_KeyboardEvent& key) override;
+
+protected:
+    void focusChanged(bool focused) override;
+
+    bool isPointInside(int x, int y) const;
+
+private:
+    bool hovered   = false;
+    bool pressed   = false; // By the mouse
+    bool spaceDown = false; // By the Space key, until it is released
+};
+
 // --- Button Widget ---
 // Clicked with the mouse, or while focused like a native button: Space presses
 // it and clicks on release, Enter clicks at once.
-class Button : public Widget {
+class Button : public ButtonBase {
 public:
     std::function<void()> onClick;
     bool isDefault = false; // Enter clicks it unless the focused widget uses Enter; drawn with a stronger border
@@ -72,32 +98,22 @@ public:
 
     void setText(const std::string& newText) { text = newText; }
     const std::string& getText() const { return text; }
-    bool isHovered() const { return hovered; }
-    bool isPressed() const { return pressed || spaceDown; }
 
     // Calls onClick, as a click or key press does
-    void click();
+    void click() override;
 
-    bool acceptsFocus() const override { return true; }
-    bool handleEvent(const SDL_Event& e) override;
     bool handleKey(const SDL_KeyboardEvent& key) override;
     void render(RenderContext& ctx) override;
 
 protected:
     // Used when width/height are 0: the text plus kPaddingX on each side
     SDL_Point measureContent(const LayoutContext& ctx) override;
-    void focusChanged(bool focused) override;
 
 private:
     static constexpr int kPaddingX  = 16;
     static constexpr int kMinHeight = 38;
 
-    bool isPointInside(int x, int y) const;
-
     std::string text;
-    bool hovered   = false;
-    bool pressed   = false; // By the mouse
-    bool spaceDown = false; // By the Space key, until it is released
     CachedText cache;
     TextMeasureCache measured;
 };

@@ -6,6 +6,7 @@ target_include_directories(velo_check INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/supp
 add_executable(velo_tests
     main.cpp
     test_application.cpp
+    test_combobox.cpp
     test_document.cpp
     test_focus.cpp
     test_layout.cpp
@@ -13,6 +14,7 @@ add_executable(velo_tests
     test_menu.cpp
     test_textbox.cpp
     test_titlebar.cpp
+    test_toggles.cpp
     test_widgets.cpp
 )
 target_link_libraries(velo_tests PRIVATE velo::velo velo_check)

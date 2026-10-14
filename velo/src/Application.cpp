@@ -124,7 +124,7 @@ bool Application::processEvents() {
         Window& window = *windows_[i];
         if (!window.open_) continue;
         window.tick(now);
-        window.syncDropdownPopup();
+        window.syncPopup();
         window.paint();
     }
 

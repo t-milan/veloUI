@@ -42,6 +42,11 @@ Theme Theme::dark() {
     t.selectionBg      = rgb(0x0078D4);
     t.caret            = rgb(0xFFFFFF);
 
+    t.toggleBg        = rgb(0x1D1D1D);
+    t.toggleBgHover   = rgb(0x292929);
+    t.toggleBgPressed = rgb(0x272727);
+    t.toggleBorder    = rgb(0xFFFFFF, 139);
+
     t.titleText         = rgb(0xFFFFFF);
     t.titleTextInactive = rgb(0x8A8A8A);
     t.captionHover      = rgb(0xFFFFFF, 15);
@@ -87,6 +92,11 @@ Theme Theme::classic() {
     t.selectionBg      = rgb(0x2563EB, 170);
     t.caret            = rgb(0xF4F4F5);
 
+    t.toggleBg        = rgb(0x27272A); // Zinc 800
+    t.toggleBgHover   = rgb(0x3F3F46); // Zinc 700
+    t.toggleBgPressed = rgb(0x333338);
+    t.toggleBorder    = rgb(0x71717A); // Zinc 500
+
     t.titleText         = rgb(0xE4E4E7); // Zinc 200
     t.titleTextInactive = rgb(0x71717A);
     t.captionHover      = rgb(0xFFFFFF, 24);
@@ -130,6 +140,11 @@ Theme Theme::nord() {
     t.inputPlaceholder = rgb(0x6C778A);
     t.selectionBg      = rgb(0x5E81AC, 200);
     t.caret            = rgb(0xECEFF4);
+
+    t.toggleBg        = rgb(0x3B4252);
+    t.toggleBgHover   = rgb(0x434C5E);
+    t.toggleBgPressed = rgb(0x353B49);
+    t.toggleBorder    = rgb(0x7B88A1);
 
     t.titleText         = rgb(0xD8DEE9);
     t.titleTextInactive = rgb(0x616E88);

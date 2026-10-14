@@ -61,18 +61,8 @@ void Label::render(RenderContext& ctx) {
     }
 }
 
-// --- Button ---
-Button::Button(std::string txt, int w, int h) : text(std::move(txt)) {
-    width  = w;
-    height = h;
-}
-
-SDL_Point Button::measureContent(const LayoutContext& ctx) {
-    SDL_Point size = measured.measure(ctx, text);
-    return {size.x + kPaddingX * 2, std::max(size.y, kMinHeight)};
-}
-
-bool Button::handleEvent(const SDL_Event& e) {
+// --- ButtonBase ---
+bool ButtonBase::handleEvent(const SDL_Event& e) {
     if (e.type == SDL_EVENT_MOUSE_MOTION) {
         bool inside = isPointInside(toPixel(e.motion.x), toPixel(e.motion.y));
         if (inside != hovered) {
@@ -97,23 +87,46 @@ bool Button::handleEvent(const SDL_Event& e) {
     return false;
 }
 
+bool ButtonBase::handleKey(const SDL_KeyboardEvent& key) {
+    if (key.key != SDLK_SPACE) return false;
+    if (key.down) {
+        if (key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI)) return false;
+        if (!key.repeat) spaceDown = true;
+        return true;
+    }
+    if (!spaceDown) return false;
+    spaceDown = false;
+    click();
+    return true;
+}
+
+void ButtonBase::focusChanged(bool focused) {
+    if (!focused) spaceDown = false; // Releasing Space elsewhere must not click
+}
+
+bool ButtonBase::isPointInside(int x, int y) const {
+    return x >= bounds.x && x < (bounds.x + bounds.w) &&
+           y >= bounds.y && y < (bounds.y + bounds.h);
+}
+
+// --- Button ---
+Button::Button(std::string txt, int w, int h) : text(std::move(txt)) {
+    width  = w;
+    height = h;
+}
+
+SDL_Point Button::measureContent(const LayoutContext& ctx) {
+    SDL_Point size = measured.measure(ctx, text);
+    return {size.x + kPaddingX * 2, std::max(size.y, kMinHeight)};
+}
+
 void Button::click() {
     if (onClick) onClick();
 }
 
 bool Button::handleKey(const SDL_KeyboardEvent& key) {
+    if (ButtonBase::handleKey(key)) return true;
     const bool modified = (key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI)) != 0;
-    if (key.key == SDLK_SPACE) {
-        if (key.down) {
-            if (modified) return false;
-            if (!key.repeat) spaceDown = true;
-            return true;
-        }
-        if (!spaceDown) return false;
-        spaceDown = false;
-        click();
-        return true;
-    }
     if ((key.key == SDLK_RETURN || key.key == SDLK_KP_ENTER) && key.down && !modified) {
         if (!key.repeat) click();
         return true;
@@ -121,18 +134,14 @@ bool Button::handleKey(const SDL_KeyboardEvent& key) {
     return false;
 }
 
-void Button::focusChanged(bool focused) {
-    if (!focused) spaceDown = false; // Releasing Space elsewhere must not click
-}
-
 void Button::render(RenderContext& ctx) {
     const Theme& theme = ctx.theme;
     const bool down    = isPressed();
     SDL_Color bg;
     if (isDefault) {
-        bg = down ? theme.accentActive : (hovered ? theme.accentHover : theme.accentNormal);
+        bg = down ? theme.accentActive : (isHovered() ? theme.accentHover : theme.accentNormal);
     } else {
-        bg = down ? theme.btnActive : (hovered ? theme.btnHover : theme.btnNormal);
+        bg = down ? theme.btnActive : (isHovered() ? theme.btnHover : theme.btnNormal);
     }
 
     // Subtle 1px press offset for snappy tactile feedback
@@ -161,11 +170,6 @@ void Button::render(RenderContext& ctx) {
         };
         drawTexture(ctx.renderer, cache.texture, txtRect);
     }
-}
-
-bool Button::isPointInside(int x, int y) const {
-    return x >= bounds.x && x < (bounds.x + bounds.w) &&
-           y >= bounds.y && y < (bounds.y + bounds.h);
 }
 
 } // namespace velo

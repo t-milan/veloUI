@@ -9,6 +9,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace velo {
@@ -26,7 +27,8 @@ SDL_Event pointerOutside(SDL_WindowID windowID) {
 }
 
 bool isTabStop(const Widget& widget) {
-    return widget.acceptsFocus() && widget.tabStop && widget.bounds.w > 0 && widget.bounds.h > 0;
+    return widget.acceptsFocus() && widget.tabStop && widget.inTabOrder() && widget.bounds.w > 0 &&
+           widget.bounds.h > 0;
 }
 
 // Tab stops in markup order, plus the focused widget even if it isn't one, so
@@ -183,7 +185,8 @@ Window::Window(Application& app, UIDocument document, Window* parent)
             detail::installBorderlessMaximizeFix(window_);
         }
     }
-    if (doc_.menu) createDropdownPopup();
+    if (doc_.menu && createPopup()) doc_.menu->dropdownInWindow = false;
+    updatePopupArea();
 
     relayout();
     if (dialog) setFocus(nextTabStop(false)); // Needs the layout: empty widgets are no tab stops
@@ -323,10 +326,11 @@ void Window::handleWindowEvent(const SDL_Event& event) {
         break;
     case SDL_EVENT_WINDOW_MOVED:
     case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
-        updateDropdownArea();
+        updatePopupArea();
         break;
     case SDL_EVENT_WINDOW_RESIZED:
         relayout(); // No-op if the live resize watch already laid out this size
+        if (popupFailed_) updatePopupArea(); // Popups stay inside the window
         dirty_ = true;
         break;
     case SDL_EVENT_WINDOW_EXPOSED:
@@ -431,6 +435,12 @@ void Window::dispatch(const SDL_Event& input) {
         }
     }
 
+    // While the focused widget's popup is open, all mouse input belongs to the
+    // widget, including the click outside that closes the popup
+    if (focus_ && focus_->popup()) {
+        dirty_ |= focus_->handleEvent(event);
+        return;
+    }
     if (MenuBar* menu = doc_.menu.get()) {
         // While a menu is open or has keyboard focus, input belongs to it alone,
         // including the click outside that closes it
@@ -466,6 +476,9 @@ void Window::dispatchKey(const SDL_Event& event) {
     // Left Alt always goes to the menu bar.
     if (focus_ && key.key != SDLK_LALT && focus_->handleKey(key)) {
         if (menu) menu->cancelAltTap();
+        if (Widget* next = std::exchange(focus_->focusRequest_, nullptr); next && setFocus(next)) {
+            focusVisible_ = true; // Moved by the keyboard, e.g. with arrow keys between radio buttons
+        }
         dirty_ = true;
         return;
     }
@@ -502,6 +515,7 @@ void Window::dispatchKey(const SDL_Event& event) {
 }
 
 void Window::releasePointer() {
+    if (focus_) focus_->closePopup();
     const SDL_Event outside = pointerOutside(SDL_GetWindowID(window_));
     if (titleBar_) titleBar_->handleEvent(outside);
     if (doc_.root) doc_.root->handleEvent(outside);
@@ -513,7 +527,10 @@ bool Window::setFocus(Widget* widget) {
     if (widget == focus_) return true;
     if (focus_) focus_->setFocused(false);
     focus_ = widget;
-    if (focus_) focus_->setFocused(active_);
+    if (focus_) {
+        focus_->setPopupArea(popupArea_);
+        focus_->setFocused(active_);
+    }
     updateTextInput();
     dirty_ = true;
     return true;
@@ -582,17 +599,17 @@ void Window::tick(Uint64 now) {
     if (due && now >= due) dirty_ |= focus_->tick(now);
 }
 
-// Dropdowns go in a popup window so they can extend past the window's edges.
-// It never takes focus (keys stay with the window, which stays active) and uses
-// the software renderer: ~0.2 ms to create and a few MB, where a GPU renderer
-// would take ~155 ms and tens of MB for a small, rarely drawn window. If it
-// can't be created, dropdowns are drawn inside the window instead.
-void Window::createDropdownPopup() {
+// Dropdowns and widget popups go in a popup window so they can extend past the
+// window's edges. It never takes focus (keys stay with the window, which stays
+// active) and uses the software renderer: ~0.2 ms to create and a few MB, where
+// a GPU renderer would take ~155 ms and tens of MB for a small, rarely drawn
+// window. If it can't be created, they are drawn inside the window instead.
+bool Window::createPopup() {
     SDL_PropertiesID props = SDL_CreateProperties();
     SDL_SetPointerProperty(props, SDL_PROP_WINDOW_CREATE_PARENT_POINTER, window_);
     SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_MENU_BOOLEAN, true);
     SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_FOCUSABLE_BOOLEAN, false);
-    SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_CONSTRAIN_POPUP_BOOLEAN, false); // MenuBar places it
+    SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_CONSTRAIN_POPUP_BOOLEAN, false); // Its owner places it
     SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_HIDDEN_BOOLEAN, true);
     SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_X_NUMBER, 0); // Relative to the window
     SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_Y_NUMBER, 0);
@@ -603,43 +620,59 @@ void Window::createDropdownPopup() {
     if (popup_) popupRenderer_ = SDL_CreateRenderer(popup_, SDL_SOFTWARE_RENDERER);
     if (!popupRenderer_) {
         if (popup_) SDL_DestroyWindow(popup_);
-        popup_ = nullptr;
-        return; // Dropdowns stay inside the window
+        popup_       = nullptr;
+        popupFailed_ = true;
+        return false;
     }
     SDL_SetRenderDrawBlendMode(popupRenderer_, SDL_BLENDMODE_BLEND);
     popupID_ = SDL_GetWindowID(popup_);
     detail::styleDropdownPopup(popup_);
     detail::setDarkFrame(popup_, ctx_.theme.isDark);
-
-    doc_.menu->dropdownInWindow = false;
-    updateDropdownArea();
+    return true;
 }
 
-void Window::updateDropdownArea() {
-    if (!popup_) return;
-    SDL_Rect usable;
-    int x, y;
-    const SDL_DisplayID display = SDL_GetDisplayForWindow(window_);
-    if (display && SDL_GetDisplayUsableBounds(display, &usable) && SDL_GetWindowPosition(window_, &x, &y)) {
-        doc_.menu->setDropdownArea({usable.x - x, usable.y - y, usable.w, usable.h});
-        dirty_ = true;
+void Window::updatePopupArea() {
+    if (popupFailed_) {
+        int w, h;
+        SDL_GetWindowSize(window_, &w, &h);
+        popupArea_ = {0, 0, w, h};
+    } else {
+        SDL_Rect usable;
+        int x, y;
+        const SDL_DisplayID display = SDL_GetDisplayForWindow(window_);
+        if (!display || !SDL_GetDisplayUsableBounds(display, &usable) || !SDL_GetWindowPosition(window_, &x, &y)) {
+            return;
+        }
+        popupArea_ = {usable.x - x, usable.y - y, usable.w, usable.h};
+        if (popup_ && doc_.menu) doc_.menu->setDropdownArea(popupArea_); // Else its dropdowns stay in the window
     }
+    if (focus_) focus_->setPopupArea(popupArea_);
+    dirty_ = true;
 }
 
-void Window::syncDropdownPopup() {
-    if (!popup_) return;
-    if (layoutDirty_) layoutWindow(laidOutSize_.x, laidOutSize_.y); // Dropdown placement is part of layout
+const SDL_Rect* Window::openPopup() const {
+    if (doc_.menu && doc_.menu->isOpen()) return doc_.menu->openDropdown();
+    return focus_ ? focus_->popup() : nullptr;
+}
 
-    const SDL_Rect* dropdown = doc_.menu->openDropdown();
-    if (!dropdown) {
+void Window::syncPopup() {
+    const bool widgetPopup = focus_ && focus_->popup();
+    if (!popupShown_ && !widgetPopup && !(popup_ && doc_.menu && doc_.menu->isOpen())) return;
+    if (layoutDirty_) layoutWindow(laidOutSize_.x, laidOutSize_.y); // Popup placement is part of layout
+
+    if (widgetPopup && !popup_ && !popupFailed_ && !createPopup()) {
+        updatePopupArea(); // From now on the popup is drawn inside the window
+    }
+    const SDL_Rect* rect = popup_ ? openPopup() : nullptr;
+    if (!rect) {
         if (popupShown_) {
             SDL_HideWindow(popup_);
             popupShown_ = false;
         }
         return;
     }
-    if (!popupShown_ || !SDL_RectsEqual(dropdown, &popupRect_)) {
-        popupRect_ = *dropdown;
+    if (!popupShown_ || !SDL_RectsEqual(rect, &popupRect_)) {
+        popupRect_ = *rect;
         SDL_SetWindowPosition(popup_, popupRect_.x, popupRect_.y); // Relative to the window
         SDL_SetWindowSize(popup_, popupRect_.w, popupRect_.h);
         dirty_ = true;
@@ -698,7 +731,10 @@ void Window::renderFrame() {
         titleBar_->render(ctx_); // Drawn after the content so it never overlaps the chrome
     }
     if (doc_.menu) {
-        doc_.menu->render(ctx_); // Last: an in-window dropdown covers the content
+        doc_.menu->render(ctx_); // An in-window dropdown covers the content
+    }
+    if (!popup_ && focus_ && focus_->popup()) {
+        focus_->renderPopup(ctx_, {0, 0}); // Without a popup window: over everything else
     }
     if (parent_) {
         // Dialogs share their parent's background: a border shows where they end
@@ -713,17 +749,25 @@ void Window::renderFrame() {
         popupCtx.renderer      = popupRenderer_;
         SDL_SetRenderDrawColor(popupRenderer_, bg.r, bg.g, bg.b, 255);
         SDL_RenderClear(popupRenderer_);
-        doc_.menu->renderDropdown(popupCtx, {popupRect_.x, popupRect_.y});
+        const SDL_Point origin = {popupRect_.x, popupRect_.y};
+        if (doc_.menu && doc_.menu->isOpen()) {
+            doc_.menu->renderDropdown(popupCtx, origin);
+        } else if (focus_) {
+            focus_->renderPopup(popupCtx, origin);
+        }
         SDL_RenderPresent(popupRenderer_);
     }
 }
 
 SDL_HitTestResult SDLCALL Window::hitTest(SDL_Window* window, const SDL_Point* point, void* data) {
     auto* self = static_cast<Window*>(data);
-    // While a menu has the input, a click anywhere (even on the title bar or an
-    // edge) must reach it so it can close. With a dialog open, nothing may move
-    // or resize the window, where the system doesn't disable it.
-    if ((self->doc_.menu && self->doc_.menu->capturesInput()) || self->hasDialog()) return SDL_HITTEST_NORMAL;
+    // While a menu or a popup has the input, a click anywhere (even on the title
+    // bar or an edge) must reach it so it can close. With a dialog open, nothing
+    // may move or resize the window, where the system doesn't disable it.
+    if ((self->doc_.menu && self->doc_.menu->capturesInput()) || (self->focus_ && self->focus_->popup()) ||
+        self->hasDialog()) {
+        return SDL_HITTEST_NORMAL;
+    }
     int w, h;
     SDL_GetWindowSize(window, &w, &h);
     const bool resizable = self->doc_.resizable && (SDL_GetWindowFlags(window) & SDL_WINDOW_MAXIMIZED) == 0;

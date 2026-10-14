@@ -1,7 +1,9 @@
 #include "velo/Document.h"
 
+#include "velo/ComboBox.h"
 #include "velo/Grid.h"
 #include "velo/TextBox.h"
+#include "velo/ToggleButton.h"
 #include "velo/Widgets.h"
 
 #include <algorithm>
@@ -135,6 +137,25 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
         auto box         = std::make_unique<TextBox>(node.attr("text"));
         box->placeholder = node.attr("placeholder");
         widget           = std::move(box);
+    } else if (node.tag == "CheckBox") {
+        auto box = std::make_unique<CheckBox>(node.attr("text"));
+        box->setChecked(parseBool(node.attr("checked"), false));
+        widget = std::move(box);
+    } else if (node.tag == "RadioButton") {
+        auto radio = std::make_unique<RadioButton>(node.attr("text"), node.attr("group"));
+        radio->setChecked(parseBool(node.attr("checked"), false)); // Not in the tree yet: leaves the others alone
+        widget = std::move(radio);
+    } else if (node.tag == "ComboBox") {
+        // Its children are the items, not widgets
+        auto combo         = std::make_unique<ComboBox>();
+        combo->placeholder = node.attr("placeholder");
+        for (const auto& child : node.children) {
+            if (child.tag == "Item") combo->addItem(child.attr("text"));
+        }
+        combo->setSelectedIndex(parseInt(node.attr("selectedindex"), -1));
+        applyCommonAttributes(*combo, node);
+        registerId(*combo, node, doc);
+        return combo;
     } else {
         widget = std::make_unique<Widget>();
     }

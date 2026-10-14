@@ -29,28 +29,24 @@ void drawTexture(SDL_Renderer* renderer, SDL_Texture* texture, const SDL_Rect& d
 
 namespace {
 
-// A white disc of the given radius whose alpha is its coverage of each pixel
-// (4x4 samples), drawn once per renderer and radius. The texture lives in the
-// renderer's properties, so it goes when the renderer does.
-SDL_Texture* discTexture(SDL_Renderer* renderer, int radius) {
-    char name[32];
-    SDL_snprintf(name, sizeof name, "velo.disc.%d", radius);
+// A white mask whose alpha is how much of each pixel (4x4 samples) covered(x, y)
+// covers, made once per renderer and name. The texture lives in the renderer's
+// properties, so it goes when the renderer does.
+template <typename Covered>
+SDL_Texture* maskTexture(SDL_Renderer* renderer, const char* name, int w, int h, Covered covered) {
     const SDL_PropertiesID props = SDL_GetRendererProperties(renderer);
     if (auto* texture = static_cast<SDL_Texture*>(SDL_GetPointerProperty(props, name, nullptr))) return texture;
 
-    const int size       = radius * 2;
-    SDL_Surface* surface = SDL_CreateSurface(size, size, SDL_PIXELFORMAT_RGBA32);
+    SDL_Surface* surface = SDL_CreateSurface(w, h, SDL_PIXELFORMAT_RGBA32);
     if (!surface) return nullptr;
     constexpr int kSamples = 4;
-    const float r          = static_cast<float>(radius);
-    for (int y = 0; y < size; ++y) {
+    for (int y = 0; y < h; ++y) {
         auto* row = reinterpret_cast<Uint8*>(surface->pixels) + y * surface->pitch;
-        for (int x = 0; x < size; ++x) {
+        for (int x = 0; x < w; ++x) {
             int inside = 0;
             for (int sy = 0; sy < kSamples; ++sy) {
                 for (int sx = 0; sx < kSamples; ++sx) {
-                    const float dx = x + (sx + 0.5f) / kSamples - r, dy = y + (sy + 0.5f) / kSamples - r;
-                    if (dx * dx + dy * dy <= r * r) ++inside;
+                    if (covered(x + (sx + 0.5f) / kSamples, y + (sy + 0.5f) / kSamples)) ++inside;
                 }
             }
             Uint8* pixel = row + x * 4;
@@ -65,6 +61,32 @@ SDL_Texture* discTexture(SDL_Renderer* renderer, int radius) {
     SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_NEAREST);
     SDL_SetPointerProperty(props, name, texture);
     return texture;
+}
+
+// A disc of the given radius, or with a width less than the radius, a ring of
+// that width along its edge
+SDL_Texture* discTexture(SDL_Renderer* renderer, int radius, int width = 0) {
+    char name[40];
+    if (width <= 0 || width >= radius) {
+        SDL_snprintf(name, sizeof name, "velo.disc.%d", radius);
+        width = radius;
+    } else {
+        SDL_snprintf(name, sizeof name, "velo.ring.%d.%d", radius, width);
+    }
+    const float outer = static_cast<float>(radius), inner = outer - width;
+    return maskTexture(renderer, name, radius * 2, radius * 2, [=](float x, float y) {
+        const float d = (x - outer) * (x - outer) + (y - outer) * (y - outer);
+        return d <= outer * outer && d >= inner * inner;
+    });
+}
+
+// Distance from (x, y) to the segment from a to b
+float segmentDistance(float x, float y, SDL_FPoint a, SDL_FPoint b) {
+    const float dx = b.x - a.x, dy = b.y - a.y;
+    float t        = ((x - a.x) * dx + (y - a.y) * dy) / (dx * dx + dy * dy);
+    t              = SDL_clamp(t, 0.0f, 1.0f);
+    const float px = a.x + t * dx - x, py = a.y + t * dy - y;
+    return SDL_sqrtf(px * px + py * py);
 }
 
 } // namespace
@@ -107,6 +129,62 @@ void fillRoundedRectWithBorder(SDL_Renderer* renderer, const SDL_Rect& rect, int
     fillRoundedRect(renderer,
                     {rect.x + borderWidth, rect.y + borderWidth, rect.w - borderWidth * 2, rect.h - borderWidth * 2},
                     std::max(radius - borderWidth, 0), fill);
+}
+
+void strokeRoundedRect(SDL_Renderer* renderer, const SDL_Rect& rect, int radius, SDL_Color color, int width) {
+    if (rect.w <= 0 || rect.h <= 0 || width <= 0) return;
+    radius = std::min({radius, rect.w / 2, rect.h / 2});
+    width  = std::min({width, rect.w / 2, rect.h / 2});
+    if (radius > 0) width = std::min(width, radius); // Edges and corners then never overlap
+    SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a);
+    SDL_Texture* ring = radius > 0 ? discTexture(renderer, radius, width) : nullptr;
+
+    // Four edges; with rounded corners, quarters of an antialiased ring join them
+    const float x = static_cast<float>(rect.x), y = static_cast<float>(rect.y);
+    const float w = static_cast<float>(rect.w), h = static_cast<float>(rect.h);
+    const float r = ring ? static_cast<float>(radius) : 0.0f, s = static_cast<float>(width);
+    const float side = ring ? r : s; // Where the left and right edges start and end
+    const SDL_FRect edges[4] = {{x + r, y, w - r * 2, s}, {x + r, y + h - s, w - r * 2, s},
+                                {x, y + side, s, h - side * 2}, {x + w - s, y + side, s, h - side * 2}};
+    SDL_RenderFillRects(renderer, edges, 4);
+    if (!ring) return;
+
+    SDL_SetTextureColorMod(ring, color.r, color.g, color.b);
+    SDL_SetTextureAlphaMod(ring, color.a);
+    const SDL_FRect corners[4][2] = {
+        {{0, 0, r, r}, {x, y, r, r}},
+        {{r, 0, r, r}, {x + w - r, y, r, r}},
+        {{0, r, r, r}, {x, y + h - r, r, r}},
+        {{r, r, r, r}, {x + w - r, y + h - r, r, r}},
+    };
+    for (const auto& corner : corners) SDL_RenderTexture(renderer, ring, &corner[0], &corner[1]);
+}
+
+void drawGlyph(SDL_Renderer* renderer, Glyph glyph, const SDL_Rect& rect, SDL_Color color) {
+    if (rect.w <= 0 || rect.h <= 0) return;
+
+    // Polylines in units of the rect, and their stroke width relative to its smaller side
+    static constexpr SDL_FPoint kCheckMark[]   = {{0.12f, 0.54f}, {0.38f, 0.78f}, {0.88f, 0.24f}};
+    static constexpr SDL_FPoint kChevronDown[] = {{0.12f, 0.32f}, {0.5f, 0.7f}, {0.88f, 0.32f}};
+    const bool check         = glyph == Glyph::CheckMark;
+    const SDL_FPoint* points = check ? kCheckMark : kChevronDown;
+    const int count          = check ? SDL_arraysize(kCheckMark) : SDL_arraysize(kChevronDown);
+    const float halfStroke   = std::max(std::min(rect.w, rect.h) * (check ? 0.14f : 0.11f), 1.0f) / 2;
+
+    char name[48];
+    SDL_snprintf(name, sizeof name, "velo.glyph.%d.%dx%d", static_cast<int>(glyph), rect.w, rect.h);
+    const float w = static_cast<float>(rect.w), h = static_cast<float>(rect.h);
+    SDL_Texture* texture = maskTexture(renderer, name, rect.w, rect.h, [&](float x, float y) {
+        for (int i = 1; i < count; ++i) {
+            const SDL_FPoint a = {points[i - 1].x * w, points[i - 1].y * h}, b = {points[i].x * w, points[i].y * h};
+            if (segmentDistance(x, y, a, b) <= halfStroke) return true;
+        }
+        return false;
+    });
+    if (!texture) return;
+    SDL_SetTextureColorMod(texture, color.r, color.g, color.b);
+    SDL_SetTextureAlphaMod(texture, color.a);
+    drawTexture(renderer, texture, rect);
 }
 
 SDL_Point LayoutContext::textSize(const std::string& text, TTF_Font* withFont) const {
@@ -196,6 +274,7 @@ void Widget::render(RenderContext& ctx) {
 }
 
 void Widget::addChild(std::unique_ptr<Widget> child) {
+    child->parent_ = this;
     children.push_back(std::move(child));
 }
 
@@ -214,14 +293,15 @@ void CachedText::destroy() {
 
 void CachedText::update(RenderContext& ctx, const std::string& newText, SDL_Color newColor, TTF_Font* newFont) {
     if (!newFont) newFont = ctx.font;
-    if (texture && text == newText && font == newFont &&
+    if (texture && text == newText && font == newFont && renderer == ctx.renderer &&
         color.r == newColor.r && color.g == newColor.g && color.b == newColor.b) {
         return; // Cache hit! Zero work needed.
     }
     destroy();
-    text  = newText;
-    color = newColor;
-    font  = newFont;
+    text     = newText;
+    color    = newColor;
+    font     = newFont;
+    renderer = ctx.renderer;
     if (text.empty() || !font) return;
 
     SDL_Surface* surf = TTF_RenderText_Blended(font, text.c_str(), 0, color);
