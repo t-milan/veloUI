@@ -18,7 +18,7 @@ without a window.
 - **Two-pass layout.** Widgets measure their desired size, then parents
   arrange them in slots with alignment. Layout only re-runs on resize or
   `markDirty()`, not on every hover repaint; see [Layout](#layout).
-- **Cached text.** Each `Label`/`Button` holds its rendered text as an
+- **Cached text.** Each `Label`, `Button` and `TextBox` holds its rendered text as an
   `SDL_Texture` and only re-runs `TTF_RenderText_Blended` when the text or
   color changes.
 - **Zero-dependency markup parser.** A single-pass `std::string_view` parser,
@@ -60,11 +60,13 @@ velo/                      the library (CMake target velo::velo)
     TextBox.h              single-line text entry
     Theme.h                themes (light, dark, classic, nord, system), parseHexColor, parseInt
     TitleBar.h             custom title bar, caption buttons, window hit testing
-    Widget.h               Widget base class, two-pass layout, keyboard focus hooks, CachedText
+    Widget.h               Widget base class, two-pass layout, focus/text input/tick hooks,
+                           drawing helpers (incl. rounded rectangles), CachedText
     Widgets.h              StackPanel, Label, Button
-    Window.h               a window or dialog: getById<T>(), markDirty(), openDialog(), close(), focus
+    Window.h               a window or dialog: getById<T>(), markDirty(), openDialog(), close(), focus, theme()
   src/
-    PlatformChrome.cpp     Windows-specific borderless window fixes
+    PlatformChrome.cpp     Windows-specific window fixes: borderless maximize, corners, dark frame
+    Theme.cpp              the built-in themes and Theme::system()
 examples/
   diagnostics/             demo app: Model, IView, View, Presenter + Presenter tests
   layout/                  layout showcase: Grid, horizontal StackPanel, alignment, menu bar, message boxes,
@@ -142,19 +144,25 @@ be loaded the UI still runs, without text.
 ctest --test-dir build --output-on-failure
 ```
 
-- `velo_tests` covers the markup parser, color/int parsing, document building
-  and `getById` type checks, layout (alignment, both StackPanel orientations,
-  Grid track sizing, spans and placement, using a fake text measurer),
-  button hover/press/click logic, the title bar (caption buttons, drag area, resize-edge hit testing),
-  the menu bar (markup, shortcut parsing, dropdown layout, mouse and keyboard navigation),
-  the built-in icon, windows and dialogs (event routing, modality, closing
-  and quitting, message boxes, sizing to content), and keyboard focus (Tab
-  order, click to focus, button keys, default and cancel buttons, key routing
-  with a menu bar), and text boxes (editing, UTF-8, selection, word movement,
-  undo, mouse, scrolling, caret blinking, text input routing, clipboard), and
-  themes (presets, theme colors from markup, switching themes). It uses synthetic
-  `SDL_Event`s; the window tests run SDL's offscreen "dummy" video driver, so
-  nothing appears on screen.
+- `velo_tests` covers:
+  - the markup parser, color/int parsing, document building and `getById`
+    type checks
+  - layout: alignment, both StackPanel orientations, Grid track sizing, spans
+    and placement, using a fake text measurer
+  - button hover/press/click logic and the built-in icon
+  - the title bar: caption buttons, drag area, resize-edge hit testing
+  - the menu bar: markup, shortcut parsing, dropdown layout, mouse and
+    keyboard navigation
+  - windows and dialogs: event routing, modality, closing and quitting,
+    message boxes, sizing to content
+  - keyboard focus: Tab order, click to focus, button keys, default and
+    cancel buttons, key routing with a menu bar
+  - text boxes: editing, UTF-8, selection, word movement, undo, mouse,
+    scrolling, caret blinking, text input routing, clipboard
+  - themes: the presets, theme colors from markup, switching themes
+
+  It uses synthetic `SDL_Event`s; the window tests run SDL's offscreen
+  "dummy" video driver, so nothing appears on screen.
 - `diagnostics_tests` drives the Presenter through a fake View. It links
   neither velo nor SDL.
 
@@ -229,7 +237,7 @@ one `Menu` (see [Menus](#menus)), before or after the content.
 | `Grid`       | `rows` (`*`), `columns` (`*`), `padding` (0), `spacing` (0), `rowspacing`, `columnspacing` (both default to `spacing`) |
 | `Label`      | `text`, `color` (`primary`, `secondary` or `#RRGGBB`). Sizes to its text, at least 26 px tall. |
 | `Button`     | `text`, `width` (150), `height` (38), `default` (`false`), `cancel` (`false`) |
-| `TextBox`    | `text`, `placeholder`. 160 px wide unless stretched or given a `width`, 32 px tall. |
+| `TextBox`    | `text`, `placeholder`. 160 px wide unless stretched or given a `width`; at least 32 px tall. |
 | `Menu`       | Menu bar; contains top-level `MenuItem`s                      |
 | `MenuItem`   | `header`, `shortcut`, `enabled` (`true`), `checkable` (`false`), `checked` (`false`) |
 | `Separator`  | Line between items of a dropdown                              |
@@ -260,9 +268,11 @@ title bar, taskbar and Alt+Tab; without it VeloUI draws a default icon.
 
 Colors must be `#RRGGBB`. Leave them out where you can: a `Label`'s
 `primary` and `secondary` colors and the window background come from the
-theme, so they work in both light and dark mode. Attribute values must be in double quotes. Comments,
-character entities (`&amp;` etc.) and text content between tags are not
-supported. Unknown elements become plain containers.
+theme, so they work in both light and dark mode.
+
+Attribute values must be in double quotes. Comments, character entities
+(`&amp;` etc.) and text content between tags are not supported. Unknown
+elements become plain containers.
 
 ## Using the library
 
@@ -483,9 +493,9 @@ Closing:
 - The application quits once its last top-level window has closed.
 
 `onKeyDown` receives the key presses that nothing else used (see
-[Keyboard focus](#keyboard-focus)). `setTitle()` renames a window. `Application::processEvents()`
-handles the queued events once, without waiting, for driving VeloUI from
-another loop or tests.
+[Keyboard focus](#keyboard-focus)). `setTitle()` renames a window.
+`Application::processEvents()` handles the queued events once, without
+waiting, for driving VeloUI from another loop or tests.
 
 ## Keyboard focus
 
@@ -507,14 +517,15 @@ Buttons and text boxes take focus; labels and panels don't.
 - **Default and cancel buttons**: Enter clicks the `default="true"` button,
   unless the focused widget uses Enter itself (a focused button clicks
   itself instead). Esc clicks the `cancel="true"` button. The default button
-  has a stronger border.
+  is filled with the theme's accent color (in the classic theme, it has a
+  stronger border instead).
 
 A key press goes to the first of these that uses it:
 
 1. An open menu, or the menu bar when it has keyboard focus
 2. The focused widget. This comes before menu shortcuts, so a widget keeps
-   keys it uses (a future text box keeps `Del` even if an Edit menu declares
-   it). Left Alt always goes to the menu bar.
+   keys it uses (a text box keeps `Del` even if an Edit menu declares it).
+   Left Alt always goes to the menu bar.
 3. Menu shortcuts, Alt and F10
 4. Tab and Shift+Tab
 5. Enter and Esc for the default and cancel buttons
@@ -522,8 +533,13 @@ A key press goes to the first of these that uses it:
 
 From code, `focusedWidget()` returns the focused widget, `setFocus(widget)`
 focuses one (or clears the focus with `nullptr`), and `moveFocus()` does what
-Tab does. Custom widgets take focus by overriding `acceptsFocus()` and
-`handleKey()`, which returns whether the widget used the key.
+Tab does.
+
+Custom widgets take focus by overriding `acceptsFocus()` and `handleKey()`,
+which returns whether the widget used the key. A widget that edits text also
+overrides `wantsTextInput()` and `handleTextInput()`, and one with timed
+state (like the caret) overrides `nextTick()` and `tick()`: the event loop
+sleeps until the focused widget's next tick is due.
 
 ## Text boxes
 
@@ -600,7 +616,8 @@ The built-in window icon is drawn in `accentNormal`.
 
 Widgets look colors up in the theme when they draw, so nothing needs rebuilding
 when it changes. Colors fixed in markup (`bg`, a `Label`'s `#RRGGBB`) stay as
-they are in every theme.
+they are in every theme. From code, `Label::setTone()` picks the theme's
+primary or secondary text color and `Label::setColor()` fixes one.
 
 A theme is about 200 bytes. Rounded corners are drawn from one small
 antialiased disc texture per radius and renderer, made on first use: a rounded
