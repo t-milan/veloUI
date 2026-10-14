@@ -1,8 +1,10 @@
 // Layout showcase: Grid, horizontal StackPanel and alignment, plus a menu bar,
-// message boxes and keyboard focus (Tab, and Enter for the default button)
+// message boxes, keyboard focus (Tab, and Enter for the default button) and a
+// dialog with a text box (File > Rename Window...)
 #include <velo/Application.h>
 #include <velo/Menu.h>
 #include <velo/MessageBox.h>
+#include <velo/TextBox.h>
 #include <velo/Widgets.h>
 
 #include <SDL3/SDL_main.h> // Entry point: WinMain on Windows
@@ -17,6 +19,7 @@ int main(int argc, char* argv[]) {
                 <MenuItem header="_File">
                     <MenuItem id="mnuRefresh" header="_Refresh" shortcut="F5" />
                     <MenuItem id="mnuReset" header="Re_set Counter" shortcut="Ctrl+Shift+R" enabled="false" />
+                    <MenuItem id="mnuRename" header="Re_name Window..." shortcut="F2" />
                     <Separator />
                     <MenuItem id="mnuExit" header="E_xit" />
                 </MenuItem>
@@ -79,6 +82,31 @@ int main(int argc, char* argv[]) {
                                  reset->enabled = false;
                                  window.markDirty();
                              });
+    };
+
+    // A dialog with a text box: Enter accepts (the default button), Esc cancels
+    window.getById<velo::MenuItem>("mnuRename")->onClick = [&]() {
+        velo::Window& dialog = window.openDialog(R"xaml(
+            <Window title="Rename Window" width="auto" height="auto" resizable="false">
+                <StackPanel padding="20" spacing="12" minwidth="340">
+                    <Label text="Window title" color="#A1A1AA" />
+                    <TextBox id="txtTitle" placeholder="Enter a title" />
+                    <StackPanel orientation="horizontal" padding="0" spacing="8" halign="right">
+                        <Button id="btnRename" text="Rename" width="96" height="32" default="true" />
+                        <Button id="btnCancel" text="Cancel" width="96" height="32" cancel="true" />
+                    </StackPanel>
+                </StackPanel>
+            </Window>
+        )xaml");
+        auto* title = dialog.getById<velo::TextBox>("txtTitle");
+        title->setText(window.title());
+        title->selectAll(); // Typing replaces the old title
+        dialog.markDirty();
+        dialog.getById<velo::Button>("btnRename")->onClick = [&window, &dialog, title]() {
+            if (!title->getText().empty()) window.setTitle(title->getText());
+            dialog.close();
+        };
+        dialog.getById<velo::Button>("btnCancel")->onClick = [&dialog]() { dialog.close(); };
     };
 
     window.getById<velo::MenuItem>("mnuAbout")->onClick = [&]() {

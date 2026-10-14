@@ -10,7 +10,9 @@ without a window.
 - **0% CPU at idle.** The loop blocks in `SDL_WaitEvent` instead of spinning at
   60 FPS, drains all queued events with `SDL_PollEvent`, then repaints at most
   once and only if something changed. A fast mouse over a button costs one
-  redraw per batch of events, not one per event.
+  redraw per batch of events, not one per event. A text box's caret blinks
+  by waking the loop on a timeout, and stops blinking after 10 s without
+  input, so an idle window with a focused text box sleeps too.
 - **Retained widget tree.** Widgets keep their geometry and hover/press state;
   `handleEvent` returns whether a redraw is needed.
 - **Two-pass layout.** Widgets measure their desired size, then parents
@@ -35,9 +37,11 @@ without a window.
 - **Windows and dialogs.** Any number of windows, modal dialogs and message
   boxes in VeloUI's style. Dialogs never block the event loop: results arrive
   in callbacks; see [Windows and dialogs](#windows-and-dialogs).
-- **Keyboard focus.** Tab and Shift+Tab move between buttons, Space and Enter
-  press them, and Enter and Esc reach a dialog's default and cancel buttons;
-  see [Keyboard focus](#keyboard-focus).
+- **Keyboard focus.** Tab and Shift+Tab move between buttons and text boxes,
+  Space and Enter press buttons, and Enter and Esc reach a dialog's default
+  and cancel buttons; see [Keyboard focus](#keyboard-focus).
+- **Text entry.** A single-line `TextBox` with selection, clipboard, undo and
+  word movement that behaves like a native edit box; see [Text boxes](#text-boxes).
 
 ## Project layout
 
@@ -51,6 +55,7 @@ velo/                      the library (CMake target velo::velo)
     Markup.h               XAML-lite parser
     Menu.h                 MenuBar, MenuItem and keyboard Shortcut parsing
     MessageBox.h           showMessageBox(): modal message box with buttons
+    TextBox.h              single-line text entry
     Theme.h                colors, parseHexColor, parseInt
     TitleBar.h             custom title bar, caption buttons, window hit testing
     Widget.h               Widget base class, two-pass layout, keyboard focus hooks, CachedText
@@ -60,7 +65,8 @@ velo/                      the library (CMake target velo::velo)
     PlatformChrome.cpp     Windows-specific borderless window fixes
 examples/
   diagnostics/             demo app: Model, IView, View, Presenter + Presenter tests
-  layout/                  layout showcase: Grid, horizontal StackPanel, alignment, menu bar, message boxes, focus
+  layout/                  layout showcase: Grid, horizontal StackPanel, alignment, menu bar, message boxes,
+                           focus, a rename dialog with a text box (File > Rename Window..., F2)
 bench/                     velo_bench micro-benchmarks (opt-in)
 tests/                     headless library tests
   support/check.h          tiny test harness (shared with example tests)
@@ -141,7 +147,8 @@ ctest --test-dir build --output-on-failure
   the built-in icon, windows and dialogs (event routing, modality, closing
   and quitting, message boxes, sizing to content), and keyboard focus (Tab
   order, click to focus, button keys, default and cancel buttons, key routing
-  with a menu bar). It uses synthetic
+  with a menu bar), and text boxes (editing, UTF-8, selection, word movement,
+  undo, mouse, scrolling, caret blinking, text input routing, clipboard). It uses synthetic
   `SDL_Event`s; the window tests run SDL's offscreen "dummy" video driver, so
   nothing appears on screen.
 - `diagnostics_tests` drives the Presenter through a fake View. It links
@@ -218,6 +225,7 @@ one `Menu` (see [Menus](#menus)), before or after the content.
 | `Grid`       | `rows` (`*`), `columns` (`*`), `padding` (0), `spacing` (0), `rowspacing`, `columnspacing` (both default to `spacing`) |
 | `Label`      | `text`, `color` (`#F4F4F5`). Sizes to its text, at least 26 px tall. |
 | `Button`     | `text`, `width` (150), `height` (38), `default` (`false`), `cancel` (`false`) |
+| `TextBox`    | `text`, `placeholder`. 160 px wide unless stretched or given a `width`, 32 px tall. |
 | `Menu`       | Menu bar; contains top-level `MenuItem`s                      |
 | `MenuItem`   | `header`, `shortcut`, `enabled` (`true`), `checkable` (`false`), `checked` (`false`) |
 | `Separator`  | Line between items of a dropdown                              |
@@ -476,7 +484,7 @@ another loop or tests.
 ## Keyboard focus
 
 Each window has at most one focused widget, which gets key presses first.
-Buttons take focus; labels and panels don't.
+Buttons and text boxes take focus; labels and panels don't.
 
 - **Tab** and **Shift+Tab** move through the tab stops in markup order (not
   by position on screen), wrapping around. `tabstop="false"` leaves a widget
@@ -511,6 +519,52 @@ focuses one (or clears the focus with `nullptr`), and `moveFocus()` does what
 Tab does. Custom widgets take focus by overriding `acceptsFocus()` and
 `handleKey()`, which returns whether the widget used the key.
 
+## Text boxes
+
+```xml
+<TextBox id="txtName" placeholder="Your name" />
+<Button id="btnOk" text="Skip" default="true" />
+```
+
+```cpp
+auto* name = window.getById<velo::TextBox>("txtName");
+auto* ok   = window.getById<velo::Button>("btnOk");
+name->onTextChanged = [&] {
+    ok->setText(name->getText().empty() ? "Skip" : "OK");
+    window.markDirty();
+};
+name->setText("Ada"); // From code: caret at the end, undo history cleared
+name->selectAll();
+```
+
+A `TextBox` edits one line of UTF-8 text and behaves like a native edit box:
+
+- **Keys**: Left/Right and Home/End move the caret, Ctrl+Left/Right by
+  words, and Shift extends the selection. Backspace and Delete remove a
+  character or the selection, with Ctrl a word. Ctrl+A selects everything;
+  Ctrl+C/X/V (or Ctrl+Ins, Shift+Del, Shift+Ins) copy, cut and paste, and
+  pasting keeps only the first line. Ctrl+Z undoes and Ctrl+Y or
+  Ctrl+Shift+Z redoes; consecutive typing or deleting undoes as one step.
+- **Keys it leaves alone**: Enter, Esc, Tab, Up/Down and Ctrl shortcuts it
+  doesn't use go on to the window, so the default and cancel buttons, Tab
+  and menu shortcuts like Ctrl+S work while typing. The keys it does use,
+  including Ctrl+A/C/X/V/Z/Y, win over menu shortcuts. Characters typed with
+  AltGr work; Left Alt is left to menu access keys.
+- **Mouse**: a click places the caret, Shift+click and dragging select, a
+  double-click selects a word and a triple-click everything. The pointer is
+  an I-beam over the box.
+- Text wider than the box scrolls to keep the caret in view.
+- The caret blinks every 530 ms (Windows' default) for 10 s after the last
+  input, then stays on (as GTK does), so the event loop goes back to sleeping.
+  Only the focused text box of an active window has a caret.
+- `onTextChanged` runs after every change by the user, not after `setText()`.
+  The selection only shows while the box has focus.
+
+While a text box is focused, its window turns on SDL text input, so typed
+characters (including those from input methods) arrive as text rather than
+key presses. Text from a key press that the menu bar used, such as an access
+key, is never typed into the box.
+
 ## Window chrome
 
 With the default `chrome="custom"`, the window is borderless and VeloUI draws
@@ -535,11 +589,16 @@ Window management is still left to the OS, so it behaves like a native window:
 
 ## Current limitations
 
-- Widgets: `StackPanel`, `Grid`, `Label` and `Button`. No margins, scrolling
+- Widgets: `StackPanel`, `Grid`, `Label`, `Button` and `TextBox`. No margins, scrolling
   or text wrapping yet.
-- No text entry yet: only buttons take keyboard focus. Arrow keys don't
-  move between buttons, the Tab order can't be changed, and widgets can't
-  be disabled.
+- Keyboard focus: arrow keys don't move between buttons, the Tab order
+  can't be changed, and widgets can't be disabled.
+- Text boxes are single-line, with no password mode, read-only mode or
+  length limit. Input method (IME) composition isn't drawn inside the box;
+  only the system's own composition window is positioned at it, which is
+  untested. The caret moves by code point, not by grapheme cluster (an emoji
+  with a modifier takes several presses), and right-to-left text isn't
+  supported.
 - Message box lines don't wrap; break long messages with `\n`.
 - Menus can't nest (no submenus), and top-level menus must contain items.
   A dropdown taller than the screen doesn't scroll.
