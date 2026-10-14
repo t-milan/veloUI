@@ -137,6 +137,7 @@ Window::Window(Application& app, UIDocument document, Window* parent)
     ctx_.renderer = renderer_;
 
     if (titleBar_) {
+        detail::styleBorderlessWindow(window_);
         SDL_SetWindowHitTest(window_, &Window::hitTest, this);
         if (doc_.resizable) {
             SDL_SetWindowMinimumSize(window_, TitleBar::kButtonWidth * 3 + 120, chromeHeight + 60);

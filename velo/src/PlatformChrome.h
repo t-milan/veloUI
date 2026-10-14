@@ -10,6 +10,10 @@ namespace velo::detail {
 // Win+arrows, the system menu and the minimize animation working.)
 void prepareBorderlessWindow();
 
+// Requests Windows 11's standard 8 px window corners, including for fixed-size
+// dialogs. The OS removes rounding when maximized or snapped. No-op elsewhere.
+void styleBorderlessWindow(SDL_Window* window);
+
 // Makes a borderless window maximize like a native one: SDL would size it to
 // the full primary screen, which is wrong on other monitors and covers the
 // taskbar. With Windows' own maximized geometry, and SDL clipping the client

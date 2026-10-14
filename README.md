@@ -475,6 +475,9 @@ and glyphs when the window is inactive). The title bar takes its colors from
 
 Window management is still left to the OS, so it behaves like a native window:
 
+- On Windows 11, windows and dialogs use the system's 8 px rounded corners;
+  maximized or snapped windows have square corners. Older Windows and other
+  platforms keep their existing corner appearance.
 - Drag the title bar to move; drag any edge or corner (5 px, with 12 px corner
   zones) to resize. Implemented with `SDL_SetWindowHitTest`.
 - On Windows, the window keeps its caption and resizable-frame styles, so Aero
