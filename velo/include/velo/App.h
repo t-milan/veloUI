@@ -47,7 +47,7 @@ private:
     void createTitleBar();
     void dispatch(const SDL_Event& event); // Input to title bar and document; marks dirty
     void layoutWindow(int w, int h);
-    void relayout();
+    void relayout(); // Lays out for the current window size, unless already done
     void renderFrame(RenderContext& ctx);
 
     static SDL_HitTestResult SDLCALL hitTest(SDL_Window* window, const SDL_Point* point, void* data);
@@ -55,12 +55,13 @@ private:
 
     Theme theme_;
     UIDocument doc_;
-    std::unique_ptr<TitleBar> titleBar_; // Only with custom chrome
-    SDL_Window* window_  = nullptr;      // Valid during run()
-    RenderContext* ctx_  = nullptr;      // Valid during run()
-    LayoutContext layoutCtx_;            // Text metrics from the run() font
-    bool dirty_          = true;         // Repaint needed
-    bool layoutDirty_    = true;         // Layout needed before the next repaint
+    std::unique_ptr<TitleBar> titleBar_;  // Only with custom chrome
+    SDL_Window* window_     = nullptr;    // Valid during run()
+    RenderContext* ctx_     = nullptr;    // Valid during run()
+    LayoutContext layoutCtx_;             // Text metrics from the run() font
+    bool dirty_             = true;       // Repaint needed
+    bool layoutDirty_       = true;       // Layout needed before the next repaint
+    SDL_Point laidOutSize_  = {0, 0};     // Window size of the last layout
 };
 
 } // namespace velo

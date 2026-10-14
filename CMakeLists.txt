@@ -7,6 +7,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(VELO_BUILD_EXAMPLES "Build the example applications" ON)
 option(VELO_BUILD_TESTS "Build the headless test suites" ON)
+option(VELO_BUILD_BENCHMARKS "Build the velo_bench micro-benchmarks" OFF)
 
 # All executables land in one folder so they share the runtime DLLs
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
@@ -74,4 +75,8 @@ endif()
 
 if(VELO_BUILD_EXAMPLES)
     add_subdirectory(examples)
+endif()
+
+if(VELO_BUILD_BENCHMARKS)
+    add_subdirectory(bench)
 endif()

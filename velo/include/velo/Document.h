@@ -14,6 +14,11 @@ namespace velo {
 // ============================================================================
 // UI DOCUMENT & FACTORY (Builds Widget Tree + ID Registry from Markup)
 // ============================================================================
+// Hardware: GPU renderer (Direct3D on Windows) with vsync, falling back to
+// software if unavailable. Software: SDL's CPU renderer; starts faster and uses
+// far less memory, but repaints cost more as the window grows.
+enum class RenderBackend { Hardware, Software };
+
 struct UIDocument {
     std::string title = "VeloUI Application";
     int width         = 420;
@@ -21,6 +26,7 @@ struct UIDocument {
     SDL_Color bgColor = {24, 24, 27, 255};
     bool customChrome = true; // chrome="custom" (default) or "system"
     std::string iconPath;     // icon="file.bmp"; empty uses the built-in icon
+    RenderBackend renderer = RenderBackend::Hardware; // renderer="hardware" or "software"
 
     std::unique_ptr<Widget> root;
     std::unordered_map<std::string, Widget*> idRegistry;

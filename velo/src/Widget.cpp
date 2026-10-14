@@ -12,6 +12,17 @@ SDL_Point LayoutContext::textSize(const std::string& text) const {
     return size;
 }
 
+SDL_Point TextMeasureCache::measure(const LayoutContext& ctx, const std::string& text) {
+    if (ctx.measureText) return ctx.measureText(text);
+    if (!valid_ || font_ != ctx.font || text_ != text) {
+        size_  = ctx.textSize(text);
+        text_  = text;
+        font_  = ctx.font;
+        valid_ = true;
+    }
+    return size_;
+}
+
 bool Widget::handleEvent(const SDL_Event& e) {
     bool dirty = false;
     for (auto& child : children) {

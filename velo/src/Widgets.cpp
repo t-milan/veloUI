@@ -42,7 +42,7 @@ void StackPanel::layout(const SDL_Rect& rect) {
 Label::Label(std::string txt, SDL_Color col) : text(std::move(txt)), color(col) {}
 
 SDL_Point Label::measureContent(const LayoutContext& ctx) {
-    SDL_Point size = ctx.textSize(text);
+    SDL_Point size = measured.measure(ctx, text);
     return {size.x, std::max(size.y, kMinHeight)};
 }
 
@@ -61,7 +61,7 @@ Button::Button(std::string txt, int w, int h) : text(std::move(txt)) {
 }
 
 SDL_Point Button::measureContent(const LayoutContext& ctx) {
-    SDL_Point size = ctx.textSize(text);
+    SDL_Point size = measured.measure(ctx, text);
     return {size.x + kPaddingX * 2, std::max(size.y, kMinHeight)};
 }
 

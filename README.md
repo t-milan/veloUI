@@ -21,8 +21,9 @@ without a window.
   color changes.
 - **Zero-dependency markup parser.** A single-pass `std::string_view` parser,
   no XML library.
-- **Renderer fallback.** Uses the hardware renderer with vsync and falls back
-  to the software renderer when acceleration is unavailable.
+- **Renderer choice.** Uses the hardware renderer with vsync and falls back
+  to the software renderer when acceleration is unavailable;
+  `renderer="software"` opts into the much lighter CPU renderer.
 - **MVP.** Models and Presenters have no SDL dependency; only the concrete View
   touches widgets.
 - **Custom window chrome.** Windows are borderless with a title bar drawn by
@@ -48,6 +49,7 @@ velo/                      the library (CMake target velo::velo)
 examples/
   diagnostics/             demo app: Model, IView, View, Presenter + Presenter tests
   layout/                  layout showcase: Grid, horizontal StackPanel, alignment
+bench/                     velo_bench micro-benchmarks (opt-in)
 tests/                     headless library tests
   support/check.h          tiny test harness (shared with example tests)
 external/                  SDL2 / SDL2_ttf MinGW dev packages, fetched by CMake (git-ignored)
@@ -92,6 +94,7 @@ Only the Windows/MinGW build has been tested so far.
 | -------------------- | ------- | -------------------------- |
 | `VELO_BUILD_EXAMPLES` | `ON`   | Build `examples/`          |
 | `VELO_BUILD_TESTS`    | `ON`   | Build tests and register them with CTest |
+| `VELO_BUILD_BENCHMARKS` | `OFF` | Build `velo_bench` (see [Benchmarks](#benchmarks)) |
 | `VELO_FETCH_SDL`      | `ON` with MinGW, otherwise `OFF` | Download the SDL2/SDL2_ttf MinGW packages into `external/` |
 
 ## Running
@@ -101,6 +104,10 @@ build/bin/diagnostics_demo                 # uses the platform's default font
 build/bin/diagnostics_demo path/to/font.ttf
 build/bin/layout_demo
 ```
+
+The `SDL_RENDER_DRIVER` environment variable (e.g. `software`, `direct3d`,
+`direct3d11`, `opengl`) overrides the renderer chosen in the markup, which is
+handy for comparing renderers without rebuilding.
 
 The default font is `C:/Windows/Fonts/segoeui.ttf` on Windows,
 `/System/Library/Fonts/Supplemental/Arial.ttf` on macOS and
@@ -122,6 +129,47 @@ ctest --test-dir build --output-on-failure
 - `diagnostics_tests` drives the Presenter through a fake View. It links
   neither velo nor SDL.
 
+## Benchmarks
+
+```
+cmake -S . -B build -DVELO_BUILD_BENCHMARKS=ON
+cmake --build build --target velo_bench
+build/bin/velo_bench                 # all benchmarks
+build/bin/velo_bench --startup       # startup phases only
+```
+
+`velo_bench` times markup parsing, layout (with fake and real text metrics),
+input dispatch, rendering (Direct3D with and without vsync, and software) and
+the startup phases, including scaling up to 30,000 widgets. Run
+`--startup` with different `SDL_RENDER_DRIVER` values to compare renderers.
+
+Reference numbers from a Release build on a modern desktop (Windows 11):
+
+| Operation                                   | Time          |
+| ------------------------------------------- | ------------- |
+| Parse + build the diagnostics demo          | ~7 µs         |
+| Parse + build, per widget                   | ~2 µs         |
+| Layout of the demo (text sizes cached)      | ~55 ns        |
+| Layout, per widget                          | ~40–50 ns     |
+| Mouse motion through the demo tree          | ~10 ns        |
+| Repaint of the demo, cached text, no present | ~3 µs        |
+| Repaint after a label text change           | ~50 µs        |
+| Renderer creation (Direct3D 9)              | ~175 ms       |
+
+Idle CPU is 0%, and moving the mouse within a widget doesn't repaint.
+
+Renderer creation dominates startup, so the window is only shown once its
+first frame is ready. The GPU renderer also accounts for most of the memory:
+
+| `<Window renderer=...>`  | Startup cost | Private memory | Repaint, 440x262 | Repaint, maximized 2560x1392 |
+| ------------------------ | ------------ | -------------- | ---------------- | ---------------------------- |
+| `hardware` (Direct3D 9)  | ~175 ms      | ~35 MB         | ~0.1 ms          | ~0.85 ms                     |
+| `software`               | ~10 ms       | ~3.4 MB        | ~0.1 ms          | ~3.5 ms                      |
+
+`software` suits small tool windows, especially on old hardware with little
+memory or slow GPU drivers. `hardware` stays the default because it scales
+better to large or maximized windows.
+
 ## Markup reference
 
 ```xml
@@ -139,7 +187,7 @@ content area (unless it has its own alignment).
 
 | Element      | Attributes (default)                                          |
 | ------------ | ------------------------------------------------------------- |
-| `Window`     | `title` ("VeloUI Application"), `width` (420), `height` (250), `bg` (`#18181B`), `chrome` (`custom`), `icon` (built-in) |
+| `Window`     | `title` ("VeloUI Application"), `width` (420), `height` (250), `bg` (`#18181B`), `chrome` (`custom`), `icon` (built-in), `renderer` (`hardware`) |
 | `StackPanel` | `orientation` (`vertical` or `horizontal`), `padding` (24), `spacing` (14) |
 | `Grid`       | `rows` (`*`), `columns` (`*`), `padding` (0), `spacing` (0), `rowspacing`, `columnspacing` (both default to `spacing`) |
 | `Label`      | `text`, `color` (`#F4F4F5`). Sizes to its text, at least 26 px tall. |
@@ -162,6 +210,8 @@ Enum values such as `orientation`, `halign` and `auto` are case-insensitive.
 32 px taller to fit the title bar. `chrome="system"` uses the operating
 system's title bar instead. `icon` takes a path to a `.bmp` file, used for the
 title bar, taskbar and Alt+Tab; without it VeloUI draws a default icon.
+`renderer="software"` uses SDL's CPU renderer instead of the GPU (see
+[Benchmarks](#benchmarks) for when that's the better choice).
 
 Colors must be `#RRGGBB`. Attribute values must be in double quotes. Comments,
 character entities (`&amp;` etc.) and text content between tags are not

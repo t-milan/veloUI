@@ -45,6 +45,7 @@ private:
     std::string text;
     SDL_Color color;
     CachedText cache;
+    TextMeasureCache measured;
 };
 
 // --- Button Widget ---
@@ -76,6 +77,7 @@ private:
     bool hovered = false;
     bool pressed = false;
     CachedText cache;
+    TextMeasureCache measured;
 };
 
 } // namespace velo

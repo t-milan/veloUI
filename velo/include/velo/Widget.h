@@ -31,6 +31,20 @@ struct LayoutContext {
     SDL_Point textSize(const std::string& text) const;
 };
 
+// Remembers the size of the last measured string, so layout passes (e.g. on
+// every window resize) don't re-measure unchanged text with the font. Results
+// from a custom LayoutContext::measureText are not cached.
+class TextMeasureCache {
+public:
+    SDL_Point measure(const LayoutContext& ctx, const std::string& text);
+
+private:
+    std::string text_;
+    TTF_Font* font_ = nullptr;
+    SDL_Point size_ = {0, 0};
+    bool valid_     = false;
+};
+
 // Placement inside a slot that is larger than the widget's desired size.
 // Stretch fills the slot, unless the widget has an explicit size on that axis,
 // in which case it behaves like Start.

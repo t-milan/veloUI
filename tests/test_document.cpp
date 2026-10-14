@@ -51,6 +51,16 @@ TEST_CASE(get_by_id_is_type_checked) {
     if (label) CHECK_EQ(label->getText(), std::string("Status: Idle"));
 }
 
+TEST_CASE(window_renderer_attribute) {
+    using velo::RenderBackend;
+    auto parse = [](const char* markup) { return UIFactory::loadFromMarkup(markup, velo::Theme{}).renderer; };
+    CHECK(parse(R"(<Window><StackPanel /></Window>)") == RenderBackend::Hardware);
+    CHECK(parse(R"(<Window renderer="software"><StackPanel /></Window>)") == RenderBackend::Software);
+    CHECK(parse(R"(<Window renderer="Software"><StackPanel /></Window>)") == RenderBackend::Software);
+    CHECK(parse(R"(<Window renderer="hardware"><StackPanel /></Window>)") == RenderBackend::Hardware);
+    CHECK(parse(R"(<Window renderer="bogus"><StackPanel /></Window>)") == RenderBackend::Hardware);
+}
+
 TEST_CASE(non_window_root_yields_empty_document) {
     auto doc = UIFactory::loadFromMarkup(R"(<StackPanel><Label text="x" /></StackPanel>)", velo::Theme{});
     CHECK(doc.root == nullptr);

@@ -31,8 +31,10 @@ int App::run(const char* fontPath) {
         return 1;
     }
 
+    // Created hidden and shown just before the first paint: renderer creation
+    // alone takes ~200 ms, which would otherwise show as an empty window
     const bool customChrome = doc_.customChrome;
-    Uint32 windowFlags      = SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE;
+    Uint32 windowFlags      = SDL_WINDOW_HIDDEN | SDL_WINDOW_RESIZABLE;
     if (customChrome) {
         detail::prepareBorderlessWindow();
         windowFlags |= SDL_WINDOW_BORDERLESS;
@@ -50,8 +52,12 @@ int App::run(const char* fontPath) {
         return 1;
     }
 
-    // Hardware-accelerated with automatic fallback to software for very old PCs
-    SDL_Renderer* renderer = SDL_CreateRenderer(window_, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
+    // Hardware-accelerated with automatic fallback to software for very old PCs,
+    // unless the markup asks for software. SDL_RENDER_DRIVER, if set, overrides both.
+    SDL_Renderer* renderer = nullptr;
+    if (doc_.renderer == RenderBackend::Hardware) {
+        renderer = SDL_CreateRenderer(window_, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
+    }
     if (!renderer) {
         renderer = SDL_CreateRenderer(window_, -1, SDL_RENDERER_SOFTWARE);
     }
@@ -101,6 +107,7 @@ int App::run(const char* fontPath) {
 
     // Initial paint
     relayout();
+    SDL_ShowWindow(window_);
     renderFrame(ctx);
     dirty_ = false;
 
@@ -112,10 +119,12 @@ int App::run(const char* fontPath) {
                 running = false;
             } else if (event.type == SDL_WINDOWEVENT) {
                 switch (event.window.event) {
-                case SDL_WINDOWEVENT_EXPOSED:
                 case SDL_WINDOWEVENT_SIZE_CHANGED:
-                    relayout();
+                    relayout(); // No-op if the resize watch already laid out this size
                     dirty_ = true;
+                    break;
+                case SDL_WINDOWEVENT_EXPOSED:
+                    dirty_ = true; // Repaint only: the size, and so the layout, is unchanged
                     break;
                 case SDL_WINDOWEVENT_MAXIMIZED:
                 case SDL_WINDOWEVENT_RESTORED:
@@ -152,7 +161,7 @@ int App::run(const char* fontPath) {
         } while (SDL_PollEvent(&event)); // Drain queued events before rendering once
 
         if (dirty_ && running) {
-            if (layoutDirty_) relayout();
+            if (layoutDirty_) layoutWindow(laidOutSize_.x, laidOutSize_.y);
             renderFrame(ctx);
             dirty_ = false;
         }
@@ -208,13 +217,16 @@ void App::layoutWindow(int w, int h) {
     if (doc_.root) {
         layoutTree(*doc_.root, {0, contentTop, w, h - contentTop}, layoutCtx_);
     }
+    laidOutSize_ = {w, h};
     layoutDirty_ = false;
 }
 
 void App::relayout() {
     int w, h;
     SDL_GetWindowSize(window_, &w, &h);
-    layoutWindow(w, h);
+    if (layoutDirty_ || w != laidOutSize_.x || h != laidOutSize_.y) {
+        layoutWindow(w, h);
+    }
 }
 
 void App::renderFrame(RenderContext& ctx) {

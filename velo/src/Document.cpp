@@ -56,6 +56,8 @@ UIDocument UIFactory::loadFromMarkup(std::string_view markup, const Theme& theme
         doc.bgColor = parseHexColor(rootNode.attr("bg"), theme.windowBg);
         doc.customChrome = rootNode.attr("chrome", "custom") != "system";
         doc.iconPath     = rootNode.attr("icon");
+        doc.renderer     = toLower(rootNode.attr("renderer")) == "software" ? RenderBackend::Software
+                                                                            : RenderBackend::Hardware;
 
         if (!rootNode.children.empty()) {
             doc.root = buildWidget(rootNode.children.front(), doc, theme);
