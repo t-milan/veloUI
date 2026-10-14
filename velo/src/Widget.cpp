@@ -27,6 +27,18 @@ void drawTexture(SDL_Renderer* renderer, SDL_Texture* texture, const SDL_Rect& d
     SDL_RenderTexture(renderer, texture, nullptr, &f);
 }
 
+ClipScope::ClipScope(SDL_Renderer* renderer, const SDL_Rect& rect) : renderer_(renderer) {
+    hadClip_ = SDL_RenderClipEnabled(renderer) && SDL_GetRenderClipRect(renderer, &previous_);
+    SDL_Rect clip = rect;
+    if (hadClip_ && !SDL_GetRectIntersection(&previous_, &rect, &clip)) clip = {rect.x, rect.y, 0, 0};
+    empty_ = clip.w <= 0 || clip.h <= 0;
+    SDL_SetRenderClipRect(renderer, &clip);
+}
+
+ClipScope::~ClipScope() {
+    SDL_SetRenderClipRect(renderer_, hadClip_ ? &previous_ : nullptr);
+}
+
 namespace {
 
 // A white mask whose alpha is how much of each pixel (4x4 samples) covered(x, y)
@@ -217,8 +229,9 @@ bool Widget::handleEvent(const SDL_Event& e) {
 
 SDL_Point Widget::measure(const LayoutContext& ctx) {
     SDL_Point content = measureContent(ctx);
-    desired_          = {std::max(width > 0 ? width : content.x, minWidth),
-                         std::max(height > 0 ? height : content.y, minHeight)};
+    const int w       = std::max(width > 0 ? width : content.x, minWidth);
+    const int h       = std::max(height > 0 ? height : content.y, minHeight);
+    desired_          = {std::max(w + margin.left + margin.right, 0), std::max(h + margin.top + margin.bottom, 0)};
     return desired_;
 }
 
@@ -250,8 +263,9 @@ std::pair<int, int> alignAxis(Align align, int explicitSize, int desired, int st
 } // namespace
 
 void Widget::arrange(const SDL_Rect& slot) {
-    auto [x, w] = alignAxis(hAlign, width, desired_.x, slot.x, slot.w);
-    auto [y, h] = alignAxis(vAlign, height, desired_.y, slot.y, slot.h);
+    const int marginX = margin.left + margin.right, marginY = margin.top + margin.bottom;
+    auto [x, w] = alignAxis(hAlign, width, desired_.x - marginX, slot.x + margin.left, slot.w - marginX);
+    auto [y, h] = alignAxis(vAlign, height, desired_.y - marginY, slot.y + margin.top, slot.h - marginY);
     layout({x, y, w, h});
 }
 
@@ -268,7 +282,17 @@ void layoutTree(Widget& root, const SDL_Rect& area, const LayoutContext& ctx) {
 }
 
 void Widget::render(RenderContext& ctx) {
+    // Inside a ScrollViewer, children that are scrolled out of view are skipped.
+    // Some widgets draw a little past their bounds (focus rings), hence the slack.
+    constexpr int kOverdraw = 8;
+    SDL_Rect clip;
+    const bool clipped = SDL_RenderClipEnabled(ctx.renderer) && SDL_GetRenderClipRect(ctx.renderer, &clip);
     for (auto& child : children) {
+        if (clipped) {
+            const SDL_Rect& b    = child->bounds;
+            const SDL_Rect area = {b.x - kOverdraw, b.y - kOverdraw, b.w + kOverdraw * 2, b.h + kOverdraw * 2};
+            if (!SDL_HasRectIntersection(&area, &clip)) continue;
+        }
         child->render(ctx);
     }
 }

@@ -53,6 +53,29 @@ void drawGlyph(SDL_Renderer* renderer, Glyph glyph, const SDL_Rect& rect, SDL_Co
 // The pixel containing a float mouse coordinate (-0.5 is outside, not pixel 0)
 inline int toPixel(float coordinate) { return static_cast<int>(SDL_floorf(coordinate)); }
 
+inline bool contains(const SDL_Rect& rect, int x, int y) {
+    return x >= rect.x && x < rect.x + rect.w && y >= rect.y && y < rect.y + rect.h;
+}
+
+// Narrows drawing to rect, within the clip already set (e.g. by a ScrollViewer),
+// and restores the previous clip when it goes out of scope. Widgets clip this
+// way rather than with SDL_SetRenderClipRect, which would undo the outer clip.
+class ClipScope {
+public:
+    ClipScope(SDL_Renderer* renderer, const SDL_Rect& rect);
+    ~ClipScope();
+    ClipScope(const ClipScope&)            = delete;
+    ClipScope& operator=(const ClipScope&) = delete;
+
+    bool empty() const { return empty_; } // Nothing inside rect is visible
+
+private:
+    SDL_Renderer* renderer_;
+    SDL_Rect previous_ = {0, 0, 0, 0};
+    bool hadClip_      = false;
+    bool empty_        = false;
+};
+
 // Text metrics for the measure pass. Uses TTF_GetStringSize with font, unless
 // measureText is set (lets tests lay out deterministically without fonts).
 struct LayoutContext {
@@ -85,6 +108,14 @@ private:
 // in which case it behaves like Start.
 enum class Align { Stretch, Start, Center, End };
 
+// Space on each side of a widget, outside its bounds
+struct Thickness {
+    int left   = 0;
+    int top    = 0;
+    int right  = 0;
+    int bottom = 0;
+};
+
 // Cell of a child inside a Grid parent (ignored by other containers)
 struct GridCell {
     int row        = 0;
@@ -101,6 +132,9 @@ class Window;
 //      positions itself in it according to its alignment, then layout() runs
 //      with the final rect so containers can arrange their own children
 //
+// A margin is space around the widget inside its slot: the desired size
+// includes it, bounds don't.
+//
 // Keyboard focus is kept by Window: a widget whose acceptsFocus() is true gets
 // it when clicked or reached with Tab/Shift+Tab, and then receives key presses
 // through handleKey() before anything else in the window.
@@ -113,6 +147,7 @@ public:
     int height    = 0;
     int minWidth  = 0; // Lower bound for the desired size, explicit or content
     int minHeight = 0;
+    Thickness margin;
     Align hAlign  = Align::Stretch;
     Align vAlign  = Align::Stretch;
     GridCell cell;
@@ -171,11 +206,17 @@ public:
     Widget* parent() const { return parent_; } // Null for the root of a tree
     const std::vector<std::unique_ptr<Widget>>& getChildren() const { return children; }
 
-    // Pass 1: computes and caches the desired size (explicit size wins over content)
+    // Where children are visible and take the mouse: the bounds, or a
+    // ScrollViewer's viewport
+    virtual SDL_Rect childClip() const { return bounds; }
+
+    // Pass 1: computes and caches the desired size (explicit size wins over
+    // content), including the margin
     SDL_Point measure(const LayoutContext& ctx);
     const SDL_Point& desiredSize() const { return desired_; }
 
-    // Pass 2: sizes and positions the widget within slot according to its alignment
+    // Pass 2: sizes and positions the widget within slot, less its margin,
+    // according to its alignment
     void arrange(const SDL_Rect& slot);
 
     // Called by arrange() with the final rect. The default stacks children on

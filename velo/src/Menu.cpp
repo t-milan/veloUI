@@ -74,10 +74,6 @@ char accessKeyOf(SDL_Keycode key) {
     return 0;
 }
 
-bool contains(const SDL_Rect& r, int x, int y) {
-    return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
-}
-
 void fillRect(SDL_Renderer* renderer, const SDL_Rect& rect, SDL_Color color) {
     SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a);
     velo::fillRect(renderer, rect);

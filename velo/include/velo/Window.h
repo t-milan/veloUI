@@ -38,8 +38,8 @@ public:
     // Called once the window has closed, by the user or by close()
     std::function<void()> onClosed;
 
-    // Key presses that neither the focused widget, the menu bar nor focus
-    // navigation (Tab) used. Return true if the key was handled.
+    // Key presses that neither the focused widget, the menu bar, focus
+    // navigation (Tab) nor a scroll viewer used. Return true if the key was handled.
     std::function<bool(const SDL_KeyboardEvent&)> onKeyDown;
 
     Window(const Window&)            = delete;
@@ -68,8 +68,9 @@ public:
     // stop, top-level windows with nothing focused.
     Widget* focusedWidget() const { return focus_; }
 
-    // Focuses widget, a widget of this window; null clears the focus. Returns
-    // false, changing nothing, if widget doesn't accept focus.
+    // Focuses widget, a widget of this window, and scrolls the scroll viewers
+    // around it to show it; null clears the focus. Returns false, changing
+    // nothing, if widget doesn't accept focus.
     bool setFocus(Widget* widget);
 
     // Focuses the next (or previous) tab stop, as Tab (Shift+Tab) does, and shows
@@ -114,6 +115,10 @@ private:
     void dispatch(const SDL_Event& event);    // Input to menu, title bar and document; marks dirty
     void dispatchKey(const SDL_Event& event); // Menu, focused widget, Tab, then onKeyDown
     void focusAt(int x, int y);               // Focuses the widget clicked at x, y, if it accepts focus
+    bool focusOn(Widget* widget);             // setFocus() without scrolling the widget into view
+    void reveal(Widget& widget);              // Scrolls the scroll viewers around widget to show it
+    bool scrollByKey(const SDL_KeyboardEvent& key); // Scroll keys for the scroll viewers around the focus
+    void refreshHover();                      // Content moved under the pointer: hover what is now there
     Widget* nextTabStop(bool backward) const;
     void setActive(bool active);              // The window gained or lost the system's focus
     void updateTextInput();                   // SDL text input on while a focused widget wants it
@@ -150,6 +155,7 @@ private:
     bool focusVisible_ = false;
     bool active_       = true;    // SDL activates windows when it shows them
     bool textInput_    = false;   // SDL text input is on for this window
+    SDL_Rect textInputArea_ = {0, 0, 0, 0}; // Last given to SDL_SetTextInputArea
     bool defaultIcon_  = false;   // Drawn by VeloUI in the theme's accent color
     bool dropText_     = false;   // The last key press went to the menu: its text must not be typed
 

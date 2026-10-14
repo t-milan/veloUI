@@ -46,6 +46,10 @@ without a window.
 - **Choices.** `CheckBox`, `RadioButton` groups and a `ComboBox` drop-down
   list with native mouse and keyboard behavior; see
   [Check boxes, radio buttons and combo boxes](#check-boxes-radio-buttons-and-combo-boxes).
+- **Margins and scrolling.** Any widget can have a `margin`, and a
+  `ScrollViewer` scrolls its content with Windows 11 style scroll bars, the
+  wheel and the keyboard, and follows the keyboard focus; see
+  [Margins](#margins) and [Scrolling](#scrolling).
 
 ## Project layout
 
@@ -60,12 +64,14 @@ velo/                      the library (CMake target velo::velo)
     Markup.h               XAML-lite parser
     Menu.h                 MenuBar, MenuItem and keyboard Shortcut parsing
     MessageBox.h           showMessageBox(): modal message box with buttons
+    ScrollViewer.h         scrolling container with scroll bars
     TextBox.h              single-line text entry
     Theme.h                themes (light, dark, classic, nord, system), parseHexColor, parseInt
     TitleBar.h             custom title bar, caption buttons, window hit testing
     ToggleButton.h         CheckBox and RadioButton
-    Widget.h               Widget base class, two-pass layout, focus/text input/tick/popup hooks,
-                           drawing helpers (incl. rounded rectangles and glyphs), CachedText
+    Widget.h               Widget base class, two-pass layout and margins, focus/text input/tick/popup
+                           hooks, drawing helpers (incl. rounded rectangles, glyphs and ClipScope),
+                           CachedText
     Widgets.h              StackPanel, Label, ButtonBase, Button
     Window.h               a window or dialog: getById<T>(), markDirty(), openDialog(), close(), focus, theme()
   src/
@@ -73,7 +79,8 @@ velo/                      the library (CMake target velo::velo)
     Theme.cpp              the built-in themes and Theme::system()
 examples/
   diagnostics/             demo app: Model, IView, View, Presenter + Presenter tests
-  layout/                  layout showcase: Grid, horizontal StackPanel, alignment, menu bar, message boxes,
+  layout/                  layout showcase: Grid, horizontal StackPanel, alignment, margins, a scrolling
+                           summary (make the window smaller), menu bar, message boxes,
                            focus, a rename dialog with a text box (File > Rename Window..., F2),
                            an options dialog with a combo box, check box and radio buttons
                            (View > Options..., F9)
@@ -153,8 +160,12 @@ ctest --test-dir build --output-on-failure
 - `velo_tests` covers:
   - the markup parser, color/int parsing, document building and `getById`
     type checks
-  - layout: alignment, both StackPanel orientations, Grid track sizing, spans
-    and placement, using a fake text measurer
+  - layout: alignment, margins, both StackPanel orientations, Grid track
+    sizing, spans and placement, using a fake text measurer
+  - scroll viewers: markup, viewport and scroll bar layout, clamping,
+    bringing rects into view; in windows the wheel (also nested and
+    sideways), the scroll bar, scroll keys, scrolling the focus into view,
+    no clicks on content scrolled out of view; nested clipping
   - button hover/press/click logic and the built-in icon
   - the title bar: caption buttons, drag area, resize-edge hit testing
   - the menu bar: markup, shortcut parsing, dropdown layout, mouse and
@@ -245,6 +256,7 @@ one `Menu` (see [Menus](#menus)), before or after the content.
 | `Window`     | `title` ("VeloUI Application"), `width` (420), `height` (250), `bg` (the theme's `windowBg`), `chrome` (`custom`), `resizable` (`true`), `icon` (built-in), `renderer` (`hardware` for windows, `software` for dialogs) |
 | `StackPanel` | `orientation` (`vertical` or `horizontal`), `padding` (24), `spacing` (14) |
 | `Grid`       | `rows` (`*`), `columns` (`*`), `padding` (0), `spacing` (0), `rowspacing`, `columnspacing` (both default to `spacing`) |
+| `ScrollViewer` | `vscroll` (`auto`), `hscroll` (`disabled`): `auto`, `visible`, `hidden` or `disabled`; contains the content |
 | `Label`      | `text`, `color` (`primary`, `secondary` or `#RRGGBB`). Sizes to its text, at least 26 px tall. |
 | `Button`     | `text`, `width` (150), `height` (38), `default` (`false`), `cancel` (`false`) |
 | `TextBox`    | `text`, `placeholder`. 160 px wide unless stretched or given a `width`; at least 32 px tall. |
@@ -263,6 +275,7 @@ Every element (except `Window`) also accepts:
 | `id`                 | Registers the widget for lookup with `getById<T>()`    |
 | `width`, `height`    | Explicit size in pixels; `auto` sizes to content       |
 | `minwidth`, `minheight` | Lower bound for the size, explicit or content       |
+| `margin`             | Space around the widget: `8`, `8,4` (left and right, top and bottom) or `8,4,8,0` (left, top, right, bottom) |
 | `halign`             | `left`, `center` (or `centre`), `right`, `stretch` (default) |
 | `valign`             | `top`, `center` (or `centre`), `bottom`, `stretch` (default) |
 | `row`, `column`      | Cell inside a `Grid` parent (0-based, default 0)       |
@@ -383,6 +396,98 @@ created. After changing a widget's text or size from code, call
 `Window::markDirty()`; it
 re-runs layout before the next repaint. Repaints caused by input (hover,
 press) skip layout.
+
+### Margins
+
+A `margin` is space around a widget, kept free inside the slot its parent
+gives it, as in WPF. Its desired size includes the margin, so panels and
+`auto` grid tracks make room for it; `width`, `height` and the alignment
+apply to the widget within it. Where a panel's `padding` and `spacing` are
+the same for every child, a margin sets one child apart:
+
+```xml
+<StackPanel spacing="8">
+    <Label text="Name" />
+    <TextBox id="txtName" margin="0,0,0,8" />   <!-- More room below this one -->
+    <CheckBox text="Remember me" margin="16,0" />
+</StackPanel>
+```
+
+`margin="8"` is 8 px on every side, `margin="16,0"` is 16 px left and right,
+and `margin="0,0,0,8"` gives left, top, right and bottom. From code, set
+`Widget::margin` (a `velo::Thickness`) and call `Window::markDirty()`.
+
+## Scrolling
+
+A `ScrollViewer` shows its content through a viewport and scrolls it:
+
+```xml
+<Window title="Settings" width="360" height="300">
+    <ScrollViewer>
+        <StackPanel>
+            <CheckBox text="Option 1" />
+            ...
+            <CheckBox text="Option 40" />
+        </StackPanel>
+    </ScrollViewer>
+</Window>
+```
+
+It wants its content's size, so it only scrolls where its parent gives it
+less, as in WPF: as the window's content, in a `*` grid row, or with a
+`height`. In a vertical `StackPanel` it would be as tall as its content and
+never scroll.
+
+`vscroll` and `hscroll` choose, for each direction, whether it scrolls and
+shows a bar. By default it scrolls vertically and not sideways, so the content
+is as wide as the viewport and stretches like in any other container.
+
+| Value      | Behavior                                                       |
+| ---------- | -------------------------------------------------------------- |
+| `auto`     | A bar while the content doesn't fit (the default for `vscroll`) |
+| `visible`  | Always a bar, without a thumb while the content fits           |
+| `hidden`   | Scrolls with the wheel and keys, without a bar                 |
+| `disabled` | Doesn't scroll: the content gets the viewport's size (the default for `hscroll`) |
+
+Scroll bars are 12 px wide and take room from the viewport. Like Windows
+11's, they show a thin thumb that thickens over a shaded track while the
+pointer is over the bar. Drag the thumb, or press the track to move a page
+towards the pointer.
+
+- **Wheel**: 48 px per notch, and smooth scrolling from touchpads.
+  Shift+wheel scrolls sideways. The wheel scrolls the innermost scroll viewer
+  under the pointer that can still move that way, so a list inside a
+  scrolling page scrolls first and the page takes over at its end.
+- **Keys**: Up/Down and Left/Right scroll 48 px, PgUp/PgDn a page (less 48
+  px, so a little stays in view), Home/End to the top and bottom. They go to
+  the scroll viewers around the focused widget, innermost first, once the
+  widget, menu shortcuts, Tab and the default and cancel buttons have passed
+  on them, and before `Window::onKeyDown`. A focused text box keeps
+  Left/Right and Home/End; a combo box keeps the arrows. With nothing
+  focused, the window's first scroll viewer gets them.
+- **Focus**: moving the focus with the keyboard (Tab, arrows between radio
+  buttons) or `Window::setFocus()` scrolls the focused widget into view, in
+  every scroll viewer around it. Clicking a partly hidden widget focuses it
+  without scrolling, so the click lands where it was aimed.
+- Content scrolled out of view takes no clicks and isn't hovered; content
+  that a press started on keeps the mouse until the release, so dragging a
+  text box selection past the edge works.
+
+```cpp
+auto* list = window.getById<velo::ScrollViewer>("list");
+list->scrollTo(0, INT_MAX);                       // To the bottom; clamped to the content
+list->bringIntoView(window.getById<velo::Widget>("txtNotes")->bounds);
+window.markDirty();                               // Repaint
+SDL_Point at = list->offset(), most = list->maxOffset();
+```
+
+Scrolling only moves the content, without measuring it again, and repaints
+skip widgets that are scrolled out of view. Widgets draw in window
+coordinates and a scroll viewer clips them to its viewport; a custom widget
+that clips its own drawing must use `velo::ClipScope`, which narrows the clip
+already set, rather than `SDL_SetRenderClipRect`, which would replace it.
+A custom container that clips its children overrides `childClip()`, so
+clicks outside it don't reach them.
 
 ## Menus
 
@@ -545,7 +650,9 @@ A key press goes to the first of these that uses it:
 3. Menu shortcuts, Alt and F10
 4. Tab and Shift+Tab
 5. Enter and Esc for the default and cancel buttons
-6. `Window::onKeyDown`
+6. Scroll keys for the scroll viewers around the focused widget (see
+   [Scrolling](#scrolling))
+7. `Window::onKeyDown`
 
 From code, `focusedWidget()` returns the focused widget, `setFocus(widget)`
 focuses one (or clears the focus with `nullptr`), and `moveFocus()` does what
@@ -740,8 +847,15 @@ Window management is still left to the OS, so it behaves like a native window:
 
 ## Current limitations
 
-- Widgets: `StackPanel`, `Grid`, `Label`, `Button`, `TextBox`, `CheckBox`,
-  `RadioButton` and `ComboBox`. No margins, scrolling or text wrapping yet.
+- Widgets: `StackPanel`, `Grid`, `ScrollViewer`, `Label`, `Button`, `TextBox`,
+  `CheckBox`, `RadioButton` and `ComboBox`. No text wrapping yet, and
+  `padding` is the same on every side (use a child's `margin` otherwise).
+- Scroll viewers jump rather than animate, and scroll bars have no arrow
+  buttons; holding a press on the track pages once, not repeatedly. Dragging
+  a selection or a pressed button past the edge doesn't scroll. A scroll
+  viewer doesn't take focus itself, and the content is measured whole, so
+  very long lists cost layout time for every item (repaints only draw what
+  is in view).
 - Keyboard focus: arrow keys don't move between buttons, the Tab order
   can't be changed, and widgets can't be disabled.
 - Text boxes are single-line, with no password mode, read-only mode or

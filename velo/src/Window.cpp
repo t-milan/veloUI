@@ -3,6 +3,7 @@
 #include "PlatformChrome.h"
 #include "velo/Application.h"
 #include "velo/Icon.h"
+#include "velo/ScrollViewer.h"
 #include "velo/Widgets.h"
 
 #include <algorithm>
@@ -40,13 +41,23 @@ void collectTabStops(Widget& widget, const Widget* focus, std::vector<Widget*>& 
 
 // The innermost widget at x, y that accepts focus
 Widget* focusableAt(Widget& widget, int x, int y) {
-    const SDL_Rect& b = widget.bounds;
-    if (x < b.x || x >= b.x + b.w || y < b.y || y >= b.y + b.h) return nullptr; // Children stay inside
-    const auto& children = widget.getChildren();
-    for (auto it = children.rbegin(); it != children.rend(); ++it) { // Later children are drawn on top
-        if (Widget* hit = focusableAt(**it, x, y)) return hit;
+    if (!contains(widget.bounds, x, y)) return nullptr; // Children stay inside
+    if (contains(widget.childClip(), x, y)) {          // Not scrolled out of view
+        const auto& children = widget.getChildren();
+        for (auto it = children.rbegin(); it != children.rend(); ++it) { // Later children are drawn on top
+            if (Widget* hit = focusableAt(**it, x, y)) return hit;
+        }
     }
     return widget.acceptsFocus() ? &widget : nullptr;
+}
+
+// The first scroll viewer in markup order
+ScrollViewer* firstScrollViewer(Widget& widget) {
+    if (auto* viewer = dynamic_cast<ScrollViewer*>(&widget)) return viewer;
+    for (const auto& child : widget.getChildren()) {
+        if (ScrollViewer* found = firstScrollViewer(*child)) return found;
+    }
+    return nullptr;
 }
 
 // The first button marked as cancel button (or else default button), in markup order
@@ -511,7 +522,59 @@ void Window::dispatchKey(const SDL_Event& event) {
             return;
         }
     }
+    if (scrollByKey(key)) {
+        refreshHover();
+        dirty_ = true;
+        return;
+    }
     if (onKeyDown) onKeyDown(key);
+}
+
+bool Window::scrollByKey(const SDL_KeyboardEvent& key) {
+    // The scroll viewers around the focused widget, innermost first; with nothing
+    // focused, the first one in the window
+    if (!focus_) {
+        ScrollViewer* viewer = doc_.root ? firstScrollViewer(*doc_.root) : nullptr;
+        return viewer && viewer->scrollByKey(key);
+    }
+    for (Widget* widget = focus_->parent(); widget; widget = widget->parent()) {
+        auto* viewer = dynamic_cast<ScrollViewer*>(widget);
+        if (viewer && viewer->scrollByKey(key)) return true;
+    }
+    return false;
+}
+
+void Window::reveal(Widget& widget) {
+    if (layoutDirty_) layoutWindow(laidOutSize_.x, laidOutSize_.y);
+    // A little room around it for focus rings drawn past the bounds; each outer
+    // scroll viewer shows the part an inner one shows
+    constexpr int kRoom = 4;
+    const SDL_Rect& b   = widget.bounds;
+    SDL_Rect rect       = {b.x - kRoom, b.y - kRoom, b.w + kRoom * 2, b.h + kRoom * 2};
+    bool scrolled       = false;
+    for (Widget* parent = widget.parent(); parent; parent = parent->parent()) {
+        auto* viewer = dynamic_cast<ScrollViewer*>(parent);
+        if (!viewer) continue;
+        const SDL_Point before = viewer->offset();
+        if (viewer->bringIntoView(rect)) {
+            scrolled = true;
+            rect.x -= viewer->offset().x - before.x; // It moved with the content
+            rect.y -= viewer->offset().y - before.y;
+        }
+        SDL_Rect visible;
+        if (SDL_GetRectIntersection(&rect, &viewer->viewport(), &visible)) rect = visible;
+    }
+    if (scrolled) {
+        refreshHover();
+        dirty_ = true;
+    }
+}
+
+void Window::refreshHover() {
+    if (!doc_.root || SDL_GetMouseFocus() != window_) return;
+    SDL_Event motion = pointerOutside(SDL_GetWindowID(window_));
+    SDL_GetMouseState(&motion.motion.x, &motion.motion.y);
+    dirty_ |= doc_.root->handleEvent(motion);
 }
 
 void Window::releasePointer() {
@@ -523,6 +586,12 @@ void Window::releasePointer() {
 }
 
 bool Window::setFocus(Widget* widget) {
+    if (!focusOn(widget)) return false;
+    if (widget) reveal(*widget);
+    return true;
+}
+
+bool Window::focusOn(Widget* widget) {
     if (widget && !widget->acceptsFocus()) return false;
     if (widget == focus_) return true;
     if (focus_) focus_->setFocused(false);
@@ -562,7 +631,7 @@ Widget* Window::nextTabStop(bool backward) const {
 void Window::focusAt(int x, int y) {
     Widget* widget = doc_.root ? focusableAt(*doc_.root, x, y) : nullptr;
     if (!widget) return; // Clicking where nothing takes focus keeps it, as in native dialogs
-    setFocus(widget);
+    focusOn(widget);     // Without scrolling it into view: the press that follows must land where it was aimed
     if (focusVisible_) {
         focusVisible_ = false;
         dirty_        = true;
@@ -577,9 +646,11 @@ void Window::setActive(bool active) {
 
 void Window::updateTextInput() {
     const bool wanted = open_ && active_ && focus_ && focus_->wantsTextInput();
-    if (wanted) {
-        // Where input method windows (e.g. for Chinese or Japanese) appear
-        SDL_SetTextInputArea(window_, &focus_->bounds, 0);
+    if (wanted && (!textInput_ || !SDL_RectsEqual(&focus_->bounds, &textInputArea_))) {
+        // Where input method windows (e.g. for Chinese or Japanese) appear;
+        // also kept up to date when the box moves (paint())
+        textInputArea_ = focus_->bounds;
+        SDL_SetTextInputArea(window_, &textInputArea_, 0);
     }
     if (wanted == textInput_) return;
     textInput_ = wanted;
@@ -715,6 +786,7 @@ void Window::relayout() {
 void Window::paint() {
     if (!dirty_) return;
     if (layoutDirty_) layoutWindow(laidOutSize_.x, laidOutSize_.y);
+    if (textInput_) updateTextInput(); // The text box may have moved, e.g. scrolled
     renderFrame();
     dirty_ = false;
 }

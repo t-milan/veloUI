@@ -2,12 +2,14 @@
 
 #include "velo/ComboBox.h"
 #include "velo/Grid.h"
+#include "velo/ScrollViewer.h"
 #include "velo/TextBox.h"
 #include "velo/ToggleButton.h"
 #include "velo/Widgets.h"
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 
 namespace velo {
 
@@ -33,6 +35,43 @@ Align parseAlign(const std::string& value, Align fallback) {
     return fallback;
 }
 
+// "8" on every side, "8,4" left and right, top and bottom, or "1,2,3,4" left,
+// top, right, bottom; anything else keeps fallback
+Thickness parseThickness(const std::string& value, Thickness fallback) {
+    int parts[4];
+    int count = 0;
+    size_t pos = 0;
+    while (count < 4) {
+        const size_t comma = value.find(',', pos);
+        std::string part   = value.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
+        part.erase(0, part.find_first_not_of(" \t"));
+        part.erase(part.find_last_not_of(" \t") + 1);
+        int number = 0;
+        const auto [end, error] = std::from_chars(part.data(), part.data() + part.size(), number);
+        if (part.empty() || error != std::errc() || end != part.data() + part.size()) return fallback;
+        parts[count++] = number;
+        if (comma == std::string::npos) break;
+        pos = comma + 1;
+        if (count == 4) return fallback; // A fifth value
+    }
+    switch (count) {
+    case 1:  return {parts[0], parts[0], parts[0], parts[0]};
+    case 2:  return {parts[0], parts[1], parts[0], parts[1]};
+    case 4:  return {parts[0], parts[1], parts[2], parts[3]};
+    default: return fallback;
+    }
+}
+
+// auto, visible, hidden or disabled (case-insensitive)
+ScrollViewer::ScrollBar parseScrollBar(const std::string& value, ScrollViewer::ScrollBar fallback) {
+    const std::string v = toLower(value);
+    if (v == "auto") return ScrollViewer::ScrollBar::Auto;
+    if (v == "visible") return ScrollViewer::ScrollBar::Visible;
+    if (v == "hidden") return ScrollViewer::ScrollBar::Hidden;
+    if (v == "disabled") return ScrollViewer::ScrollBar::Disabled;
+    return fallback;
+}
+
 // "true"/"false" (case-insensitive); anything else keeps fallback
 bool parseBool(const std::string& value, bool fallback) {
     const std::string v = toLower(value);
@@ -48,13 +87,14 @@ void registerId(Widget& widget, const MarkupNode& node, UIDocument& doc) {
     }
 }
 
-// Attributes every element supports: size, alignment, grid cell and tab stop
+// Attributes every element supports: size, margin, alignment, grid cell and tab stop
 void applyCommonAttributes(Widget& widget, const MarkupNode& node) {
     widget.tabStop   = parseBool(node.attr("tabstop"), widget.tabStop);
     widget.width     = parseSize(node.attr("width"), widget.width);
     widget.height    = parseSize(node.attr("height"), widget.height);
     widget.minWidth  = parseInt(node.attr("minwidth"), widget.minWidth);
     widget.minHeight = parseInt(node.attr("minheight"), widget.minHeight);
+    widget.margin    = parseThickness(node.attr("margin"), widget.margin);
     widget.hAlign = parseAlign(node.attr("halign"), widget.hAlign);
     widget.vAlign = parseAlign(node.attr("valign"), widget.vAlign);
 
@@ -117,6 +157,11 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
         grid->rowSpacing    = parseInt(node.attr("rowspacing"), spacing);
         grid->columnSpacing = parseInt(node.attr("columnspacing"), spacing);
         widget              = std::move(grid);
+    } else if (node.tag == "ScrollViewer") {
+        auto viewer        = std::make_unique<ScrollViewer>();
+        viewer->vertical   = parseScrollBar(node.attr("vscroll"), viewer->vertical);
+        viewer->horizontal = parseScrollBar(node.attr("hscroll"), viewer->horizontal);
+        widget             = std::move(viewer);
     } else if (node.tag == "Label") {
         // "primary" (default) or "secondary" follow the theme; #RRGGBB is fixed
         const std::string color = node.attr("color");

@@ -1,0 +1,103 @@
+#pragma once
+
+#include "velo/Widget.h"
+
+namespace velo {
+
+// --- ScrollViewer Widget ---
+// Shows its content (its child) through a viewport and scrolls it with scroll
+// bars, the mouse wheel and the keyboard. On an axis that scrolls, the content
+// gets its desired size, or the viewport's if that is larger; on one that
+// doesn't, it gets the viewport's size, as in any other container.
+//
+// A scroll viewer wants its content's size, so it only scrolls where its
+// parent gives it less: give it a height, or put it in a "*" Grid row or as
+// the window's content. In a vertical StackPanel it is as tall as its content.
+//
+// Input: the wheel scrolls the innermost scroll viewer under the pointer that
+// can still move that way (Shift+wheel scrolls sideways). Keys that nothing
+// else used go to the scroll viewers around the focused widget, innermost
+// first (see Window): arrows scroll a step, PgUp/PgDn a page, Home/End to the
+// top and bottom. Moving the focus with the keyboard scrolls the focused widget
+// into view. Bars: drag the thumb, or press the track to page towards the
+// pointer.
+class ScrollViewer : public Widget {
+public:
+    enum class ScrollBar {
+        Auto,     // A bar while the content doesn't fit
+        Visible,  // Always a bar, disabled while the content fits
+        Hidden,   // Scrolls with the wheel and keys, without a bar
+        Disabled, // Doesn't scroll: the content fits the viewport
+    };
+
+    static constexpr int kBarSize = 12; // Thickness of a scroll bar
+    static constexpr int kStep    = 48; // Scrolled per wheel notch or arrow key
+
+    ScrollBar vertical   = ScrollBar::Auto;
+    ScrollBar horizontal = ScrollBar::Disabled;
+
+    // Scroll position: how far the content is scrolled right and down
+    SDL_Point offset() const { return offset_; }
+
+    // The largest offset: how much of the content doesn't fit
+    SDL_Point maxOffset() const;
+
+    // The content's size (at least the viewport's) and the visible part of the
+    // scroll viewer, without its bars, both from the last layout
+    SDL_Point extent() const { return extent_; }
+    const SDL_Rect& viewport() const { return viewport_; }
+
+    // Scrolls to x, y, clamped to the content; scrollTo(0, INT_MAX) goes to the
+    // bottom. Before the first layout the clamping waits for it. Returns true if
+    // the offset changed. Call Window::markDirty() afterwards to repaint.
+    bool scrollTo(int x, int y);
+    bool scrollBy(int dx, int dy) { return scrollTo(offset_.x + dx, offset_.y + dy); }
+
+    // Scrolls as little as possible to show rect, in window coordinates; if it is
+    // larger than the viewport, its top-left
+    bool bringIntoView(const SDL_Rect& rect);
+
+    // A scroll key (arrows, PgUp/PgDn, Home/End). Returns true if it scrolled.
+    bool scrollByKey(const SDL_KeyboardEvent& key);
+
+    // True if the content can move that way (dx right, dy down) from where it is
+    bool canScroll(float dx, float dy) const;
+
+    SDL_Rect childClip() const override { return viewport_; }
+    bool handleEvent(const SDL_Event& e) override;
+    void render(RenderContext& ctx) override;
+    void layout(const SDL_Rect& rect) override;
+
+protected:
+    SDL_Point measureContent(const LayoutContext& ctx) override;
+
+private:
+    enum class Part { None, Vertical, Horizontal }; // A scroll bar
+
+    bool scrolls(ScrollBar bar) const { return bar != ScrollBar::Disabled; }
+    void arrangeContent();
+    int page(bool vertical) const; // Scrolled by PgUp/PgDn or a press on the track
+    bool wheel(const SDL_Event& event);
+    SDL_Rect barRect(Part part) const;     // Empty if that bar isn't shown
+    SDL_Rect thumbRect(Part part) const;   // Empty if the content fits
+    Part barAt(int x, int y) const;
+    bool pressBar(Part part, int x, int y); // Starts a thumb drag or pages
+    bool dragTo(int x, int y);
+    bool passToContent(const SDL_Event& e, int x, int y);
+
+    SDL_Point offset_   = {0, 0};
+    SDL_Point extent_   = {0, 0};
+    SDL_Rect viewport_  = {0, 0, 0, 0};
+    bool barV_          = false;
+    bool barH_          = false;
+    bool laidOut_       = false;
+    SDL_FPoint wheelRest_ = {0, 0}; // Fractions of a pixel left from smooth (touchpad) scrolling
+
+    Part hot_            = Part::None; // The bar under the pointer
+    Part dragging_       = Part::None; // The bar whose thumb is being dragged
+    int dragStart_       = 0;          // Pointer position along the bar when the drag started
+    int dragOffset_      = 0;          // Offset when the drag started
+    bool contentPressed_ = false;      // A press began in the viewport: the content gets the mouse until release
+};
+
+} // namespace velo

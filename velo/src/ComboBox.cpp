@@ -10,10 +10,6 @@ namespace {
 constexpr int kArrowSize      = 12;
 constexpr int kScrollbarWidth = 8; // Right of the items while the list scrolls
 
-bool contains(const SDL_Rect& r, int x, int y) {
-    return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
-}
-
 // The lowercase letter or digit a key types; 0 for any other key
 char typedChar(SDL_Keycode key) {
     if (key >= 128 || !std::isalnum(static_cast<int>(key))) return 0;
@@ -317,10 +313,9 @@ void ComboBox::render(RenderContext& ctx) {
     const SDL_Rect textArea = {bounds.x + kPaddingX, bounds.y, std::max(bounds.w - kPaddingX - kArrowWidth, 0),
                                bounds.h};
     if (textCache_.texture && textArea.w > 0) {
-        SDL_SetRenderClipRect(renderer, &textArea);
+        ClipScope scope(renderer, textArea);
         drawTexture(renderer, textCache_.texture,
                     {textArea.x, cy - textCache_.height / 2, textCache_.width, textCache_.height});
-        SDL_SetRenderClipRect(renderer, nullptr);
     }
 
     const int arrowX = bounds.x + bounds.w - kArrowWidth + (kArrowWidth - kArrowSize) / 2;
@@ -363,9 +358,8 @@ void ComboBox::renderPopup(RenderContext& ctx, SDL_Point origin) {
         cache->update(ctx, items_[i], theme.menuText);
         const SDL_Rect clip = {box.x + kPaddingX, slot.y, hot.x + hot.w - (box.x + kPaddingX), slot.h};
         if (cache->texture && clip.w > 0) {
-            SDL_SetRenderClipRect(renderer, &clip);
+            ClipScope scope(renderer, clip);
             drawTexture(renderer, cache->texture, {clip.x, cy - cache->height / 2, cache->width, cache->height});
-            SDL_SetRenderClipRect(renderer, nullptr);
         }
     }
 

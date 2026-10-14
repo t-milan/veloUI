@@ -1,4 +1,5 @@
-// Layout showcase: Grid, horizontal StackPanel and alignment, plus a menu bar,
+// Layout showcase: Grid, horizontal StackPanel, alignment, margins and a
+// ScrollViewer (the system summary scrolls in a small window), plus a menu bar,
 // message boxes, keyboard focus (Tab, and Enter for the default button), a
 // dialog with a text box (File > Rename Window...) and one with a combo box,
 // check box and radio buttons (View > Options...)
@@ -38,14 +39,27 @@ int main(int argc, char* argv[]) {
             <Grid rows="auto,*,auto,auto" padding="24" spacing="16">
                 <Label text="System Summary" halign="center" />
 
-                <Grid row="1" columns="auto,*" rows="auto,auto,auto" columnspacing="24" rowspacing="6">
-                    <Label text="Processor" color="secondary" />
-                    <Label text="Core 2 Duo E8400" column="1" halign="right" />
-                    <Label text="Memory" color="secondary" row="1" />
-                    <Label text="4 GB DDR2" row="1" column="1" halign="right" />
-                    <Label text="Graphics" color="secondary" row="2" />
-                    <Label text="GeForce 9600 GT" row="2" column="1" halign="right" />
-                </Grid>
+                <ScrollViewer row="1">
+                    <Grid columns="auto,*" rows="auto,auto,auto,auto,auto,auto,auto,auto" columnspacing="24"
+                          rowspacing="6" margin="0,0,8,0">
+                        <Label text="Processor" color="secondary" />
+                        <Label text="Core 2 Duo E8400" column="1" halign="right" />
+                        <Label text="Memory" color="secondary" row="1" />
+                        <Label text="4 GB DDR2" row="1" column="1" halign="right" />
+                        <Label text="Graphics" color="secondary" row="2" />
+                        <Label text="GeForce 9600 GT" row="2" column="1" halign="right" />
+                        <Label text="Storage" color="secondary" row="3" />
+                        <Label text="250 GB SATA" row="3" column="1" halign="right" />
+                        <Label text="Display" color="secondary" row="4" />
+                        <Label text="1680 x 1050" row="4" column="1" halign="right" />
+                        <Label text="Network" color="secondary" row="5" />
+                        <Label text="Gigabit Ethernet" row="5" column="1" halign="right" />
+                        <Label text="Audio" color="secondary" row="6" />
+                        <Label text="Realtek HD Audio" row="6" column="1" halign="right" />
+                        <Label text="System" color="secondary" row="7" />
+                        <Label text="Windows XP SP3" row="7" column="1" halign="right" />
+                    </Grid>
+                </ScrollViewer>
 
                 <Label id="lblStatus" row="2" text="Not refreshed yet" color="secondary" halign="center" />
 

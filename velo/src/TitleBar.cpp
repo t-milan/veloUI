@@ -151,9 +151,8 @@ void TitleBar::render(RenderContext& ctx) {
     SDL_Rect clip = {x, bounds.y, buttonsLeft() - 8 - x, kHeight};
     if (titleCache_.texture && clip.w > 0) {
         SDL_Rect dst = {x, bounds.y + (kHeight - titleCache_.height) / 2, titleCache_.width, titleCache_.height};
-        SDL_SetRenderClipRect(ctx.renderer, &clip);
+        ClipScope scope(ctx.renderer, clip);
         drawTexture(ctx.renderer, titleCache_.texture, dst);
-        SDL_SetRenderClipRect(ctx.renderer, nullptr);
     }
 
     Widget::render(ctx); // Caption buttons

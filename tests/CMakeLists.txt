@@ -12,6 +12,7 @@ add_executable(velo_tests
     test_layout.cpp
     test_markup.cpp
     test_menu.cpp
+    test_scroll.cpp
     test_textbox.cpp
     test_titlebar.cpp
     test_toggles.cpp

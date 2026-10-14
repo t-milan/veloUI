@@ -1,0 +1,568 @@
+// Margins and ScrollViewer: margin layout and parsing, viewport and scroll bar
+// layout, clamping and bringIntoView, then in windows (on SDL's offscreen
+// video driver) the wheel, nested scroll viewers, the scroll bar, scroll keys,
+// scrolling the focus into view and clipped mouse input. Also ClipScope.
+#include <velo/Application.h>
+#include <velo/Document.h>
+#include <velo/ScrollViewer.h>
+#include <velo/TextBox.h>
+#include <velo/Widgets.h>
+
+#include <check.h>
+#include <sdl_events.h>
+
+#include <climits>
+#include <string>
+
+using velo::Button;
+using velo::ScrollViewer;
+using velo::UIDocument;
+using velo::Widget;
+using velo::Window;
+using namespace sdltest;
+
+namespace {
+
+// Fake metrics: 8 px per character, 20 px tall, so labels are 26 px tall
+velo::LayoutContext fakeText() {
+    velo::LayoutContext ctx;
+    ctx.measureText = [](const std::string& text) { return SDL_Point{static_cast<int>(text.size()) * 8, 20}; };
+    return ctx;
+}
+
+UIDocument load(const char* markup) { return velo::UIFactory::loadFromMarkup(markup); }
+
+void layout(UIDocument& doc, int w, int h) { velo::layoutTree(*doc.root, {0, 0, w, h}, fakeText()); }
+
+std::string str(const SDL_Rect& r) {
+    return std::to_string(r.x) + "," + std::to_string(r.y) + " " + std::to_string(r.w) + "x" + std::to_string(r.h);
+}
+
+std::string str(const SDL_Point& p) { return std::to_string(p.x) + "," + std::to_string(p.y); }
+
+std::string rectOf(const UIDocument& doc, const std::string& id) {
+    auto* widget = doc.getById<Widget>(id);
+    return widget ? str(widget->bounds) : "missing";
+}
+
+std::string marginOf(const UIDocument& doc, const std::string& id) {
+    const velo::Thickness& m = doc.getById<Widget>(id)->margin;
+    return std::to_string(m.left) + "," + std::to_string(m.top) + "," + std::to_string(m.right) + "," +
+           std::to_string(m.bottom);
+}
+
+// Ten 50 px buttons, 500 px in all
+constexpr const char* kList = R"(
+    <Window><ScrollViewer id="sv">
+        <StackPanel padding="0" spacing="0">
+            <Button id="b0" text="0" width="auto" height="50" />
+            <Button id="b1" text="1" width="auto" height="50" />
+            <Button id="b2" text="2" width="auto" height="50" />
+            <Button id="b3" text="3" width="auto" height="50" />
+            <Button id="b4" text="4" width="auto" height="50" />
+            <Button id="b5" text="5" width="auto" height="50" />
+            <Button id="b6" text="6" width="auto" height="50" />
+            <Button id="b7" text="7" width="auto" height="50" />
+            <Button id="b8" text="8" width="auto" height="50" />
+            <Button id="b9" text="9" width="auto" height="50" />
+        </StackPanel>
+    </ScrollViewer></Window>)";
+
+// The same list below a 40 px header, in a 300x200 window without a title bar:
+// the viewport is 0,40 288x160 and the vertical bar 288,40 12x160
+constexpr const char* kWindow = R"(
+    <Window title="Scroll" width="300" height="200" chrome="system">
+        <Grid rows="40,*">
+            <Label id="header" text="Header" />
+            <ScrollViewer id="sv" row="1">
+                <StackPanel padding="0" spacing="0">
+                    <Button id="b0" text="0" width="auto" height="50" />
+                    <Button id="b1" text="1" width="auto" height="50" />
+                    <Button id="b2" text="2" width="auto" height="50" />
+                    <Button id="b3" text="3" width="auto" height="50" />
+                    <Button id="b4" text="4" width="auto" height="50" />
+                    <Button id="b5" text="5" width="auto" height="50" />
+                    <Button id="b6" text="6" width="auto" height="50" />
+                    <Button id="b7" text="7" width="auto" height="50" />
+                    <Button id="b8" text="8" width="auto" height="50" />
+                    <Button id="b9" text="9" width="auto" height="50" />
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+    </Window>)";
+
+ScrollViewer& viewer(Window& window, const char* id = "sv") { return *window.getById<ScrollViewer>(id); }
+
+void wheel(Window& window, int x, int y, float notchesUp) {
+    SDL_Event e{};
+    e.type            = SDL_EVENT_MOUSE_WHEEL;
+    e.wheel.windowID  = idOf(window);
+    e.wheel.y         = notchesUp;
+    e.wheel.integer_y = static_cast<Sint32>(notchesUp);
+    e.wheel.direction = SDL_MOUSEWHEEL_NORMAL;
+    e.wheel.mouse_x   = static_cast<float>(x);
+    e.wheel.mouse_y   = static_cast<float>(y);
+    push(e);
+}
+
+void motion(Window& window, int x, int y) {
+    SDL_Event e{};
+    e.type            = SDL_EVENT_MOUSE_MOTION;
+    e.motion.windowID = idOf(window);
+    e.motion.x        = static_cast<float>(x);
+    e.motion.y        = static_cast<float>(y);
+    push(e);
+}
+
+int countClicks(Window& window, int& counter) {
+    for (int i = 0; i < 10; ++i) {
+        window.getById<Button>("b" + std::to_string(i))->onClick = [&counter]() { ++counter; };
+    }
+    return counter;
+}
+
+} // namespace
+
+// --- Margins ---
+
+TEST_CASE(margin_values_one_two_or_four) {
+    auto doc = load(R"(
+        <Window><StackPanel>
+            <Label id="all" margin="6" />
+            <Label id="pair" margin=" 8 , 4 " />
+            <Label id="four" margin="1,2,3,4" />
+            <Label id="three" margin="1,2,3" />
+            <Label id="five" margin="1,2,3,4,5" />
+            <Label id="text" margin="wide" />
+            <Label id="none" />
+        </StackPanel></Window>)");
+    CHECK_EQ(marginOf(doc, "all"), std::string("6,6,6,6"));
+    CHECK_EQ(marginOf(doc, "pair"), std::string("8,4,8,4"));
+    CHECK_EQ(marginOf(doc, "four"), std::string("1,2,3,4"));
+    CHECK_EQ(marginOf(doc, "three"), std::string("0,0,0,0"));
+    CHECK_EQ(marginOf(doc, "five"), std::string("0,0,0,0"));
+    CHECK_EQ(marginOf(doc, "text"), std::string("0,0,0,0"));
+    CHECK_EQ(marginOf(doc, "none"), std::string("0,0,0,0"));
+}
+
+TEST_CASE(margin_is_space_around_the_widget_in_its_slot) {
+    auto doc = load(R"(
+        <Window><StackPanel id="panel" padding="0" spacing="0">
+            <Label id="a" text="Hello" margin="10" />
+            <Label id="b" text="Hello" margin="8,4" halign="left" />
+            <Label id="c" text="Hello" margin="1,2,3,4" halign="right" />
+            <Button id="d" text="OK" width="100" height="30" margin="5" />
+        </StackPanel></Window>)");
+    layout(doc, 400, 300);
+    CHECK_EQ(rectOf(doc, "a"), std::string("10,10 380x26")); // Stretched within the margin
+    CHECK_EQ(rectOf(doc, "b"), std::string("8,50 40x26"));   // Slot starts at 46
+    CHECK_EQ(rectOf(doc, "c"), std::string("357,82 40x26")); // 400 - 3 - 40; slot starts at 80
+    CHECK_EQ(rectOf(doc, "d"), std::string("5,117 100x30")); // Explicit size, margin outside it
+
+    // The desired size includes margins: 46 + 34 + 32 + 40 tall, 100 + 10 wide
+    CHECK_EQ(str(doc.getById<Widget>("panel")->desiredSize()), std::string("110,152"));
+}
+
+TEST_CASE(margin_in_grid_cells_and_horizontal_stacks) {
+    auto doc = load(R"(
+        <Window><StackPanel padding="0" spacing="0">
+            <Grid columns="auto,*">
+                <Label id="name" text="Name" margin="0,0,12,0" />
+                <Label id="value" text="Ada" column="1" />
+            </Grid>
+            <StackPanel orientation="horizontal" padding="0" spacing="0">
+                <Button id="x" text="X" width="50" height="30" margin="0,0,10,0" />
+                <Button id="y" text="Y" width="50" height="30" margin="4" />
+            </StackPanel>
+        </StackPanel></Window>)");
+    layout(doc, 400, 300);
+    CHECK_EQ(rectOf(doc, "name"), std::string("0,0 32x26"));   // The auto column is 32 + 12 wide
+    CHECK_EQ(rectOf(doc, "value"), std::string("44,0 356x26"));
+    CHECK_EQ(rectOf(doc, "x"), std::string("0,26 50x30"));
+    CHECK_EQ(rectOf(doc, "y"), std::string("64,30 50x30"));    // After 50 + 10, then its own 4
+}
+
+// --- ScrollViewer layout ---
+
+TEST_CASE(scroll_viewer_markup) {
+    auto doc = load(R"(
+        <Window><StackPanel>
+            <ScrollViewer id="plain" />
+            <ScrollViewer id="set" vscroll="Disabled" hscroll="VISIBLE" />
+            <ScrollViewer id="hidden" vscroll="hidden" hscroll="auto" />
+            <ScrollViewer id="bad" vscroll="sometimes" />
+        </StackPanel></Window>)");
+    using Bar  = ScrollViewer::ScrollBar;
+    auto* plain = doc.getById<ScrollViewer>("plain");
+    CHECK(plain->vertical == Bar::Auto && plain->horizontal == Bar::Disabled);
+    auto* set = doc.getById<ScrollViewer>("set");
+    CHECK(set->vertical == Bar::Disabled && set->horizontal == Bar::Visible);
+    auto* hidden = doc.getById<ScrollViewer>("hidden");
+    CHECK(hidden->vertical == Bar::Hidden && hidden->horizontal == Bar::Auto);
+    CHECK(doc.getById<ScrollViewer>("bad")->vertical == Bar::Auto);
+}
+
+TEST_CASE(scroll_viewer_shows_a_bar_and_scrolls_the_content) {
+    auto doc = load(kList);
+    layout(doc, 300, 200);
+    auto* sv = doc.getById<ScrollViewer>("sv");
+    CHECK_EQ(str(sv->viewport()), std::string("0,0 288x200")); // Less the 12 px bar
+    CHECK_EQ(str(sv->extent()), std::string("288,500"));
+    CHECK_EQ(str(sv->maxOffset()), std::string("0,300"));
+    CHECK_EQ(rectOf(doc, "b0"), std::string("0,0 288x50"));
+
+    CHECK(sv->scrollTo(0, 120));
+    CHECK_EQ(rectOf(doc, "b0"), std::string("0,-120 288x50"));
+    CHECK_EQ(rectOf(doc, "b3"), std::string("0,30 288x50"));
+    CHECK(!sv->scrollTo(0, 120)); // Unchanged
+
+    CHECK(sv->scrollTo(50, 1000)); // Clamped; the horizontal axis doesn't scroll
+    CHECK_EQ(str(sv->offset()), std::string("0,300"));
+    CHECK(sv->scrollBy(0, -400));
+    CHECK_EQ(str(sv->offset()), std::string("0,0"));
+}
+
+TEST_CASE(scroll_viewer_keeps_its_offset_within_a_new_size) {
+    auto doc = load(kList);
+    auto* sv = doc.getById<ScrollViewer>("sv");
+    sv->scrollTo(0, INT_MAX); // Before the first layout: clamped by it
+    layout(doc, 300, 200);
+    CHECK_EQ(str(sv->offset()), std::string("0,300"));
+
+    layout(doc, 300, 400); // Taller: less to scroll
+    CHECK_EQ(str(sv->offset()), std::string("0,100"));
+    CHECK_EQ(rectOf(doc, "b0"), std::string("0,-100 288x50"));
+
+    layout(doc, 300, 600); // Everything fits: no bar, back at the top
+    CHECK_EQ(str(sv->offset()), std::string("0,0"));
+    CHECK_EQ(str(sv->viewport()), std::string("0,0 300x600"));
+    CHECK_EQ(str(sv->extent()), std::string("300,600"));
+}
+
+TEST_CASE(scroll_viewer_horizontal_bar_can_make_a_vertical_one_necessary) {
+    auto doc = load(R"(
+        <Window><ScrollViewer id="sv" hscroll="auto">
+            <Button id="wide" text="W" width="500" height="190" />
+        </ScrollViewer></Window>)");
+    layout(doc, 300, 200);
+    auto* sv = doc.getById<ScrollViewer>("sv");
+    // 190 fits in 200, but not in the 188 left by the horizontal bar
+    CHECK_EQ(str(sv->viewport()), std::string("0,0 288x188"));
+    CHECK_EQ(str(sv->extent()), std::string("500,190"));
+    CHECK_EQ(str(sv->maxOffset()), std::string("212,2"));
+    sv->scrollTo(100, 0);
+    CHECK_EQ(rectOf(doc, "wide"), std::string("-100,0 500x190"));
+}
+
+TEST_CASE(scroll_viewer_hidden_disabled_and_visible_bars) {
+    auto doc = load(R"(
+        <Window><StackPanel orientation="horizontal" padding="0" spacing="0">
+            <ScrollViewer id="hidden" vscroll="hidden" width="100" height="100">
+                <Button id="h" text="H" width="auto" height="300" />
+            </ScrollViewer>
+            <ScrollViewer id="disabled" vscroll="disabled" width="100" height="100">
+                <Button id="d" text="D" width="auto" height="300" valign="top" />
+            </ScrollViewer>
+            <ScrollViewer id="visible" vscroll="visible" valign="top">
+                <Button id="v" text="V" width="50" height="40" />
+            </ScrollViewer>
+        </StackPanel></Window>)");
+    layout(doc, 400, 300);
+
+    auto* hidden = doc.getById<ScrollViewer>("hidden"); // Scrolls, without a bar
+    CHECK_EQ(str(hidden->viewport()), std::string("0,0 100x100"));
+    CHECK(hidden->scrollTo(0, 50));
+    CHECK_EQ(rectOf(doc, "h"), std::string("0,-50 100x300"));
+
+    auto* disabled = doc.getById<ScrollViewer>("disabled"); // The content gets the viewport's size
+    CHECK(!disabled->scrollTo(0, 50));
+    CHECK_EQ(rectOf(doc, "d"), std::string("100,0 100x100"));
+
+    auto* visible = doc.getById<ScrollViewer>("visible"); // Wants room for its bar
+    CHECK_EQ(str(visible->desiredSize()), std::string("62,40"));
+    CHECK_EQ(str(visible->viewport()), std::string("200,0 50x40"));
+    CHECK_EQ(str(visible->maxOffset()), std::string("0,0"));
+}
+
+TEST_CASE(scroll_viewer_brings_rects_into_view) {
+    auto doc = load(kList);
+    layout(doc, 300, 200);
+    auto* sv = doc.getById<ScrollViewer>("sv");
+    auto* b5 = doc.getById<Widget>("b5");
+    CHECK(sv->bringIntoView(b5->bounds)); // 250..300: its bottom at the viewport's
+    CHECK_EQ(str(sv->offset()), std::string("0,100"));
+    CHECK(!sv->bringIntoView(b5->bounds)); // Already in view
+
+    CHECK(sv->bringIntoView(doc.getById<Widget>("b1")->bounds)); // Above: its top at the viewport's
+    CHECK_EQ(str(sv->offset()), std::string("0,50"));
+
+    CHECK(sv->bringIntoView({0, 100, 288, 400})); // Taller than the viewport: its top
+    CHECK_EQ(str(sv->offset()), std::string("0,150"));
+}
+
+// --- In a window ---
+
+TEST_CASE(scroll_wheel_scrolls_the_viewer_under_the_pointer) {
+    AppFixture f;
+    Window& window = f.app.createWindow(kWindow);
+    ScrollViewer& sv = viewer(window);
+    CHECK_EQ(str(sv.viewport()), std::string("0,40 288x160"));
+
+    wheel(window, 150, 100, -1.0f); // One notch down
+    f.app.processEvents();
+    CHECK_EQ(str(sv.offset()), std::string("0,48"));
+    // The content moved under the pointer: what is now there is hovered
+    // (100 - 40 + 48 = 108, in b2)
+    CHECK(window.getById<Button>("b2")->isHovered());
+
+    wheel(window, 150, 20, -1.0f); // Over the header: nothing
+    f.app.processEvents();
+    CHECK_EQ(str(sv.offset()), std::string("0,48"));
+
+    wheel(window, 150, 100, 3.0f); // Up, past the top
+    f.app.processEvents();
+    CHECK_EQ(str(sv.offset()), std::string("0,0"));
+
+    wheel(window, 150, 100, -0.25f); // A touchpad's fraction of a notch
+    wheel(window, 150, 100, -0.25f);
+    f.app.processEvents();
+    CHECK_EQ(str(sv.offset()), std::string("0,24"));
+}
+
+TEST_CASE(scroll_shift_wheel_scrolls_sideways) {
+    AppFixture f;
+    Window& window = f.app.createWindow(R"(
+        <Window title="Wide" width="300" height="200" chrome="system">
+            <ScrollViewer id="sv" hscroll="auto">
+                <Button text="Wide" width="600" height="100" valign="top" />
+            </ScrollViewer>
+        </Window>)");
+    SDL_SetModState(SDL_KMOD_LSHIFT);
+    wheel(window, 100, 50, -1.0f);
+    f.app.processEvents();
+    SDL_SetModState(SDL_KMOD_NONE);
+    CHECK_EQ(str(viewer(window).offset()), std::string("48,0"));
+}
+
+TEST_CASE(scroll_wheel_goes_to_the_inner_viewer_until_it_reaches_its_end) {
+    AppFixture f;
+    Window& window = f.app.createWindow(R"(
+        <Window title="Nested" width="300" height="200" chrome="system">
+            <ScrollViewer id="outer">
+                <StackPanel padding="0" spacing="0">
+                    <ScrollViewer id="inner" height="100">
+                        <Button text="Inner" width="auto" height="150" />
+                    </ScrollViewer>
+                    <Button text="Outer" width="auto" height="400" />
+                </StackPanel>
+            </ScrollViewer>
+        </Window>)");
+    ScrollViewer& outer = viewer(window, "outer");
+    ScrollViewer& inner = viewer(window, "inner");
+
+    wheel(window, 100, 50, -1.0f);
+    f.app.processEvents();
+    CHECK_EQ(inner.offset().y, 48);
+    CHECK_EQ(outer.offset().y, 0);
+
+    wheel(window, 100, 50, -1.0f); // The inner one reaches its end
+    f.app.processEvents();
+    CHECK_EQ(inner.offset().y, 50);
+    CHECK_EQ(outer.offset().y, 0);
+
+    wheel(window, 100, 50, -1.0f); // Then the outer one scrolls
+    f.app.processEvents();
+    CHECK_EQ(inner.offset().y, 50);
+    CHECK_EQ(outer.offset().y, 48);
+
+    wheel(window, 100, 150, 1.0f); // Below the inner one: only the outer
+    f.app.processEvents();
+    CHECK_EQ(outer.offset().y, 0);
+    CHECK_EQ(inner.offset().y, 50);
+}
+
+TEST_CASE(scroll_content_out_of_view_takes_no_clicks) {
+    AppFixture f;
+    Window& window = f.app.createWindow(kWindow);
+    int clicks = 0;
+    countClicks(window, clicks);
+    viewer(window).scrollTo(0, 30); // b0 is at 10..60, its top 30 px hidden above the viewport
+    window.markDirty();
+    f.app.processEvents();
+
+    click(window, 150, 20); // Over the header, where b0's hidden part is
+    f.app.processEvents();
+    CHECK_EQ(clicks, 0);
+    CHECK(window.focusedWidget() == nullptr);
+
+    click(window, 150, 50); // Its visible part
+    f.app.processEvents();
+    CHECK_EQ(clicks, 1);
+    CHECK(window.focusedWidget() == window.getById<Widget>("b0"));
+    CHECK_EQ(viewer(window).offset().y, 30); // A click doesn't scroll the focus into view
+
+    motion(window, 294, 100); // Over the bar: nothing in the content is hovered
+    f.app.processEvents();
+    for (int i = 0; i < 10; ++i) CHECK(!window.getById<Button>("b" + std::to_string(i))->isHovered());
+}
+
+TEST_CASE(scroll_bar_track_pages_and_thumb_drags) {
+    AppFixture f;
+    Window& window = f.app.createWindow(kWindow);
+    ScrollViewer& sv = viewer(window);
+    int clicks = 0;
+    countClicks(window, clicks);
+    // Track 42..198 (156 px), thumb 156 * 160 / 500 = 49 px at the top: 42..91
+
+    click(window, 294, 150); // The track below the thumb: a page down
+    f.app.processEvents();
+    CHECK_EQ(sv.offset().y, 112); // 160 less a 48 px step
+
+    click(window, 294, 45); // Above the thumb: a page up
+    f.app.processEvents();
+    CHECK_EQ(sv.offset().y, 0);
+
+    // The thumb travels 107 px for the 340 px of offset
+    mouseButton(window, SDL_EVENT_MOUSE_BUTTON_DOWN, 294, 60);
+    motion(window, 294, 60 + 107);
+    f.app.processEvents();
+    CHECK_EQ(sv.offset().y, 340);
+    motion(window, 150, 60 + 53); // Away from the bar, the drag goes on
+    f.app.processEvents();
+    CHECK_EQ(sv.offset().y, 168);
+    mouseButton(window, SDL_EVENT_MOUSE_BUTTON_UP, 150, 60 + 53);
+    motion(window, 150, 60);
+    f.app.processEvents();
+    CHECK_EQ(sv.offset().y, 168);
+    CHECK_EQ(clicks, 0);
+}
+
+TEST_CASE(scroll_keys_go_to_the_viewers_around_the_focus) {
+    AppFixture f;
+    Window& window = f.app.createWindow(kWindow);
+    ScrollViewer& sv = viewer(window);
+    int keys = 0;
+    window.onKeyDown = [&keys](const SDL_KeyboardEvent&) {
+        ++keys;
+        return true;
+    };
+
+    // Nothing focused: the first scroll viewer
+    tap(window, SDLK_PAGEDOWN);
+    f.app.processEvents();
+    CHECK_EQ(sv.offset().y, 112);
+    tap(window, SDLK_END);
+    f.app.processEvents();
+    CHECK_EQ(sv.offset().y, 340);
+    tap(window, SDLK_DOWN); // At the end: the key goes on to onKeyDown
+    f.app.processEvents();
+    CHECK_EQ(keys, 1);
+    tap(window, SDLK_HOME);
+    tap(window, SDLK_DOWN);
+    f.app.processEvents();
+    CHECK_EQ(sv.offset().y, 48);
+    tap(window, SDLK_UP, SDL_KMOD_LALT); // Alt+arrows are left alone
+    f.app.processEvents();
+    CHECK_EQ(sv.offset().y, 48);
+    CHECK_EQ(keys, 2);
+
+    // A focused button doesn't use the arrows
+    window.setFocus(window.getById<Widget>("b2")); // In view: doesn't scroll
+    CHECK_EQ(sv.offset().y, 48);
+    tap(window, SDLK_DOWN);
+    f.app.processEvents();
+    CHECK_EQ(sv.offset().y, 96);
+    CHECK_EQ(keys, 2); // Used by the scroll viewer, not passed on
+}
+
+TEST_CASE(scroll_keys_the_focused_widget_uses_dont_scroll) {
+    AppFixture f;
+    Window& window = f.app.createWindow(R"(
+        <Window title="Box" width="300" height="200" chrome="system">
+            <ScrollViewer id="sv">
+                <StackPanel padding="0" spacing="0">
+                    <TextBox id="txt" text="Hello" />
+                    <Button text="Tall" width="auto" height="400" />
+                </StackPanel>
+            </ScrollViewer>
+        </Window>)");
+    window.setFocus(window.getById<Widget>("txt"));
+    tap(window, SDLK_END); // Moves the caret
+    f.app.processEvents();
+    CHECK_EQ(viewer(window).offset().y, 0);
+    tap(window, SDLK_PAGEDOWN); // Not used by text boxes
+    f.app.processEvents();
+    CHECK_EQ(viewer(window).offset().y, 152); // The 200 px viewport less a 48 px step
+}
+
+TEST_CASE(scroll_tab_brings_the_focus_into_view) {
+    AppFixture f;
+    Window& window = f.app.createWindow(kWindow);
+    ScrollViewer& sv = viewer(window);
+    for (int i = 0; i < 5; ++i) tap(window, SDLK_TAB);
+    f.app.processEvents();
+    Widget* b4 = window.getById<Widget>("b4");
+    CHECK(window.focusedWidget() == b4);
+    // b4 is at 240..290 in the window; shown with 4 px of room below it
+    CHECK_EQ(sv.offset().y, 94);
+    CHECK_EQ(b4->bounds.y + b4->bounds.h, 196);
+
+    for (int i = 0; i < 4; ++i) tap(window, SDLK_TAB, SDL_KMOD_LSHIFT);
+    f.app.processEvents();
+    CHECK(window.focusedWidget() == window.getById<Widget>("b0"));
+    CHECK_EQ(sv.offset().y, 0);
+
+    window.setFocus(window.getById<Widget>("b9")); // From code too
+    CHECK_EQ(sv.offset().y, 340);
+}
+
+TEST_CASE(scroll_nested_viewers_both_bring_the_focus_into_view) {
+    AppFixture f;
+    Window& window = f.app.createWindow(R"(
+        <Window title="Nested" width="300" height="200" chrome="system">
+            <ScrollViewer id="outer">
+                <StackPanel padding="0" spacing="0">
+                    <Button text="Top" width="auto" height="300" />
+                    <ScrollViewer id="inner" height="100">
+                        <StackPanel padding="0" spacing="0">
+                            <Button text="Spacer" width="auto" height="200" tabstop="false" />
+                            <Button id="deep" text="Deep" width="auto" height="40" />
+                        </StackPanel>
+                    </ScrollViewer>
+                </StackPanel>
+            </ScrollViewer>
+        </Window>)");
+    Widget* deep = window.getById<Widget>("deep");
+    window.setFocus(deep);
+    const SDL_Rect& inner = viewer(window, "inner").viewport();
+    CHECK(deep->bounds.y >= inner.y && deep->bounds.y + deep->bounds.h <= inner.y + inner.h);
+    CHECK(inner.y >= 0 && inner.y + inner.h <= 200);
+    CHECK_EQ(viewer(window, "inner").offset().y, 140); // Its end: 240 - 100
+    CHECK_EQ(viewer(window, "outer").offset().y, 200); // Its end: the inner viewer's bottom, 300 + 100, at 200
+}
+
+// --- ClipScope ---
+
+TEST_CASE(clip_scopes_nest_and_restore) {
+    SDL_Surface* surface   = SDL_CreateSurface(100, 100, SDL_PIXELFORMAT_RGBA32);
+    SDL_Renderer* renderer = SDL_CreateSoftwareRenderer(surface);
+    CHECK(renderer != nullptr);
+    if (!renderer) return;
+    SDL_Rect clip;
+    {
+        velo::ClipScope outer(renderer, {10, 10, 50, 50});
+        {
+            velo::ClipScope inner(renderer, {40, 40, 50, 50});
+            SDL_GetRenderClipRect(renderer, &clip);
+            CHECK_EQ(str(clip), std::string("40,40 20x20"));
+            CHECK(!inner.empty());
+            velo::ClipScope apart(renderer, {80, 80, 10, 10}); // Outside the clip
+            CHECK(apart.empty());
+        }
+        SDL_GetRenderClipRect(renderer, &clip);
+        CHECK_EQ(str(clip), std::string("10,10 50x50"));
+    }
+    CHECK(!SDL_RenderClipEnabled(renderer));
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroySurface(surface);
+}

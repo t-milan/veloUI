@@ -452,7 +452,8 @@ void TextBox::render(RenderContext& ctx) {
     const SDL_Rect view = {bounds.x + kPaddingX, bounds.y + 1, std::max(bounds.w - kPaddingX * 2, 0),
                            std::max(bounds.h - 2, 0)};
     if (view.w <= 0 || view.h <= 0) return;
-    SDL_SetRenderClipRect(renderer, &view);
+    ClipScope scope(renderer, view);
+    if (scope.empty()) return;
 
     const int originX = view.x - scrollX_;
     const int lineH   = lineHeight_ > 0 ? lineHeight_ : view.h;
@@ -484,7 +485,6 @@ void TextBox::render(RenderContext& ctx) {
         setDrawColor(renderer, theme.caret);
         fillRect(renderer, {originX + textWidth(caret_), lineY, 1, lineH});
     }
-    SDL_SetRenderClipRect(renderer, nullptr);
 }
 
 } // namespace velo
