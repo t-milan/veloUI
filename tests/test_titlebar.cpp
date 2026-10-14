@@ -15,14 +15,14 @@ SDL_Event mouseButton(Uint32 type, int x, int y) {
     SDL_Event e{};
     e.type          = type;
     e.button.button = SDL_BUTTON_LEFT;
-    e.button.x      = x;
-    e.button.y      = y;
+    e.button.x      = static_cast<float>(x);
+    e.button.y      = static_cast<float>(y);
     return e;
 }
 
 void click(TitleBar& bar, int x, int y) {
-    bar.handleEvent(mouseButton(SDL_MOUSEBUTTONDOWN, x, y));
-    bar.handleEvent(mouseButton(SDL_MOUSEBUTTONUP, x, y));
+    bar.handleEvent(mouseButton(SDL_EVENT_MOUSE_BUTTON_DOWN, x, y));
+    bar.handleEvent(mouseButton(SDL_EVENT_MOUSE_BUTTON_UP, x, y));
 }
 
 // 440px wide bar: caption buttons at x = 302 (minimize), 348 (maximize), 394 (close)
@@ -139,13 +139,14 @@ TEST_CASE(default_icon_is_rounded_square_with_transparent_corners) {
     CHECK_EQ(icon->w, 32);
     CHECK_EQ(icon->h, 32);
 
+    const SDL_PixelFormatDetails* format = SDL_GetPixelFormatDetails(icon->format);
     Uint8 r, g, b, a;
-    SDL_GetRGBA(pixelAt(icon, 0, 0), icon->format, &r, &g, &b, &a);
+    SDL_GetRGBA(pixelAt(icon, 0, 0), format, nullptr, &r, &g, &b, &a);
     CHECK_EQ(int(a), 0); // Rounded corner
-    SDL_GetRGBA(pixelAt(icon, 3, 16), icon->format, &r, &g, &b, &a);
+    SDL_GetRGBA(pixelAt(icon, 3, 16), format, nullptr, &r, &g, &b, &a);
     CHECK_EQ(int(a), 255); // Body, accent colored
     CHECK_EQ(int(b), 246);
-    SDL_GetRGBA(pixelAt(icon, 16, 22), icon->format, &r, &g, &b, &a);
+    SDL_GetRGBA(pixelAt(icon, 16, 22), format, nullptr, &r, &g, &b, &a);
     CHECK_EQ(int(r), 255); // Bottom of the white "V"
-    SDL_FreeSurface(icon);
+    SDL_DestroySurface(icon);
 }

@@ -2,7 +2,7 @@
 /build/
 /build-*/
 
-# SDL2 / SDL2_ttf packages downloaded by CMake on first configure
+# SDL3 / SDL3_ttf packages downloaded by CMake on first configure
 /external/
 
 # Editor and tool caches

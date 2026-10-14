@@ -85,9 +85,9 @@ velo::LayoutContext fakeText() {
 
 SDL_Event motionAt(int x, int y) {
     SDL_Event e{};
-    e.type     = SDL_MOUSEMOTION;
-    e.motion.x = x;
-    e.motion.y = y;
+    e.type     = SDL_EVENT_MOUSE_MOTION;
+    e.motion.x = static_cast<float>(x);
+    e.motion.y = static_cast<float>(y);
     return e;
 }
 
@@ -115,9 +115,9 @@ void benchLayout(TTF_Font* font) {
     auto demo = velo::UIFactory::loadFromMarkup(kDemoMarkup, velo::Theme{});
     report("demo layout, fake text metrics", measureNs(100000, [&] { velo::layoutTree(*demo.root, {0, 32, 440, 230}, fakeText()); }));
     report("demo layout, TTF text metrics", measureNs(20000, [&] { velo::layoutTree(*demo.root, {0, 32, 440, 230}, ttf); }));
-    report("TTF_SizeUTF8, 33-char string", measureNs(50000, [&] {
+    report("TTF_GetStringSize, 33-char string", measureNs(50000, [&] {
         int w, h;
-        TTF_SizeUTF8(font, "Status: Idle (0 cycles completed)", &w, &h);
+        TTF_GetStringSize(font, "Status: Idle (0 cycles completed)", 0, &w, &h);
         g_sink += w;
     }));
 
@@ -152,9 +152,7 @@ void benchEvents() {
 }
 
 void benchRendering(SDL_Renderer* renderer, TTF_Font* font, TTF_Font* captionFont, bool vsync) {
-    SDL_RendererInfo info;
-    SDL_GetRendererInfo(renderer, &info);
-    std::printf("\nRendering (%s renderer, hidden window%s)\n", info.name, vsync ? ", vsync" : "");
+    std::printf("\nRendering (%s renderer, hidden window%s)\n", SDL_GetRendererName(renderer), vsync ? ", vsync" : "");
 
     velo::RenderContext ctx;
     ctx.renderer    = renderer;
@@ -206,6 +204,7 @@ void benchRendering(SDL_Renderer* renderer, TTF_Font* font, TTF_Font* captionFon
 
 void benchStartup(const char* fontPath, bool startupOnly) {
     std::printf("\nStartup phases (same calls as App::run, hidden window)\n");
+    SDL_SetHint("SDL_WINDOWS_DPI_AWARENESS", "unaware"); // As App::run
     auto t = Clock::now();
     SDL_Init(SDL_INIT_VIDEO);
     report("SDL_Init(VIDEO)", elapsedMs(t) * 1e6);
@@ -215,14 +214,13 @@ void benchStartup(const char* fontPath, bool startupOnly) {
     report("TTF_Init", elapsedMs(t) * 1e6);
 
     t                  = Clock::now();
-    SDL_Window* window = SDL_CreateWindow("bench", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, 440, 262, SDL_WINDOW_HIDDEN);
+    SDL_Window* window = SDL_CreateWindow("bench", 440, 262, SDL_WINDOW_HIDDEN);
     report("SDL_CreateWindow", elapsedMs(t) * 1e6);
 
     t = Clock::now();
-    SDL_Renderer* vsyncRenderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
-    SDL_RendererInfo info;
-    SDL_GetRendererInfo(vsyncRenderer, &info);
-    std::string label = std::string("SDL_CreateRenderer (") + info.name + ", vsync)";
+    SDL_Renderer* vsyncRenderer = SDL_CreateRenderer(window, nullptr);
+    SDL_SetRenderVSync(vsyncRenderer, 1);
+    std::string label = std::string("SDL_CreateRenderer (") + SDL_GetRendererName(vsyncRenderer) + ", vsync)";
     report(label.c_str(), elapsedMs(t) * 1e6);
 
     t              = Clock::now();
@@ -235,7 +233,7 @@ void benchStartup(const char* fontPath, bool startupOnly) {
     t                 = Clock::now();
     SDL_Surface* icon = velo::createDefaultIcon(32, velo::Theme{}.btnNormal);
     report("createDefaultIcon(32)", elapsedMs(t) * 1e6);
-    SDL_FreeSurface(icon);
+    SDL_DestroySurface(icon);
 
     if (!font || startupOnly) {
         if (!font) std::printf("  Could not open font '%s'; skipping layout and rendering\n", fontPath);
@@ -252,11 +250,11 @@ void benchStartup(const char* fontPath, bool startupOnly) {
     benchRendering(vsyncRenderer, font, captionFont, true);
     SDL_DestroyRenderer(vsyncRenderer);
 
-    SDL_Renderer* renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED);
+    SDL_Renderer* renderer = SDL_CreateRenderer(window, nullptr);
     benchRendering(renderer, font, captionFont, false);
     SDL_DestroyRenderer(renderer);
 
-    SDL_Renderer* software = SDL_CreateRenderer(window, -1, SDL_RENDERER_SOFTWARE);
+    SDL_Renderer* software = SDL_CreateRenderer(window, SDL_SOFTWARE_RENDERER);
     benchRendering(software, font, captionFont, false);
     SDL_DestroyRenderer(software);
 

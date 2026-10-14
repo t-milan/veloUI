@@ -59,9 +59,18 @@ SDL_Keycode keyFromName(std::string_view name) {
     return SDLK_UNKNOWN;
 }
 
+// The key without Shift or Caps Lock applied. SDL3 key events carry the keycode
+// for the current modifiers ('S' for Shift+S, '!' for Shift+1), but shortcuts and
+// access keys name the unshifted key. Events without a scancode (e.g. synthetic
+// ones) are taken as they are.
+SDL_Keycode unshiftedKey(const SDL_KeyboardEvent& e) {
+    if (e.scancode == SDL_SCANCODE_UNKNOWN) return e.key;
+    return SDL_GetKeyFromScancode(e.scancode, SDL_KMOD_NONE, true);
+}
+
 // Letters and digits, which can be access keys; 0 for anything else
 char accessKeyOf(SDL_Keycode key) {
-    if ((key >= SDLK_a && key <= SDLK_z) || (key >= SDLK_0 && key <= SDLK_9)) return static_cast<char>(key);
+    if ((key >= SDLK_A && key <= SDLK_Z) || (key >= SDLK_0 && key <= SDLK_9)) return static_cast<char>(key);
     return 0;
 }
 
@@ -71,18 +80,18 @@ bool contains(const SDL_Rect& r, int x, int y) {
 
 void fillRect(SDL_Renderer* renderer, const SDL_Rect& rect, SDL_Color color) {
     SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a);
-    SDL_RenderFillRect(renderer, &rect);
+    velo::fillRect(renderer, rect);
 }
 
 } // namespace
 
 // --- Shortcut ---
 bool Shortcut::matches(const SDL_KeyboardEvent& e) const {
-    const Uint16 mod = e.keysym.mod;
-    return valid() && e.keysym.sym == key &&
-           ctrl == ((mod & KMOD_CTRL) != 0) &&
-           shift == ((mod & KMOD_SHIFT) != 0) &&
-           alt == ((mod & KMOD_ALT) != 0);
+    const SDL_Keymod mod = e.mod;
+    return valid() && unshiftedKey(e) == key &&
+           ctrl == ((mod & SDL_KMOD_CTRL) != 0) &&
+           shift == ((mod & SDL_KMOD_SHIFT) != 0) &&
+           alt == ((mod & SDL_KMOD_ALT) != 0);
 }
 
 Shortcut parseShortcut(std::string_view text) {
@@ -181,21 +190,23 @@ bool MenuBar::runPendingCommands() {
 
 bool MenuBar::handleEvent(const SDL_Event& e) {
     switch (e.type) {
-    case SDL_KEYDOWN:         return handleKeyDown(e.key);
-    case SDL_KEYUP:           return handleKeyUp(e.key);
-    case SDL_MOUSEMOTION:     return handleMouseMotion(e.motion.x, e.motion.y);
-    case SDL_MOUSEBUTTONDOWN: return handleMouseDown(e.button.x, e.button.y, e.button.button);
-    case SDL_MOUSEBUTTONUP:   return handleMouseUp(e.button.x, e.button.y, e.button.button);
+    case SDL_EVENT_KEY_DOWN:          return handleKeyDown(e.key);
+    case SDL_EVENT_KEY_UP:            return handleKeyUp(e.key);
+    case SDL_EVENT_MOUSE_MOTION:      return handleMouseMotion(toPixel(e.motion.x), toPixel(e.motion.y));
+    case SDL_EVENT_MOUSE_BUTTON_DOWN: return handleMouseDown(toPixel(e.button.x), toPixel(e.button.y), e.button.button);
+    case SDL_EVENT_MOUSE_BUTTON_UP:   return handleMouseUp(toPixel(e.button.x), toPixel(e.button.y), e.button.button);
     default:                  return false;
     }
 }
 
 bool MenuBar::handleKeyDown(const SDL_KeyboardEvent& key) {
-    const SDL_Keycode sym = key.keysym.sym;
-    const Uint16 mod      = key.keysym.mod;
+    const SDL_Keycode sym = unshiftedKey(key);
+    const SDL_Keymod mod  = key.mod;
 
-    if (sym == SDLK_LALT || sym == SDLK_RALT) {
-        if (key.repeat || (mod & KMOD_CTRL)) return false; // AltGr (Ctrl+Alt) types characters
+    // Only the left Alt key drives the menu: SDL3 reports AltGr, which types characters
+    // on many keyboard layouts, as a plain right Alt
+    if (sym == SDLK_LALT) {
+        if (key.repeat || (mod & SDL_KMOD_CTRL)) return false; // Ctrl+Alt is a shortcut chord, not a tap
         altHeld_ = true;
         altTap_  = !capturesInput();
         if (capturesInput()) closeMenus(); // Alt dismisses an open menu
@@ -209,11 +220,11 @@ bool MenuBar::handleKeyDown(const SDL_KeyboardEvent& key) {
             return false;
         }
         if (key.repeat) return false;
-        if (sym == SDLK_F10 && !(mod & (KMOD_CTRL | KMOD_SHIFT | KMOD_ALT))) {
+        if (sym == SDLK_F10 && !(mod & (SDL_KMOD_CTRL | SDL_KMOD_SHIFT | SDL_KMOD_ALT))) {
             focusBar(adjacentMenu(-1, 1));
             return focused_;
         }
-        if ((mod & KMOD_ALT) && !(mod & KMOD_CTRL)) {
+        if ((mod & SDL_KMOD_LALT) && !(mod & SDL_KMOD_CTRL)) {
             const int menu = menuWithAccessKey(accessKeyOf(sym));
             if (menu >= 0) {
                 keyboardCues_ = true;
@@ -272,7 +283,7 @@ bool MenuBar::handleKeyDown(const SDL_KeyboardEvent& key) {
     }
 
     const char accessKey = accessKeyOf(sym);
-    if (!accessKey || key.repeat || (mod & KMOD_CTRL)) return false;
+    if (!accessKey || key.repeat || (mod & SDL_KMOD_CTRL)) return false;
     if (!isOpen()) {
         const int menu = menuWithAccessKey(accessKey);
         if (menu >= 0) open(menu, true);
@@ -299,7 +310,7 @@ bool MenuBar::handleKeyDown(const SDL_KeyboardEvent& key) {
 }
 
 bool MenuBar::handleKeyUp(const SDL_KeyboardEvent& key) {
-    if ((key.keysym.sym != SDLK_LALT && key.keysym.sym != SDLK_RALT) || !altHeld_) return false;
+    if (key.key != SDLK_LALT || !altHeld_) return false;
     altHeld_ = false;
     if (altTap_) {
         // Alt pressed and released on its own focuses the bar
@@ -488,12 +499,31 @@ void MenuBar::layout(const SDL_Rect& rect) {
         const int w  = menu->textSize_.x + kHeaderPadding * 2;
         menu->bounds = {x, rect.y, w, rect.h};
         x += w;
+    }
+    placeDropdowns();
+}
 
+void MenuBar::setDropdownArea(const SDL_Rect& area) {
+    dropdownArea_    = area;
+    hasDropdownArea_ = true;
+    placeDropdowns();
+}
+
+void MenuBar::placeDropdowns() {
+    const SDL_Rect& area = hasDropdownArea_ ? dropdownArea_ : bounds;
+    for (auto& menu : menus_) {
         // Drops down below its header, shifted left if it would run past the right edge
         SDL_Rect& dropdown = menu->dropdown_;
-        dropdown.x         = std::max(rect.x, std::min(menu->bounds.x, rect.x + rect.w - dropdown.w));
-        dropdown.y         = rect.y + rect.h;
-        int y              = dropdown.y + 1 + kDropdownPadding;
+        dropdown.x         = std::max(area.x, std::min(menu->bounds.x, area.x + area.w - dropdown.w));
+        dropdown.y         = bounds.y + bounds.h;
+
+        // Without room below, it opens upwards if that fits, else as low as it fits
+        if (hasDropdownArea_ && dropdown.y + dropdown.h > area.y + area.h) {
+            dropdown.y = bounds.y - dropdown.h >= area.y ? bounds.y - dropdown.h
+                                                         : std::max(area.y, area.y + area.h - dropdown.h);
+        }
+
+        int y = dropdown.y + 1 + kDropdownPadding;
         for (auto& item : menu->items_) {
             const int h  = item->separator_ ? kSeparatorHeight : kItemHeight;
             item->bounds = {dropdown.x + 1, y, dropdown.w - 2, h};
@@ -518,32 +548,45 @@ void MenuBar::render(RenderContext& ctx) {
                    menu.enabled ? theme.menuText : theme.menuTextDisabled, font);
     }
 
-    if (MenuItem* menu = openMenu()) renderDropdown(ctx, *menu);
+    if (dropdownInWindow) renderDropdown(ctx, {0, 0});
 }
 
-void MenuBar::renderDropdown(RenderContext& ctx, MenuItem& menu) {
+void MenuBar::renderDropdown(RenderContext& ctx, SDL_Point origin) {
+    MenuItem* open = openMenu();
+    if (!open) return;
+    MenuItem& menu         = *open;
     const Theme& theme     = ctx.theme;
     SDL_Renderer* renderer = ctx.renderer;
     TTF_Font* font         = ctx.captionFont ? ctx.captionFont : ctx.font;
-    const SDL_Rect& box    = menu.dropdown_;
 
-    // Soft shadow: overlapping translucent rects, darkest next to the dropdown
-    for (int offset = 3; offset >= 1; --offset) {
-        fillRect(renderer, {box.x + offset, box.y + offset, box.w, box.h}, {0, 0, 0, 30});
+    // Window coordinates to target coordinates
+    auto place = [&origin](SDL_Rect r) {
+        r.x -= origin.x;
+        r.y -= origin.y;
+        return r;
+    };
+    const SDL_Rect box = place(menu.dropdown_);
+
+    // Soft shadow: overlapping translucent rects, darkest next to the dropdown.
+    // A popup window can't draw outside itself; the system gives it a shadow.
+    if (dropdownInWindow) {
+        for (int offset = 3; offset >= 1; --offset) {
+            fillRect(renderer, {box.x + offset, box.y + offset, box.w, box.h}, {0, 0, 0, 30});
+        }
     }
     fillRect(renderer, box, theme.menuBg);
     SDL_SetRenderDrawColor(renderer, theme.menuBorder.r, theme.menuBorder.g, theme.menuBorder.b, theme.menuBorder.a);
-    SDL_RenderDrawRect(renderer, &box);
+    drawRect(renderer, box);
 
     for (size_t i = 0; i < menu.items_.size(); ++i) {
-        MenuItem& item       = *menu.items_[i];
-        const SDL_Rect& slot = item.bounds;
-        const int cy         = slot.y + slot.h / 2;
+        MenuItem& item      = *menu.items_[i];
+        const SDL_Rect slot = place(item.bounds);
+        const int cy        = slot.y + slot.h / 2;
 
         if (item.separator_) {
             const SDL_Color& line = theme.menuSeparator;
             SDL_SetRenderDrawColor(renderer, line.r, line.g, line.b, line.a);
-            SDL_RenderDrawLine(renderer, slot.x + 8, cy, slot.x + slot.w - 9, cy);
+            drawLine(renderer, slot.x + 8, cy, slot.x + slot.w - 9, cy);
             continue;
         }
 
@@ -557,8 +600,8 @@ void MenuBar::renderDropdown(RenderContext& ctx, MenuItem& menu) {
             const int cx = box.x + kGutter / 2;
             SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a);
             for (int dy = 0; dy <= 1; ++dy) {
-                SDL_RenderDrawLine(renderer, cx - 5, cy + dy - 1, cx - 2, cy + dy + 2);
-                SDL_RenderDrawLine(renderer, cx - 2, cy + dy + 2, cx + 4, cy + dy - 4);
+                drawLine(renderer, cx - 5, cy + dy - 1, cx - 2, cy + dy + 2);
+                drawLine(renderer, cx - 2, cy + dy + 2, cx + 4, cy + dy - 4);
             }
         }
 
@@ -568,8 +611,8 @@ void MenuBar::renderDropdown(RenderContext& ctx, MenuItem& menu) {
             item.shortcutCache_.update(ctx, item.shortcutText_, item.enabled ? theme.menuShortcutText : theme.menuTextDisabled, font);
             const CachedText& text = item.shortcutCache_;
             if (text.texture) {
-                SDL_Rect dst = {box.x + box.w - 1 - kRightPadding - text.width, cy - text.height / 2, text.width, text.height};
-                SDL_RenderCopy(renderer, text.texture, nullptr, &dst);
+                drawTexture(renderer, text.texture,
+                            {box.x + box.w - 1 - kRightPadding - text.width, cy - text.height / 2, text.width, text.height});
             }
         }
     }
@@ -582,13 +625,12 @@ void MenuBar::renderText(RenderContext& ctx, MenuItem& item, int x, int cy, SDL_
     if (!text.texture) return;
 
     const int top = cy - text.height / 2;
-    SDL_Rect dst  = {x, top, text.width, text.height};
-    SDL_RenderCopy(ctx.renderer, text.texture, nullptr, &dst);
+    drawTexture(ctx.renderer, text.texture, {x, top, text.width, text.height});
 
     if (accessKeysVisible() && item.accessIndex_ >= 0 && font) {
-        const int underlineY = top + TTF_FontAscent(font) + 2;
+        const int underlineY = top + TTF_GetFontAscent(font) + 2;
         SDL_SetRenderDrawColor(ctx.renderer, color.r, color.g, color.b, color.a);
-        SDL_RenderDrawLine(ctx.renderer, x + item.accessX_, underlineY, x + item.accessX_ + item.accessW_ - 1, underlineY);
+        drawLine(ctx.renderer, x + item.accessX_, underlineY, x + item.accessX_ + item.accessW_ - 1, underlineY);
     }
 }
 

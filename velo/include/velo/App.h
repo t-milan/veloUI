@@ -20,7 +20,8 @@ namespace velo {
 //
 // With custom chrome (the default) the window is borderless and App draws its
 // own TitleBar above the document; the document keeps its declared size. A
-// <Menu> in the markup adds a MenuBar between the title bar and the content.
+// <Menu> in the markup adds a MenuBar between the title bar and the content;
+// its dropdowns open in a popup window, so they can extend past the window.
 class App {
 public:
     explicit App(std::string_view markup, const Theme& theme = Theme{});
@@ -53,12 +54,18 @@ public:
 private:
     void createTitleBar();
     void dispatch(const SDL_Event& event); // Input to menu, title bar and document; marks dirty
+    void pointerLeft();                    // The pointer left the window or the dropdown popup
     void layoutWindow(int w, int h);
     void relayout(); // Lays out for the current window size, unless already done
     void renderFrame(RenderContext& ctx);
 
+    void createDropdownPopup();
+    void updateDropdownArea();  // Monitor work area, in window coordinates, for dropdown placement
+    void syncDropdownPopup();   // Shows, moves or hides the popup to match the open menu
+    bool isPopupEvent(const SDL_Event& event) const;
+
     static SDL_HitTestResult SDLCALL hitTest(SDL_Window* window, const SDL_Point* point, void* data);
-    static int SDLCALL liveResizeWatch(void* data, SDL_Event* event);
+    static bool SDLCALL liveResizeWatch(void* data, SDL_Event* event);
 
     Theme theme_;
     UIDocument doc_;
@@ -69,6 +76,13 @@ private:
     bool dirty_             = true;       // Repaint needed
     bool layoutDirty_       = true;       // Layout needed before the next repaint
     SDL_Point laidOutSize_  = {0, 0};     // Window size of the last layout
+
+    // Dropdown popup (only with a menu, and unless the platform can't create one)
+    SDL_Window* popup_             = nullptr;
+    SDL_Renderer* popupRenderer_   = nullptr;
+    SDL_WindowID popupID_          = 0;
+    SDL_Rect popupRect_            = {0, 0, 0, 0}; // Its placement, in window coordinates
+    bool popupShown_               = false;
 };
 
 } // namespace velo

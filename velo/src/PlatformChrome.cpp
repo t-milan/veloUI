@@ -8,14 +8,12 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
-#include <SDL_syswm.h>
+#include <dwmapi.h>
 #endif
 
 namespace velo::detail {
 
 void prepareBorderlessWindow() {
-    SDL_SetHint("SDL_BORDERLESS_WINDOWED_STYLE", "1");
-    SDL_SetHint("SDL_BORDERLESS_RESIZABLE_STYLE", "1");
     // Native windows act on the click that activates them (e.g. closing an inactive window)
     SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
 }
@@ -48,40 +46,35 @@ LRESULT CALLBACK chromeWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
         return result;
     }
 
-    if (msg == WM_NCCALCSIZE && wParam == TRUE && IsZoomed(hwnd)) {
-        // A maximized window overhangs its monitor by the (normally invisible) frame
-        // thickness. Without a frame that overhang would be client area, pushing the
-        // title bar's top and the close button off-screen, so clip the client area
-        // to the monitor's work area.
-        auto* params        = reinterpret_cast<NCCALCSIZE_PARAMS*>(lParam);
-        MONITORINFO monitor = {};
-        monitor.cbSize      = sizeof(monitor);
-        RECT client;
-        if (GetMonitorInfoW(MonitorFromRect(&params->rgrc[0], MONITOR_DEFAULTTONEAREST), &monitor) &&
-            IntersectRect(&client, &params->rgrc[0], &monitor.rcWork)) {
-            params->rgrc[0] = client;
-        }
-        return 0;
-    }
-
     return CallWindowProcW(prev, hwnd, msg, wParam, lParam);
 }
 
 } // namespace
 
 void installBorderlessMaximizeFix(SDL_Window* window) {
-    SDL_SysWMinfo info;
-    SDL_VERSION(&info.version);
-    if (!SDL_GetWindowWMInfo(window, &info) || info.subsystem != SDL_SYSWM_WINDOWS) return;
+    auto hwnd = static_cast<HWND>(
+        SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
+    if (!hwnd) return;
 
-    HWND hwnd = info.info.win.window;
     SetPropW(hwnd, kPrevWndProcProp, reinterpret_cast<HANDLE>(GetWindowLongPtrW(hwnd, GWLP_WNDPROC)));
     SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&chromeWndProc));
+}
+
+void styleDropdownPopup(SDL_Window* popup) {
+    auto hwnd = static_cast<HWND>(
+        SDL_GetPointerProperty(SDL_GetWindowProperties(popup), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
+    if (!hwnd) return;
+    // DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUNDSMALL, as Windows 11 menus use.
+    // Older Windows rejects the attribute and keeps square corners.
+    const DWORD kCornerPreference = 33;
+    const int kRoundSmall         = 3;
+    DwmSetWindowAttribute(hwnd, kCornerPreference, &kRoundSmall, sizeof(kRoundSmall));
 }
 
 #else
 
 void installBorderlessMaximizeFix(SDL_Window*) {}
+void styleDropdownPopup(SDL_Window*) {}
 
 #endif
 

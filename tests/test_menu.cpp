@@ -45,9 +45,9 @@ std::string str(const SDL_Rect& r) {
 
 SDL_Event motion(int x, int y) {
     SDL_Event e{};
-    e.type     = SDL_MOUSEMOTION;
-    e.motion.x = x;
-    e.motion.y = y;
+    e.type     = SDL_EVENT_MOUSE_MOTION;
+    e.motion.x = static_cast<float>(x);
+    e.motion.y = static_cast<float>(y);
     return e;
 }
 
@@ -55,16 +55,17 @@ SDL_Event mouseButton(Uint32 type, int x, int y) {
     SDL_Event e{};
     e.type          = type;
     e.button.button = SDL_BUTTON_LEFT;
-    e.button.x      = x;
-    e.button.y      = y;
+    e.button.x      = static_cast<float>(x);
+    e.button.y      = static_cast<float>(y);
     return e;
 }
 
-SDL_Event key(Uint32 type, SDL_Keycode sym, Uint16 mod = KMOD_NONE) {
+// No scancode, so the menu takes key as the unshifted key
+SDL_Event key(Uint32 type, SDL_Keycode sym, SDL_Keymod mod = SDL_KMOD_NONE) {
     SDL_Event e{};
-    e.type           = type;
-    e.key.keysym.sym = sym;
-    e.key.keysym.mod = mod;
+    e.type    = type;
+    e.key.key = sym;
+    e.key.mod = mod;
     return e;
 }
 
@@ -89,18 +90,18 @@ struct MenuFixture {
 
     bool send(const SDL_Event& e) { return bar.handleEvent(e); }
     void click(int x, int y) {
-        send(mouseButton(SDL_MOUSEBUTTONDOWN, x, y));
-        send(mouseButton(SDL_MOUSEBUTTONUP, x, y));
+        send(mouseButton(SDL_EVENT_MOUSE_BUTTON_DOWN, x, y));
+        send(mouseButton(SDL_EVENT_MOUSE_BUTTON_UP, x, y));
     }
-    void press(SDL_Keycode sym, Uint16 mod = KMOD_NONE) {
-        send(key(SDL_KEYDOWN, sym, mod));
-        send(key(SDL_KEYUP, sym, mod));
+    void press(SDL_Keycode sym, SDL_Keymod mod = SDL_KMOD_NONE) {
+        send(key(SDL_EVENT_KEY_DOWN, sym, mod));
+        send(key(SDL_EVENT_KEY_UP, sym, mod));
     }
-    void altTap() { press(SDLK_LALT, KMOD_LALT); }
+    void altTap() { press(SDLK_LALT, SDL_KMOD_LALT); }
     void altPress(SDL_Keycode sym) { // Alt+key, releasing both
-        send(key(SDL_KEYDOWN, SDLK_LALT, KMOD_LALT));
-        press(sym, KMOD_LALT);
-        send(key(SDL_KEYUP, SDLK_LALT));
+        send(key(SDL_EVENT_KEY_DOWN, SDLK_LALT, SDL_KMOD_LALT));
+        press(sym, SDL_KMOD_LALT);
+        send(key(SDL_EVENT_KEY_UP, SDLK_LALT));
     }
 };
 
@@ -157,11 +158,23 @@ TEST_CASE(parse_shortcuts) {
 
 TEST_CASE(shortcut_requires_exact_modifiers) {
     auto ctrlO = parseShortcut("Ctrl+O");
-    CHECK(ctrlO.matches(key(SDL_KEYDOWN, 'o', KMOD_LCTRL).key));
-    CHECK(ctrlO.matches(key(SDL_KEYDOWN, 'o', KMOD_RCTRL | KMOD_NUM).key)); // Lock keys don't matter
-    CHECK(!ctrlO.matches(key(SDL_KEYDOWN, 'o', KMOD_LCTRL | KMOD_LSHIFT).key));
-    CHECK(!ctrlO.matches(key(SDL_KEYDOWN, 'o').key));
-    CHECK(!ctrlO.matches(key(SDL_KEYDOWN, 'p', KMOD_LCTRL).key));
+    CHECK(ctrlO.matches(key(SDL_EVENT_KEY_DOWN, 'o', SDL_KMOD_LCTRL).key));
+    CHECK(ctrlO.matches(key(SDL_EVENT_KEY_DOWN, 'o', SDL_KMOD_RCTRL | SDL_KMOD_NUM).key)); // Lock keys don't matter
+    CHECK(!ctrlO.matches(key(SDL_EVENT_KEY_DOWN, 'o', SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT).key));
+    CHECK(!ctrlO.matches(key(SDL_EVENT_KEY_DOWN, 'o').key));
+    CHECK(!ctrlO.matches(key(SDL_EVENT_KEY_DOWN, 'p', SDL_KMOD_LCTRL).key));
+}
+
+TEST_CASE(shortcut_matches_keys_reported_shifted) {
+    // SDL3 reports Shift+S and Caps Lock+S as 'S'; real events carry the scancode
+    auto shifted = [](SDL_Keymod mod) {
+        SDL_Event e    = key(SDL_EVENT_KEY_DOWN, 'S', mod);
+        e.key.scancode = SDL_SCANCODE_S;
+        return e.key;
+    };
+    CHECK(parseShortcut("Ctrl+Shift+S").matches(shifted(SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT)));
+    CHECK(parseShortcut("Ctrl+S").matches(shifted(SDL_KMOD_LCTRL | SDL_KMOD_CAPS)));
+    CHECK(!parseShortcut("Ctrl+S").matches(shifted(SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT)));
 }
 
 TEST_CASE(menu_markup_builds_menus_and_registers_ids) {
@@ -206,6 +219,75 @@ TEST_CASE(menu_layout_places_headers_and_dropdowns) {
 TEST_CASE(menu_dropdown_stays_inside_window) {
     MenuFixture f(200);
     CHECK_EQ(f.item("mnuAbout")->bounds.x, 41); // 160 px dropdown shifted left to end at 200
+}
+
+// Dropdown areas are in window coordinates; the window sits inside the area
+TEST_CASE(menu_dropdown_area_lets_dropdowns_leave_the_window) {
+    MenuFixture f(200);
+    f.bar.setDropdownArea({-500, -300, 2000, 1000});
+    CHECK_EQ(f.item("mnuAbout")->bounds.x, 109); // Under its header, past the 200 px window
+    CHECK(f.bar.openDropdown() == nullptr);
+    f.click(20, 40);
+    CHECK(f.bar.openDropdown() != nullptr);
+    if (f.bar.openDropdown()) CHECK_EQ(str(*f.bar.openDropdown()), std::string("4,60 202x131"));
+}
+
+TEST_CASE(menu_dropdown_opens_upwards_without_room_below) {
+    MenuFixture f;
+    f.bar.setDropdownArea({-1000, -800, 3000, 900}); // Work area ends at y = 100
+    f.click(20, 40);
+    if (f.bar.openDropdown()) CHECK_EQ(str(*f.bar.openDropdown()), std::string("4,-99 202x131")); // Ends at the bar
+    CHECK_EQ(f.item("mnuOpen")->bounds.y, -94);
+
+    f.bar.setDropdownArea({0, 0, 440, 150}); // No room above or below: as low as fits
+    if (f.bar.openDropdown()) CHECK_EQ(f.bar.openDropdown()->y, 19);
+
+    f.bar.setDropdownArea({-1000, -800, 1150, 2000}); // Right edge at x = 150
+    CHECK_EQ(f.item("mnuAbout")->bounds.x, -9); // 160 px shifted left to end at 150
+}
+
+namespace {
+
+SDL_Color pixelColor(SDL_Surface* surface, int x, int y) {
+    Uint32 pixel = reinterpret_cast<Uint32*>(static_cast<Uint8*>(surface->pixels) + y * surface->pitch)[x];
+    SDL_Color c;
+    SDL_GetRGBA(pixel, SDL_GetPixelFormatDetails(surface->format), nullptr, &c.r, &c.g, &c.b, &c.a);
+    return c;
+}
+
+bool sameColor(SDL_Color a, SDL_Color b) { return a.r == b.r && a.g == b.g && a.b == b.b; }
+
+} // namespace
+
+TEST_CASE(menu_dropdown_renders_at_given_origin) {
+    MenuFixture f;
+    f.click(20, 40); // File dropdown: 202x131 at (4, 60)
+    SDL_Surface* surface   = SDL_CreateSurface(440, 300, SDL_PIXELFORMAT_ARGB8888);
+    SDL_Renderer* renderer = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
+    CHECK(renderer != nullptr);
+    if (!renderer) return;
+    velo::RenderContext ctx;
+    ctx.renderer = renderer;
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+
+    // As App does for a popup window: no in-window drawing, the dropdown's own top-left at (0, 0)
+    f.bar.dropdownInWindow = false;
+    f.bar.renderDropdown(ctx, {4, 60});
+    SDL_FlushRenderer(renderer);
+    CHECK(sameColor(pixelColor(surface, 0, 0), ctx.theme.menuBorder));
+    CHECK(sameColor(pixelColor(surface, 201, 130), ctx.theme.menuBorder));
+    CHECK(sameColor(pixelColor(surface, 10, 3), ctx.theme.menuBg));
+    CHECK(pixelColor(surface, 202, 10).a == 0); // Not even the in-window shadow
+
+    // With the dropdown in a popup, render() draws only the bar
+    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0);
+    SDL_RenderClear(renderer);
+    f.bar.render(ctx);
+    SDL_FlushRenderer(renderer);
+    CHECK(pixelColor(surface, 50, 100).a == 0);
+
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroySurface(surface);
 }
 
 TEST_CASE(menu_header_hover_highlight) {
@@ -255,9 +337,9 @@ TEST_CASE(menu_item_click_runs_command_after_closing) {
 
 TEST_CASE(menu_press_drag_release_activates) {
     MenuFixture f;
-    f.send(mouseButton(SDL_MOUSEBUTTONDOWN, 20, 40));
+    f.send(mouseButton(SDL_EVENT_MOUSE_BUTTON_DOWN, 20, 40));
     f.send(motion(50, 172));
-    f.send(mouseButton(SDL_MOUSEBUTTONUP, 50, 172));
+    f.send(mouseButton(SDL_EVENT_MOUSE_BUTTON_UP, 50, 172));
     f.bar.runPendingCommands();
     CHECK_EQ(f.exited, 1);
 }
@@ -276,7 +358,7 @@ TEST_CASE(menu_disabled_items_and_separators_keep_menu_open) {
 TEST_CASE(menu_click_outside_only_closes) {
     MenuFixture f;
     f.click(20, 40);
-    CHECK(f.send(mouseButton(SDL_MOUSEBUTTONDOWN, 300, 250)));
+    CHECK(f.send(mouseButton(SDL_EVENT_MOUSE_BUTTON_DOWN, 300, 250)));
     CHECK(!f.bar.isOpen());
     CHECK(!f.bar.capturesInput());
     CHECK(!f.bar.runPendingCommands());
@@ -296,10 +378,10 @@ TEST_CASE(menu_checkable_item_toggles_before_its_handler) {
 
 TEST_CASE(menu_shortcuts_activate_enabled_items_while_closed) {
     MenuFixture f;
-    f.press('o', KMOD_LCTRL);
+    f.press('o', SDL_KMOD_LCTRL);
     f.press(SDLK_F1);
-    f.press('s', KMOD_LCTRL); // Disabled item
-    f.press('z', KMOD_LCTRL); // Item in a disabled menu
+    f.press('s', SDL_KMOD_LCTRL); // Disabled item
+    f.press('z', SDL_KMOD_LCTRL); // Item in a disabled menu
     f.press('o');             // Missing modifier
     CHECK(!f.bar.isOpen());
     f.bar.runPendingCommands();
@@ -308,17 +390,17 @@ TEST_CASE(menu_shortcuts_activate_enabled_items_while_closed) {
 
     // While a menu is open the keyboard belongs to it
     f.click(20, 40);
-    f.press('o', KMOD_LCTRL);
+    f.press('o', SDL_KMOD_LCTRL);
     CHECK(f.bar.isOpen());
     CHECK(!f.bar.runPendingCommands());
 }
 
 TEST_CASE(menu_alt_tap_focuses_bar_for_arrow_keys) {
     MenuFixture f;
-    f.send(key(SDL_KEYDOWN, SDLK_LALT, KMOD_LALT));
+    f.send(key(SDL_EVENT_KEY_DOWN, SDLK_LALT, SDL_KMOD_LALT));
     CHECK(f.bar.accessKeysVisible()); // Underlined while Alt is held
     CHECK(!f.bar.capturesInput());
-    f.send(key(SDL_KEYUP, SDLK_LALT));
+    f.send(key(SDL_EVENT_KEY_UP, SDLK_LALT));
     CHECK(f.bar.capturesInput());
     CHECK(!f.bar.isOpen());
     CHECK_EQ(f.bar.hotIndex(), kFile);
@@ -412,14 +494,20 @@ TEST_CASE(menu_alt_combinations_and_altgr_do_not_focus_bar) {
     f.altPress('q'); // No menu with that access key
     CHECK(!f.bar.capturesInput());
 
-    f.send(key(SDL_KEYDOWN, SDLK_LALT, KMOD_LALT));
-    f.send(mouseButton(SDL_MOUSEBUTTONDOWN, 300, 250));
-    f.send(key(SDL_KEYUP, SDLK_LALT));
+    f.send(key(SDL_EVENT_KEY_DOWN, SDLK_LALT, SDL_KMOD_LALT));
+    f.send(mouseButton(SDL_EVENT_MOUSE_BUTTON_DOWN, 300, 250));
+    f.send(key(SDL_EVENT_KEY_UP, SDLK_LALT));
     CHECK(!f.bar.capturesInput());
 
-    f.send(key(SDL_KEYDOWN, SDLK_RALT, KMOD_LCTRL | KMOD_RALT)); // AltGr
-    f.send(key(SDL_KEYUP, SDLK_RALT));
+    // Right Alt is AltGr on many layouts, which SDL3 reports without Ctrl
+    f.send(key(SDL_EVENT_KEY_DOWN, SDLK_RALT, SDL_KMOD_RALT));
+    CHECK(!f.bar.accessKeysVisible());
+    f.send(key(SDL_EVENT_KEY_UP, SDLK_RALT));
     CHECK(!f.bar.capturesInput());
+    f.send(key(SDL_EVENT_KEY_DOWN, SDLK_RALT, SDL_KMOD_RALT));
+    f.press('f', SDL_KMOD_RALT); // AltGr+F types a character; it doesn't open File
+    f.send(key(SDL_EVENT_KEY_UP, SDLK_RALT));
+    CHECK(!f.bar.isOpen());
 }
 
 TEST_CASE(menu_f10_toggles_keyboard_focus) {
@@ -435,13 +523,13 @@ TEST_CASE(menu_f10_toggles_keyboard_focus) {
 
 TEST_CASE(menu_close_resets_everything) {
     MenuFixture f;
-    f.send(key(SDL_KEYDOWN, SDLK_LALT, KMOD_LALT));
-    f.send(key(SDL_KEYDOWN, 'f', KMOD_LALT));
+    f.send(key(SDL_EVENT_KEY_DOWN, SDLK_LALT, SDL_KMOD_LALT));
+    f.send(key(SDL_EVENT_KEY_DOWN, 'f', SDL_KMOD_LALT));
     CHECK(f.bar.isOpen());
     f.bar.close(); // e.g. the window lost focus
     CHECK(!f.bar.capturesInput());
     CHECK(!f.bar.accessKeysVisible());
     CHECK_EQ(f.bar.hotIndex(), -1);
-    f.send(key(SDL_KEYUP, SDLK_LALT)); // Release arrives later: not a tap
+    f.send(key(SDL_EVENT_KEY_UP, SDLK_LALT)); // Release arrives later: not a tap
     CHECK(!f.bar.capturesInput());
 }

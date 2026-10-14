@@ -21,7 +21,7 @@ void CaptionButton::render(RenderContext& ctx) {
 
     if (bg.a > 0) {
         SDL_SetRenderDrawColor(ctx.renderer, bg.r, bg.g, bg.b, bg.a);
-        SDL_RenderFillRect(ctx.renderer, &bounds);
+        fillRect(ctx.renderer, bounds);
     }
 
     SDL_SetRenderDrawColor(ctx.renderer, glyph.r, glyph.g, glyph.b, glyph.a);
@@ -33,23 +33,21 @@ void CaptionButton::drawGlyph(SDL_Renderer* renderer, int cx, int cy) const {
     const int l = cx - 5, t = cy - 5, r = cx + 4, b = cy + 4;
     switch (kind_) {
     case Kind::Minimize:
-        SDL_RenderDrawLine(renderer, l, cy, r, cy);
+        drawLine(renderer, l, cy, r, cy);
         break;
     case Kind::Maximize:
         if (maximized_) {
             // Restore: front square plus the visible top/right edges of the one behind it
-            SDL_Rect front = {l, t + 2, 8, 8};
-            SDL_RenderDrawRect(renderer, &front);
-            SDL_RenderDrawLine(renderer, l + 2, t, r, t);
-            SDL_RenderDrawLine(renderer, r, t, r, b - 2);
+            drawRect(renderer, {l, t + 2, 8, 8});
+            drawLine(renderer, l + 2, t, r, t);
+            drawLine(renderer, r, t, r, b - 2);
         } else {
-            SDL_Rect box = {l, t, 10, 10};
-            SDL_RenderDrawRect(renderer, &box);
+            drawRect(renderer, {l, t, 10, 10});
         }
         break;
     case Kind::Close:
-        SDL_RenderDrawLine(renderer, l, t, r, b);
-        SDL_RenderDrawLine(renderer, r, t, l, b);
+        drawLine(renderer, l, t, r, b);
+        drawLine(renderer, r, t, l, b);
         break;
     }
 }
@@ -73,12 +71,12 @@ TitleBar::TitleBar(std::string title) : title_(std::move(title)) {
 
 TitleBar::~TitleBar() {
     if (iconTexture_) SDL_DestroyTexture(iconTexture_);
-    if (iconSurface_) SDL_FreeSurface(iconSurface_);
+    if (iconSurface_) SDL_DestroySurface(iconSurface_);
 }
 
 void TitleBar::setIcon(SDL_Surface* icon) {
     if (iconTexture_) SDL_DestroyTexture(iconTexture_);
-    if (iconSurface_) SDL_FreeSurface(iconSurface_);
+    if (iconSurface_) SDL_DestroySurface(iconSurface_);
     iconTexture_ = nullptr;
     iconSurface_ = icon;
 }
@@ -115,18 +113,17 @@ void TitleBar::render(RenderContext& ctx) {
     if (ctx.theme.titleBarBg.a > 0) {
         const SDL_Color& bg = ctx.theme.titleBarBg;
         SDL_SetRenderDrawColor(ctx.renderer, bg.r, bg.g, bg.b, bg.a);
-        SDL_RenderFillRect(ctx.renderer, &bounds);
+        fillRect(ctx.renderer, bounds);
     }
 
     int x = bounds.x + 12;
 
     if (iconSurface_ && !iconTexture_) {
         iconTexture_ = SDL_CreateTextureFromSurface(ctx.renderer, iconSurface_);
-        if (iconTexture_) SDL_SetTextureScaleMode(iconTexture_, SDL_ScaleModeLinear);
+        if (iconTexture_) SDL_SetTextureScaleMode(iconTexture_, SDL_SCALEMODE_LINEAR);
     }
     if (iconTexture_) {
-        SDL_Rect dst = {x, bounds.y + (kHeight - kIconSize) / 2, kIconSize, kIconSize};
-        SDL_RenderCopy(ctx.renderer, iconTexture_, nullptr, &dst);
+        drawTexture(ctx.renderer, iconTexture_, {x, bounds.y + (kHeight - kIconSize) / 2, kIconSize, kIconSize});
         x += kIconSize + 10;
     }
 
@@ -136,9 +133,9 @@ void TitleBar::render(RenderContext& ctx) {
     SDL_Rect clip = {x, bounds.y, minimize_->bounds.x - 8 - x, kHeight};
     if (titleCache_.texture && clip.w > 0) {
         SDL_Rect dst = {x, bounds.y + (kHeight - titleCache_.height) / 2, titleCache_.width, titleCache_.height};
-        SDL_RenderSetClipRect(ctx.renderer, &clip);
-        SDL_RenderCopy(ctx.renderer, titleCache_.texture, nullptr, &dst);
-        SDL_RenderSetClipRect(ctx.renderer, nullptr);
+        SDL_SetRenderClipRect(ctx.renderer, &clip);
+        drawTexture(ctx.renderer, titleCache_.texture, dst);
+        SDL_SetRenderClipRect(ctx.renderer, nullptr);
     }
 
     Widget::render(ctx); // Caption buttons

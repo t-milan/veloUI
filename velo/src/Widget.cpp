@@ -5,11 +5,33 @@
 
 namespace velo {
 
+void fillRect(SDL_Renderer* renderer, const SDL_Rect& rect) {
+    SDL_FRect f;
+    SDL_RectToFRect(&rect, &f);
+    SDL_RenderFillRect(renderer, &f);
+}
+
+void drawRect(SDL_Renderer* renderer, const SDL_Rect& rect) {
+    SDL_FRect f;
+    SDL_RectToFRect(&rect, &f);
+    SDL_RenderRect(renderer, &f);
+}
+
+void drawLine(SDL_Renderer* renderer, int x1, int y1, int x2, int y2) {
+    SDL_RenderLine(renderer, static_cast<float>(x1), static_cast<float>(y1), static_cast<float>(x2), static_cast<float>(y2));
+}
+
+void drawTexture(SDL_Renderer* renderer, SDL_Texture* texture, const SDL_Rect& dst) {
+    SDL_FRect f;
+    SDL_RectToFRect(&dst, &f);
+    SDL_RenderTexture(renderer, texture, nullptr, &f);
+}
+
 SDL_Point LayoutContext::textSize(const std::string& text, TTF_Font* withFont) const {
     if (measureText) return measureText(text);
     if (!withFont) withFont = font;
     SDL_Point size = {0, 0};
-    if (withFont && !text.empty()) TTF_SizeUTF8(withFont, text.c_str(), &size.x, &size.y);
+    if (withFont && !text.empty()) TTF_GetStringSize(withFont, text.c_str(), 0, &size.x, &size.y);
     return size;
 }
 
@@ -113,12 +135,12 @@ void CachedText::update(RenderContext& ctx, const std::string& newText, SDL_Colo
     font  = newFont;
     if (text.empty() || !font) return;
 
-    SDL_Surface* surf = TTF_RenderUTF8_Blended(font, text.c_str(), color);
+    SDL_Surface* surf = TTF_RenderText_Blended(font, text.c_str(), 0, color);
     if (surf) {
         texture = SDL_CreateTextureFromSurface(ctx.renderer, surf);
         width   = surf->w;
         height  = surf->h;
-        SDL_FreeSurface(surf);
+        SDL_DestroySurface(surf);
     }
 }
 

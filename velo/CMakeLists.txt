@@ -14,7 +14,10 @@ add_library(velo::velo ALIAS velo)
 
 target_include_directories(velo PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_features(velo PUBLIC cxx_std_17)
-target_link_libraries(velo PUBLIC SDL2::SDL2 SDL2_ttf::SDL2_ttf)
+target_link_libraries(velo PUBLIC SDL3::SDL3 SDL3_ttf::SDL3_ttf)
+if(WIN32)
+    target_link_libraries(velo PRIVATE dwmapi) # Rounded corners for menu popups
+endif()
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(velo PRIVATE -Wall -Wextra)

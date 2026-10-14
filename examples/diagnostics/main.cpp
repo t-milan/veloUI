@@ -2,6 +2,8 @@
 #include "DiagnosticsModel.h"
 #include "DiagnosticsPresenter.h"
 
+#include <SDL3/SDL_main.h> // Entry point: WinMain on Windows
+
 #include <string_view>
 
 int main(int argc, char* argv[]) {

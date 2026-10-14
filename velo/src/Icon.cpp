@@ -21,7 +21,7 @@ Uint8 mix(Uint8 a, Uint8 b, float t) { return static_cast<Uint8>(a + (b - a) * t
 } // namespace
 
 SDL_Surface* createDefaultIcon(int size, SDL_Color accent) {
-    SDL_Surface* surface = SDL_CreateRGBSurfaceWithFormat(0, size, size, 32, SDL_PIXELFORMAT_ARGB8888);
+    SDL_Surface* surface = SDL_CreateSurface(size, size, SDL_PIXELFORMAT_ARGB8888);
     if (!surface) return nullptr;
 
     const float n      = static_cast<float>(size);
@@ -45,7 +45,7 @@ SDL_Surface* createDefaultIcon(int size, SDL_Color accent) {
                                        segmentDistance(px, py, 0.50f, 0.72f, 0.72f, 0.30f)) - stroke;
             float vCoverage = clamp01(0.5f - vDistance * n);
 
-            row[x] = SDL_MapRGBA(surface->format,
+            row[x] = SDL_MapSurfaceRGBA(surface,
                                  mix(accent.r, 255, vCoverage),
                                  mix(accent.g, 255, vCoverage),
                                  mix(accent.b, 255, vCoverage),

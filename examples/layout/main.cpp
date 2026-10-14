@@ -3,6 +3,8 @@
 #include <velo/Menu.h>
 #include <velo/Widgets.h>
 
+#include <SDL3/SDL_main.h> // Entry point: WinMain on Windows
+
 #include <string>
 #include <string_view>
 
@@ -70,7 +72,7 @@ int main(int argc, char* argv[]) {
 
     app.getById<velo::MenuItem>("mnuAbout")->onClick = [&]() {
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "About VeloUI",
-                                 "VeloUI layout demo\nA small retained-mode GUI library on SDL2.", app.window());
+                                 "VeloUI layout demo\nA small retained-mode GUI library on SDL3.", app.window());
     };
 
     // View > Status Line is checkable: its check mark is toggled before onClick runs

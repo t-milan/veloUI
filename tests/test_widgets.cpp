@@ -9,9 +9,9 @@ namespace {
 
 SDL_Event motion(int x, int y) {
     SDL_Event e{};
-    e.type     = SDL_MOUSEMOTION;
-    e.motion.x = x;
-    e.motion.y = y;
+    e.type     = SDL_EVENT_MOUSE_MOTION;
+    e.motion.x = static_cast<float>(x);
+    e.motion.y = static_cast<float>(y);
     return e;
 }
 
@@ -19,8 +19,8 @@ SDL_Event mouseButton(Uint32 type, int x, int y, Uint8 button = SDL_BUTTON_LEFT)
     SDL_Event e{};
     e.type          = type;
     e.button.button = button;
-    e.button.x      = x;
-    e.button.y      = y;
+    e.button.x      = static_cast<float>(x);
+    e.button.y      = static_cast<float>(y);
     return e;
 }
 
@@ -53,9 +53,9 @@ TEST_CASE(press_and_release_inside_clicks_once) {
     ButtonFixture f;
     Button& b = f.b;
 
-    CHECK(b.handleEvent(mouseButton(SDL_MOUSEBUTTONDOWN, 50, 30)));
+    CHECK(b.handleEvent(mouseButton(SDL_EVENT_MOUSE_BUTTON_DOWN, 50, 30)));
     CHECK(b.isPressed());
-    CHECK(b.handleEvent(mouseButton(SDL_MOUSEBUTTONUP, 50, 30)));
+    CHECK(b.handleEvent(mouseButton(SDL_EVENT_MOUSE_BUTTON_UP, 50, 30)));
     CHECK(!b.isPressed());
     CHECK_EQ(f.clicks, 1);
 }
@@ -65,10 +65,10 @@ TEST_CASE(dragging_off_cancels_click) {
     Button& b = f.b;
 
     b.handleEvent(motion(50, 30));
-    b.handleEvent(mouseButton(SDL_MOUSEBUTTONDOWN, 50, 30));
+    b.handleEvent(mouseButton(SDL_EVENT_MOUSE_BUTTON_DOWN, 50, 30));
     b.handleEvent(motion(300, 300));
     CHECK(!b.isPressed());
-    CHECK(!b.handleEvent(mouseButton(SDL_MOUSEBUTTONUP, 300, 300)));
+    CHECK(!b.handleEvent(mouseButton(SDL_EVENT_MOUSE_BUTTON_UP, 300, 300)));
     CHECK_EQ(f.clicks, 0);
 }
 
@@ -76,10 +76,10 @@ TEST_CASE(press_outside_or_with_other_button_is_ignored) {
     ButtonFixture f;
     Button& b = f.b;
 
-    CHECK(!b.handleEvent(mouseButton(SDL_MOUSEBUTTONDOWN, 500, 500)));
-    CHECK(!b.handleEvent(mouseButton(SDL_MOUSEBUTTONDOWN, 50, 30, SDL_BUTTON_RIGHT)));
+    CHECK(!b.handleEvent(mouseButton(SDL_EVENT_MOUSE_BUTTON_DOWN, 500, 500)));
+    CHECK(!b.handleEvent(mouseButton(SDL_EVENT_MOUSE_BUTTON_DOWN, 50, 30, SDL_BUTTON_RIGHT)));
     CHECK(!b.isPressed());
-    CHECK(!b.handleEvent(mouseButton(SDL_MOUSEBUTTONUP, 50, 30)));
+    CHECK(!b.handleEvent(mouseButton(SDL_EVENT_MOUSE_BUTTON_UP, 50, 30)));
     CHECK_EQ(f.clicks, 0);
 }
 
@@ -99,7 +99,7 @@ TEST_CASE(events_route_through_container_to_button) {
     b->onClick = [&clicks]() { ++clicks; };
 
     // Button sits at y = 10 + 26 + 5 = 41
-    CHECK(doc.root->handleEvent(mouseButton(SDL_MOUSEBUTTONDOWN, 20, 50)));
-    CHECK(doc.root->handleEvent(mouseButton(SDL_MOUSEBUTTONUP, 20, 50)));
+    CHECK(doc.root->handleEvent(mouseButton(SDL_EVENT_MOUSE_BUTTON_DOWN, 20, 50)));
+    CHECK(doc.root->handleEvent(mouseButton(SDL_EVENT_MOUSE_BUTTON_UP, 20, 50)));
     CHECK_EQ(clicks, 1);
 }

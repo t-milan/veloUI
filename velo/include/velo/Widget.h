@@ -2,8 +2,8 @@
 
 #include "velo/Theme.h"
 
-#include <SDL.h>
-#include <SDL_ttf.h>
+#include <SDL3/SDL.h>
+#include <SDL3_ttf/SDL_ttf.h>
 
 #include <functional>
 #include <memory>
@@ -22,7 +22,17 @@ struct RenderContext {
     TTF_Font* captionFont  = nullptr; // Smaller font for window chrome; falls back to font
 };
 
-// Text metrics for the measure pass. Uses TTF_SizeUTF8 with font, unless
+// SDL3 draws and reports the mouse in float coordinates; widgets lay out on
+// whole pixels. These take integer coordinates.
+void fillRect(SDL_Renderer* renderer, const SDL_Rect& rect);
+void drawRect(SDL_Renderer* renderer, const SDL_Rect& rect);
+void drawLine(SDL_Renderer* renderer, int x1, int y1, int x2, int y2);
+void drawTexture(SDL_Renderer* renderer, SDL_Texture* texture, const SDL_Rect& dst);
+
+// The pixel containing a float mouse coordinate (-0.5 is outside, not pixel 0)
+inline int toPixel(float coordinate) { return static_cast<int>(SDL_floorf(coordinate)); }
+
+// Text metrics for the measure pass. Uses TTF_GetStringSize with font, unless
 // measureText is set (lets tests lay out deterministically without fonts).
 struct LayoutContext {
     TTF_Font* font        = nullptr;

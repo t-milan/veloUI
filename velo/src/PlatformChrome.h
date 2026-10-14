@@ -1,19 +1,24 @@
 #pragma once
 
-#include <SDL.h>
+#include <SDL3/SDL.h>
 
 namespace velo::detail {
 
-// Hints that make SDL create borderless windows which Windows still treats as
-// captioned, resizable windows (Aero Snap, double-click maximize, Win+arrows,
-// system menu, minimize animation). Must be called before SDL_CreateWindow.
+// Hints for borderless windows with custom chrome. Must be called before
+// SDL_CreateWindow. (SDL3 already gives borderless resizable windows the
+// caption and frame styles that keep Aero Snap, double-click maximize,
+// Win+arrows, the system menu and the minimize animation working.)
 void prepareBorderlessWindow();
 
 // Makes a borderless window maximize like a native one: SDL would size it to
-// the full primary screen (covering the taskbar), and without a frame the
-// maximized overhang would push the title bar off-screen. After this the client
-// area of a maximized window is exactly its monitor's work area.
-// No-op on platforms other than Windows.
+// the full primary screen, which is wrong on other monitors and covers the
+// taskbar. With Windows' own maximized geometry, and SDL clipping the client
+// area to the work area, the client area of a maximized window is exactly its
+// monitor's work area. No-op on platforms other than Windows.
 void installBorderlessMaximizeFix(SDL_Window* window);
+
+// Gives a dropdown popup window the system's menu look where available: small
+// rounded corners and a drop shadow on Windows 11. No-op elsewhere.
+void styleDropdownPopup(SDL_Window* popup);
 
 } // namespace velo::detail

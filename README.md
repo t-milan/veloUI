@@ -1,6 +1,6 @@
 # VeloUI
 
-A small retained-mode GUI library for C++17 on top of SDL2, built to feel instant
+A small retained-mode GUI library for C++17 on top of SDL3, built to feel instant
 while staying light enough for old hardware. UIs are declared in a XAML-like
 markup, and application logic follows Model–View–Presenter so it can be tested
 without a window.
@@ -56,18 +56,18 @@ examples/
 bench/                     velo_bench micro-benchmarks (opt-in)
 tests/                     headless library tests
   support/check.h          tiny test harness (shared with example tests)
-external/                  SDL2 / SDL2_ttf MinGW dev packages, fetched by CMake (git-ignored)
+external/                  SDL3 / SDL3_ttf MinGW dev packages, fetched by CMake (git-ignored)
 ```
 
 ## Building
 
-Requirements: CMake 3.16+, a C++17 compiler, SDL2 and SDL2_ttf with CMake
-config packages.
+Requirements: CMake 3.16+, a C++17 compiler, SDL3 (3.2 or newer) and SDL3_ttf
+(3.2 or newer) with CMake config packages.
 
 ### Windows (MinGW)
 
-On first configure, CMake downloads the official SDL2 2.32.10 and SDL2_ttf
-2.24.0 MinGW development packages into `external/` and verifies their SHA-256
+On first configure, CMake downloads the official SDL3 3.4.18 and SDL3_ttf
+3.2.2 MinGW development packages into `external/` and verifies their SHA-256
 hashes. Later configures reuse them. Pass `-DVELO_FETCH_SDL=OFF` to use your
 own SDL install instead.
 
@@ -76,14 +76,14 @@ cmake -S . -B build -G "MinGW Makefiles" -DCMAKE_CXX_COMPILER=g++ -DCMAKE_BUILD_
 cmake --build build
 ```
 
-Executables are written to `build/bin/` with `SDL2.dll` and `SDL2_ttf.dll`
+Executables are written to `build/bin/` with `SDL3.dll` and `SDL3_ttf.dll`
 copied alongside. The GCC runtime is linked statically, so the binaries don't
 depend on whichever `libstdc++-6.dll` happens to be first on `PATH`.
 
 ### Other platforms
 
-Install SDL2 and SDL2_ttf development packages that ship CMake config files
-(SDL2_ttf 2.20 or newer), then:
+Install SDL3 and SDL3_ttf development packages that ship CMake config files,
+then:
 
 ```
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -99,7 +99,7 @@ Only the Windows/MinGW build has been tested so far.
 | `VELO_BUILD_EXAMPLES` | `ON`   | Build `examples/`          |
 | `VELO_BUILD_TESTS`    | `ON`   | Build tests and register them with CTest |
 | `VELO_BUILD_BENCHMARKS` | `OFF` | Build `velo_bench` (see [Benchmarks](#benchmarks)) |
-| `VELO_FETCH_SDL`      | `ON` with MinGW, otherwise `OFF` | Download the SDL2/SDL2_ttf MinGW packages into `external/` |
+| `VELO_FETCH_SDL`      | `ON` with MinGW, otherwise `OFF` | Download the SDL3/SDL3_ttf MinGW packages into `external/` |
 
 ## Running
 
@@ -110,7 +110,7 @@ build/bin/layout_demo
 ```
 
 The `SDL_RENDER_DRIVER` environment variable (e.g. `software`, `direct3d`,
-`direct3d11`, `opengl`) overrides the renderer chosen in the markup, which is
+`direct3d11`, `direct3d12`, `opengl`) overrides the renderer chosen in the markup, which is
 handy for comparing renderers without rebuilding.
 
 The default font is `C:/Windows/Fonts/segoeui.ttf` on Windows,
@@ -155,21 +155,27 @@ Reference numbers from a Release build on a modern desktop (Windows 11):
 | Parse + build the diagnostics demo          | ~7 µs         |
 | Parse + build, per widget                   | ~2 µs         |
 | Layout of the demo (text sizes cached)      | ~55 ns        |
-| Layout, per widget                          | ~40–50 ns     |
+| Layout, per widget                          | ~35–45 ns     |
 | Mouse motion through the demo tree          | ~10 ns        |
 | Repaint of the demo, cached text, no present | ~3 µs        |
-| Repaint after a label text change           | ~50 µs        |
-| Renderer creation (Direct3D 9)              | ~175 ms       |
+| Repaint after a label text change           | ~60 µs        |
+| Renderer creation (Direct3D 11)             | ~170 ms       |
 
 Idle CPU is 0%, and moving the mouse within a widget doesn't repaint.
 
 Renderer creation dominates startup, so the window is only shown once its
 first frame is ready. The GPU renderer also accounts for most of the memory:
 
-| `<Window renderer=...>`  | Startup cost | Private memory | Repaint, 440x262 | Repaint, maximized 2560x1392 |
-| ------------------------ | ------------ | -------------- | ---------------- | ---------------------------- |
-| `hardware` (Direct3D 9)  | ~175 ms      | ~35 MB         | ~0.1 ms          | ~0.85 ms                     |
-| `software`               | ~10 ms       | ~3.4 MB        | ~0.1 ms          | ~3.5 ms                      |
+| `<Window renderer=...>`   | Renderer creation | Private memory | Repaint, 440x262 | Repaint, 2560x1392 |
+| ------------------------- | ----------------- | -------------- | ---------------- | ------------------ |
+| `hardware` (Direct3D 11)  | ~170 ms           | ~57 MB         | ~0.17 ms         | ~0.18 ms           |
+| `software`                | ~0.2 ms           | ~4.3 MB        | ~0.17 ms         | ~4.1 ms            |
+
+`hardware` uses SDL's default GPU renderer, Direct3D 11 on Windows. With
+`SDL_RENDER_DRIVER=direct3d`, SDL's Direct3D 9 renderer takes about as long
+to create but needs only ~37 MB. Private memory is that of the idle
+diagnostics demo. Repaint is the median time to clear, draw the demo and title
+bar, and present a visible window without vsync.
 
 `software` suits small tool windows, especially on old hardware with little
 memory or slow GPU drivers. `hardware` stays the default because it scales
@@ -232,6 +238,8 @@ supported. Unknown elements become plain containers.
 #include <velo/App.h>
 #include <velo/Widgets.h>
 
+#include <SDL3/SDL_main.h> // Entry point: WinMain on Windows
+
 int main(int argc, char* argv[]) {
     velo::App app(R"xaml(
         <Window title="Hello" width="300" height="140">
@@ -253,11 +261,13 @@ int main(int argc, char* argv[]) {
 }
 ```
 
-Link against `velo::velo` (and `SDL2::SDL2main` on Windows):
+Link against `velo::velo`. `WIN32` makes it a GUI program on Windows, without
+a console window; `SDL_main.h` supplies its `WinMain` entry point, so include
+it in the file that defines `main`:
 
 ```cmake
-add_executable(hello main.cpp)
-target_link_libraries(hello PRIVATE SDL2::SDL2main velo::velo)
+add_executable(hello WIN32 main.cpp)
+target_link_libraries(hello PRIVATE velo::velo)
 velo_copy_runtime_dlls(hello)
 ```
 
@@ -346,7 +356,15 @@ app.getById<velo::MenuItem>("mnuAbout")->onClick = [&] {
 
 The menu bar is a 28 px row between the title bar and the content (with
 `chrome="system"`, at the top of the client area). Like the title bar, it adds
-to the window's declared `height`. Dropdowns are drawn over the content.
+to the window's declared `height`.
+
+Dropdowns open in a popup window, so they can extend past the window's edges,
+like native menus: below their header, shifted left at the right edge of the
+screen, and upwards when there's no room below. The popup never takes focus
+(the window stays active) and uses SDL's software renderer, so it costs
+under a millisecond and a few MB rather than a second GPU renderer. On
+Windows 11 it gets the system's rounded menu corners and shadow. If a popup
+window can't be created, dropdowns are drawn inside the window instead.
 
 - **`header`**: an underscore marks the access key (`_File`, `E_xit`); `__` is
   a literal underscore.
@@ -367,8 +385,9 @@ It behaves like a native Windows menu bar:
   While a menu is open, hovering another header switches to it. An item
   activates when the button is released over it, so press-drag-release works.
   Clicking outside, including on the title bar, only closes the menu.
-- **Keyboard.** Tap `Alt` or `F10` to focus the bar (access keys are
-  underlined), or press `Alt`+letter to open a menu directly. `Left`/`Right`
+- **Keyboard.** Tap the left `Alt` key or `F10` to focus the bar (access keys
+  are underlined), or press `Alt`+letter to open a menu directly. Right `Alt`
+  is left alone, as it is `AltGr` on many keyboard layouts. `Left`/`Right`
   move between menus, `Up`/`Down`/`Home`/`End` between items (skipping
   separators and disabled items), `Enter`/`Space` activate, a letter
   activates the item with that access key, and `Esc` steps back out.
@@ -407,8 +426,7 @@ Window management is still left to the OS, so it behaves like a native window:
 - Keyboard input reaches only the menu bar; widgets have no keyboard focus or
   text entry.
 - Menus can't nest (no submenus), and top-level menus must contain items.
-  Dropdowns are drawn inside the window, so a long menu is cut off at the
-  bottom edge of a small window.
+  A dropdown taller than the screen doesn't scroll.
 - One font at a fixed 16 px size.
 - Changing a widget's text doesn't re-layout or repaint on its own; call
   `App::markDirty()`.
@@ -416,4 +434,7 @@ Window management is still left to the OS, so it behaves like a native window:
 - Custom chrome has only been tested on Windows 11. The Windows 11 Snap
   Layouts flyout (hovering the maximize button) isn't supported.
 - Icons must be BMP files (no SDL_image dependency).
-- No high-DPI support yet: Windows scales the whole window on scaled displays.
+- No high-DPI support yet: VeloUI opts out of SDL3's per-monitor DPI
+  awareness, so Windows scales the whole window on scaled displays. Setting
+  the environment variable `SDL_WINDOWS_DPI_AWARENESS=permonitorv2` opts back
+  in, at the cost of an unscaled (small) UI on such displays.

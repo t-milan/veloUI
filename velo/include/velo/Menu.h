@@ -15,7 +15,8 @@ namespace velo {
 // ============================================================================
 
 // --- Shortcut: a keyboard accelerator such as Ctrl+O ---
-// Matches key presses with exactly these Ctrl/Shift/Alt modifiers.
+// Matches presses of the unshifted key with exactly these Ctrl/Shift/Alt
+// modifiers, so Ctrl+Shift+S matches although SDL reports the key as 'S'.
 struct Shortcut {
     SDL_Keycode key = SDLK_UNKNOWN;
     bool ctrl       = false;
@@ -95,18 +96,28 @@ private:
 //    a menu is open, hovering another header switches to it. An item activates
 //    when the button is released over it, so press-drag-release works. A click
 //    anywhere outside closes the menu and is not passed on.
-//  - Keyboard: tap Alt (or F10) to focus the bar, Alt+letter to open a menu by
-//    its access key. Left/Right move between menus, Up/Down/Home/End between
-//    items (skipping separators and disabled items), Enter/Space activate, a
-//    letter activates the item with that access key, Esc steps back out.
-//    Access keys are underlined while Alt is held or the menu is keyboard driven.
+//  - Keyboard: tap the left Alt key (or F10) to focus the bar, Alt+letter to
+//    open a menu by its access key. Left/Right move between menus,
+//    Up/Down/Home/End between items (skipping separators and disabled items),
+//    Enter/Space activate, a letter activates the item with that access key,
+//    Esc steps back out. Access keys are underlined while Alt is held or the
+//    menu is keyboard driven. Right Alt is left alone, as it is AltGr on many
+//    keyboard layouts.
 //  - Shortcuts of enabled items work whenever no menu is open.
 // Activated items are queued and run by runPendingCommands(), which App calls
 // after repainting, so a command that blocks (e.g. a modal dialog) never shows
 // above a stale dropdown.
+//
+// All geometry, including the open dropdown, is in window coordinates. By
+// default render() draws the dropdown inside the window, below the bar and
+// within its width. App instead shows it in a popup window: it clears
+// dropdownInWindow, sets the monitor's work area as the dropdown area, and
+// draws the dropdown itself with renderDropdown().
 class MenuBar : public Widget {
 public:
     static constexpr int kHeight = 28;
+
+    bool dropdownInWindow = true; // render() draws the open dropdown
 
     MenuBar();
 
@@ -128,6 +139,19 @@ public:
 
     // Activates the items chosen since the last call; returns true if any ran
     bool runPendingCommands();
+
+    // Where dropdowns may appear, in window coordinates (may extend beyond the
+    // window). Dropdowns stay inside it, shifted left at its right edge, and open
+    // upwards when there is no room below, like native menus.
+    void setDropdownArea(const SDL_Rect& area);
+
+    // The open dropdown, in window coordinates; null if no menu is open
+    const SDL_Rect* openDropdown() const { return isOpen() ? &menus_[openIndex_]->dropdown_ : nullptr; }
+
+    // Draws the open dropdown with origin, in window coordinates, at the
+    // target's top-left: {0, 0} for the window itself, the dropdown's own
+    // position for a popup window that holds just the dropdown
+    void renderDropdown(RenderContext& ctx, SDL_Point origin);
 
     bool handleEvent(const SDL_Event& e) override;
     void layout(const SDL_Rect& rect) override;
@@ -155,8 +179,8 @@ private:
     int menuWithAccessKey(char key) const;
     MenuItem* findShortcut(const SDL_KeyboardEvent& key) const;
     MenuItem* openMenu() const { return isOpen() ? menus_[openIndex_].get() : nullptr; }
+    void placeDropdowns(); // Positions every dropdown and its items for the bar and area
 
-    void renderDropdown(RenderContext& ctx, MenuItem& menu);
     void renderText(RenderContext& ctx, MenuItem& item, int x, int y, SDL_Color color, TTF_Font* font);
 
     std::vector<std::unique_ptr<MenuItem>> menus_;
@@ -168,6 +192,8 @@ private:
     bool keyboardCues_  = false; // Underline access keys until the menu closes
     bool altHeld_       = false;
     bool altTap_        = false; // Alt is down and nothing else happened yet
+    SDL_Rect dropdownArea_ = {0, 0, 0, 0};
+    bool hasDropdownArea_  = false; // Otherwise dropdowns stay within the bar's width
 };
 
 } // namespace velo
