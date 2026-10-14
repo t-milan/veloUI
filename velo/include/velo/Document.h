@@ -19,6 +19,8 @@ struct UIDocument {
     int width         = 420;
     int height        = 250;
     SDL_Color bgColor = {24, 24, 27, 255};
+    bool customChrome = true; // chrome="custom" (default) or "system"
+    std::string iconPath;     // icon="file.bmp"; empty uses the built-in icon
 
     std::unique_ptr<Widget> root;
     std::unordered_map<std::string, Widget*> idRegistry;

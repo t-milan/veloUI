@@ -34,17 +34,19 @@ void CachedText::destroy() {
     }
 }
 
-void CachedText::update(RenderContext& ctx, const std::string& newText, SDL_Color newColor) {
-    if (texture && text == newText &&
+void CachedText::update(RenderContext& ctx, const std::string& newText, SDL_Color newColor, TTF_Font* newFont) {
+    if (!newFont) newFont = ctx.font;
+    if (texture && text == newText && font == newFont &&
         color.r == newColor.r && color.g == newColor.g && color.b == newColor.b) {
         return; // Cache hit! Zero work needed.
     }
     destroy();
     text  = newText;
     color = newColor;
-    if (text.empty() || !ctx.font) return;
+    font  = newFont;
+    if (text.empty() || !font) return;
 
-    SDL_Surface* surf = TTF_RenderUTF8_Blended(ctx.font, text.c_str(), color);
+    SDL_Surface* surf = TTF_RenderUTF8_Blended(font, text.c_str(), color);
     if (surf) {
         texture = SDL_CreateTextureFromSurface(ctx.renderer, surf);
         width   = surf->w;

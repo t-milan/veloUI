@@ -22,6 +22,9 @@ without a window.
   to the software renderer when acceleration is unavailable.
 - **MVP.** Models and Presenters have no SDL dependency; only the concrete View
   touches widgets.
+- **Custom window chrome.** Windows are borderless with a title bar drawn by
+  VeloUI (icon, title, minimize/maximize/close) that still behaves natively;
+  see [Window chrome](#window-chrome).
 
 ## Project layout
 
@@ -30,11 +33,14 @@ velo/                      the library (CMake target velo::velo)
   include/velo/
     App.h                  window + event loop host, getById<T>(), markDirty()
     Document.h             UIDocument and UIFactory (markup -> widget tree)
+    Icon.h                 built-in procedurally drawn app icon
     Markup.h               XAML-lite parser
     Theme.h                colors, parseHexColor, parseInt
+    TitleBar.h             custom title bar, caption buttons, window hit testing
     Widget.h               Widget base class, CachedText
     Widgets.h              StackPanel, Label, Button
   src/
+    PlatformChrome.cpp     Windows-specific borderless window fixes
 examples/
   diagnostics/             demo app: Model, IView, View, Presenter + Presenter tests
 tests/                     headless library tests
@@ -102,8 +108,10 @@ ctest --test-dir build --output-on-failure
 ```
 
 - `velo_tests` covers the markup parser, color/int parsing, document building
-  and `getById` type checks, StackPanel layout, and button hover/press/click
-  logic. It uses synthetic `SDL_Event`s and never opens a window.
+  and `getById` type checks, StackPanel layout, button hover/press/click
+  logic, the title bar (caption buttons, drag area, resize-edge hit testing)
+  and the built-in icon. It uses synthetic `SDL_Event`s and never opens a
+  window.
 - `diagnostics_tests` drives the Presenter through a fake View. It links
   neither velo nor SDL.
 
@@ -124,10 +132,15 @@ which registers it for lookup with `getById<T>()`.
 
 | Element      | Attributes (default)                                          |
 | ------------ | ------------------------------------------------------------- |
-| `Window`     | `title` ("VeloUI Application"), `width` (420), `height` (250), `bg` (`#18181B`) |
+| `Window`     | `title` ("VeloUI Application"), `width` (420), `height` (250), `bg` (`#18181B`), `chrome` (`custom`), `icon` (built-in) |
 | `StackPanel` | `padding` (24), `spacing` (14). Stacks children vertically; children without a width fill the content width. |
 | `Label`      | `text`, `color` (`#F4F4F5`). Height is fixed at 26 px.        |
 | `Button`     | `text`, `width` (150), `height` (38)                          |
+
+`width` and `height` are the content size: with custom chrome the window is
+32 px taller to fit the title bar. `chrome="system"` uses the operating
+system's title bar instead. `icon` takes a path to a `.bmp` file, used for the
+title bar, taskbar and Alt+Tab; without it VeloUI draws a default icon.
 
 Colors must be `#RRGGBB`. Attribute values must be in double quotes. Comments,
 character entities (`&amp;` etc.) and text content between tags are not
@@ -173,6 +186,25 @@ input (hover, press) are tracked automatically. For anything beyond a toy,
 put the logic in a Presenter behind a View interface, as `examples/diagnostics`
 does, so it can be tested without SDL.
 
+## Window chrome
+
+With the default `chrome="custom"`, the window is borderless and VeloUI draws
+a 32 px title bar: the icon and title on the left, minimize, maximize/restore
+and close on the right, in the Windows 11 style (red close hover, dimmed title
+and glyphs when the window is inactive). The title bar takes its colors from
+`Theme` (`titleBarBg`, `titleText`, `captionHover`, `closeHover`, ...).
+
+Window management is still left to the OS, so it behaves like a native window:
+
+- Drag the title bar to move; drag any edge or corner (5 px, with 12 px corner
+  zones) to resize. Implemented with `SDL_SetWindowHitTest`.
+- On Windows, the window keeps its caption and resizable-frame styles, so Aero
+  Snap, double-click to maximize, Win+arrow keys, the right-click system menu,
+  Alt+F4 and the minimize animation all work.
+- Maximizing fills the monitor's work area and doesn't cover the taskbar.
+- Content is re-laid out and repainted from an SDL event watch while an edge
+  is being dragged, rather than only when the mouse is released.
+
 ## Current limitations
 
 - Widgets: `StackPanel` (vertical only), `Label` and `Button`.
@@ -180,3 +212,7 @@ does, so it can be tested without SDL.
 - One font at a fixed 16 px size.
 - Changing a widget's text doesn't repaint on its own; call `App::markDirty()`.
 - The parser does no error reporting; malformed markup produces a partial tree.
+- Custom chrome has only been tested on Windows 11. The Windows 11 Snap
+  Layouts flyout (hovering the maximize button) isn't supported.
+- Icons must be BMP files (no SDL_image dependency).
+- No high-DPI support yet: Windows scales the whole window on scaled displays.

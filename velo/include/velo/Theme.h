@@ -18,6 +18,15 @@ struct Theme {
     SDL_Color btnHover      = {96, 165, 250, 255};  // #60A5FA (Blue 400)
     SDL_Color btnActive     = {37, 99, 235, 255};   // #2563EB (Blue 600)
     SDL_Color btnBorder     = {147, 197, 253, 100}; // Subtle inner highlight
+
+    // Custom window chrome (title bar)
+    SDL_Color titleBarBg        = {0, 0, 0, 0};         // Transparent: inherits the window background
+    SDL_Color titleText         = {228, 228, 231, 255}; // #E4E4E7 (Zinc 200)
+    SDL_Color titleTextInactive = {113, 113, 122, 255}; // #71717A (Zinc 500)
+    SDL_Color captionHover      = {255, 255, 255, 24};  // White overlay on hover
+    SDL_Color captionPressed    = {255, 255, 255, 14};  // Fainter overlay while pressed
+    SDL_Color closeHover        = {196, 43, 28, 255};   // #C42B1C (Windows 11 close button)
+    SDL_Color closePressed      = {179, 41, 28, 255};   // Close button at 90% over the dark background
 };
 
 inline SDL_Color parseHexColor(std::string_view hex, SDL_Color fallback) {

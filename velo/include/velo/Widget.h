@@ -18,6 +18,7 @@ struct RenderContext {
     SDL_Renderer* renderer = nullptr;
     TTF_Font* font         = nullptr;
     Theme theme;
+    TTF_Font* captionFont  = nullptr; // Smaller font for window chrome; falls back to font
 };
 
 class Widget {
@@ -46,7 +47,8 @@ public:
     ~CachedText() { destroy(); }
 
     void destroy();
-    void update(RenderContext& ctx, const std::string& newText, SDL_Color newColor);
+    // Re-renders only when text, color or font changed. A null font uses ctx.font.
+    void update(RenderContext& ctx, const std::string& newText, SDL_Color newColor, TTF_Font* newFont = nullptr);
 
     SDL_Texture* texture = nullptr;
     int width            = 0;
@@ -55,6 +57,7 @@ public:
 private:
     std::string text;
     SDL_Color color = {0, 0, 0, 0};
+    TTF_Font* font  = nullptr;
 };
 
 } // namespace velo

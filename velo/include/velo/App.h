@@ -2,7 +2,9 @@
 
 #include "velo/Document.h"
 #include "velo/Theme.h"
+#include "velo/TitleBar.h"
 
+#include <memory>
 #include <string>
 #include <string_view>
 
@@ -14,6 +16,9 @@ namespace velo {
 // Owns the UI document built from markup and runs the window. Views look up
 // widgets with getById() before run(), and call markDirty() after changing
 // widget state outside of input handling so the next loop iteration repaints.
+//
+// With custom chrome (the default) the window is borderless and App draws its
+// own TitleBar above the document; the document keeps its declared size.
 class App {
 public:
     explicit App(std::string_view markup, const Theme& theme = Theme{});
@@ -38,11 +43,21 @@ public:
     static const char* defaultFontPath();
 
 private:
+    void createTitleBar();
+    void dispatch(const SDL_Event& event); // Input to title bar and document; marks dirty
+    void layoutWindow(int w, int h);
+    void relayout();
     void renderFrame(RenderContext& ctx);
+
+    static SDL_HitTestResult SDLCALL hitTest(SDL_Window* window, const SDL_Point* point, void* data);
+    static int SDLCALL liveResizeWatch(void* data, SDL_Event* event);
 
     Theme theme_;
     UIDocument doc_;
-    bool dirty_ = true;
+    std::unique_ptr<TitleBar> titleBar_; // Only with custom chrome
+    SDL_Window* window_  = nullptr;      // Valid during run()
+    RenderContext* ctx_  = nullptr;      // Valid during run()
+    bool dirty_          = true;
 };
 
 } // namespace velo

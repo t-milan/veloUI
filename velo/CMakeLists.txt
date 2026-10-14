@@ -1,7 +1,10 @@
 add_library(velo STATIC
     src/App.cpp
     src/Document.cpp
+    src/Icon.cpp
     src/Markup.cpp
+    src/PlatformChrome.cpp
+    src/TitleBar.cpp
     src/Widget.cpp
     src/Widgets.cpp
 )

@@ -7,6 +7,7 @@ add_executable(velo_tests
     main.cpp
     test_document.cpp
     test_markup.cpp
+    test_titlebar.cpp
     test_widgets.cpp
 )
 target_link_libraries(velo_tests PRIVATE velo::velo velo_check)

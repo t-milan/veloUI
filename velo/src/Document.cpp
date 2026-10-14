@@ -13,6 +13,8 @@ UIDocument UIFactory::loadFromMarkup(std::string_view markup, const Theme& theme
         doc.width   = parseInt(rootNode.attr("width"), doc.width);
         doc.height  = parseInt(rootNode.attr("height"), doc.height);
         doc.bgColor = parseHexColor(rootNode.attr("bg"), theme.windowBg);
+        doc.customChrome = rootNode.attr("chrome", "custom") != "system";
+        doc.iconPath     = rootNode.attr("icon");
 
         if (!rootNode.children.empty()) {
             doc.root = buildWidget(rootNode.children.front(), doc, theme);
