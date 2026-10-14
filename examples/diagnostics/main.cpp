@@ -9,10 +9,10 @@
 int main(int argc, char* argv[]) {
     // Declarative UI specification (XAML-Lite)
     constexpr std::string_view kMainWindowMarkup = R"xaml(
-        <Window title="VeloUI - System Diagnostics" width="440" height="230" bg="#18181B">
+        <Window title="VeloUI - System Diagnostics" width="440" height="230">
             <StackPanel id="root" padding="28" spacing="16">
-                <Label id="lblTitle" text="VeloUI Telemetry Engine" color="#F4F4F5" />
-                <Label id="lblStatus" text="Status: Idle (0 cycles completed)" color="#A1A1AA" />
+                <Label id="lblTitle" text="VeloUI Telemetry Engine" />
+                <Label id="lblStatus" text="Status: Idle (0 cycles completed)" color="secondary" />
                 <Button id="btnAction" text="Run Diagnostic" width="165" height="40" />
             </StackPanel>
         </Window>

@@ -95,12 +95,12 @@ void benchParsing() {
     std::printf("\nMarkup parsing and widget tree building\n");
     report("parse demo markup", measureNs(20000, [] { g_sink += velo::MarkupParser::parse(kDemoMarkup).children.size(); }));
     report("parse + build demo document", measureNs(20000, [] {
-        g_sink += velo::UIFactory::loadFromMarkup(kDemoMarkup, velo::Theme{}).idRegistry.size();
+        g_sink += velo::UIFactory::loadFromMarkup(kDemoMarkup).idRegistry.size();
     }));
     for (int rows : {100, 1000, 10000}) {
         std::string markup = largeMarkup(rows);
         int iterations     = std::max(2, 200000 / (rows * 3));
-        double ns = measureNs(iterations, [&] { g_sink += velo::UIFactory::loadFromMarkup(markup, velo::Theme{}).idRegistry.size(); }, 5);
+        double ns = measureNs(iterations, [&] { g_sink += velo::UIFactory::loadFromMarkup(markup).idRegistry.size(); }, 5);
         char name[64];
         std::snprintf(name, sizeof(name), "parse + build %d widgets (%.0f ns/widget)", rows * 3, ns / (rows * 3));
         report(name, ns);
@@ -112,7 +112,7 @@ void benchLayout(TTF_Font* font) {
     velo::LayoutContext ttf;
     ttf.font = font;
 
-    auto demo = velo::UIFactory::loadFromMarkup(kDemoMarkup, velo::Theme{});
+    auto demo = velo::UIFactory::loadFromMarkup(kDemoMarkup);
     report("demo layout, fake text metrics", measureNs(100000, [&] { velo::layoutTree(*demo.root, {0, 32, 440, 230}, fakeText()); }));
     report("demo layout, TTF text metrics", measureNs(20000, [&] { velo::layoutTree(*demo.root, {0, 32, 440, 230}, ttf); }));
     report("TTF_GetStringSize, 33-char string", measureNs(50000, [&] {
@@ -122,7 +122,7 @@ void benchLayout(TTF_Font* font) {
     }));
 
     for (int rows : {100, 1000, 10000}) {
-        auto doc       = velo::UIFactory::loadFromMarkup(largeMarkup(rows), velo::Theme{});
+        auto doc       = velo::UIFactory::loadFromMarkup(largeMarkup(rows));
         int iterations = std::max(2, 100000 / (rows * 3));
         char name[64];
         double fake = measureNs(iterations, [&] { velo::layoutTree(*doc.root, {0, 0, 800, 600}, fakeText()); }, 5);
@@ -136,7 +136,7 @@ void benchLayout(TTF_Font* font) {
 
 void benchEvents() {
     std::printf("\nInput dispatch (mouse motion through the tree)\n");
-    auto demo = velo::UIFactory::loadFromMarkup(kDemoMarkup, velo::Theme{});
+    auto demo = velo::UIFactory::loadFromMarkup(kDemoMarkup);
     velo::layoutTree(*demo.root, {0, 32, 440, 230}, fakeText());
     SDL_Event still = motionAt(300, 60);
     report("demo, no hover change", measureNs(200000, [&] { g_sink += demo.root->handleEvent(still); }));
@@ -146,7 +146,7 @@ void benchEvents() {
         g_sink += demo.root->handleEvent(inside ? motionAt(100, 160) : motionAt(300, 60));
     }));
 
-    auto doc = velo::UIFactory::loadFromMarkup(largeMarkup(1000), velo::Theme{});
+    auto doc = velo::UIFactory::loadFromMarkup(largeMarkup(1000));
     velo::layoutTree(*doc.root, {0, 0, 800, 600}, fakeText());
     report("3000 widgets, no hover change", measureNs(2000, [&] { g_sink += doc.root->handleEvent(still); }));
 }
@@ -161,10 +161,10 @@ void benchRendering(SDL_Renderer* renderer, TTF_Font* font, TTF_Font* captionFon
 
     velo::LayoutContext ttf;
     ttf.font  = font;
-    auto demo = velo::UIFactory::loadFromMarkup(kDemoMarkup, velo::Theme{});
+    auto demo = velo::UIFactory::loadFromMarkup(kDemoMarkup);
     velo::layoutTree(*demo.root, {0, 32, 440, 230}, ttf);
     velo::TitleBar bar("VeloUI - System Diagnostics");
-    bar.setIcon(velo::createDefaultIcon(32, ctx.theme.btnNormal));
+    bar.setIcon(velo::createDefaultIcon(32, ctx.theme.accentNormal));
     bar.layout({0, 0, 440, velo::TitleBar::kHeight});
 
     auto drawFrame = [&] {
@@ -191,7 +191,7 @@ void benchRendering(SDL_Renderer* renderer, TTF_Font* font, TTF_Font* captionFon
         drawFrame();
     }));
 
-    auto doc = velo::UIFactory::loadFromMarkup(largeMarkup(100), velo::Theme{});
+    auto doc = velo::UIFactory::loadFromMarkup(largeMarkup(100));
     velo::layoutTree(*doc.root, {0, 0, 800, 600}, ttf);
     doc.root->render(ctx); // Fill caches
     report("300 widgets, cached text, no present", measureNs(200, [&] {
@@ -231,7 +231,7 @@ void benchStartup(const char* fontPath, bool startupOnly) {
     report("TTF_OpenFont 13px (second open)", elapsedMs(t) * 1e6);
 
     t                 = Clock::now();
-    SDL_Surface* icon = velo::createDefaultIcon(32, velo::Theme{}.btnNormal);
+    SDL_Surface* icon = velo::createDefaultIcon(32, velo::Theme{}.accentNormal);
     report("createDefaultIcon(32)", elapsedMs(t) * 1e6);
     SDL_DestroySurface(icon);
 

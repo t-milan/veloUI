@@ -73,7 +73,7 @@ SDL_Event key(Uint32 type, SDL_Keycode sym, SDL_Keymod mod = SDL_KMOD_NONE) {
 // File 4-56, Edit 56-108, Help 108-160. The File dropdown is at (4, 60);
 // its items are centered at y = 79 (Open), 107 (Save), 144 (Word Wrap), 172 (Exit).
 struct MenuFixture {
-    velo::UIDocument doc = velo::UIFactory::loadFromMarkup(kMarkup, velo::Theme{});
+    velo::UIDocument doc = velo::UIFactory::loadFromMarkup(kMarkup);
     MenuBar& bar         = *doc.menu;
     int opened = 0, exited = 0, abouts = 0;
 
@@ -196,12 +196,11 @@ TEST_CASE(menu_markup_builds_menus_and_registers_ids) {
     // The menu doesn't take the content's place
     CHECK(f.doc.getById<velo::StackPanel>("content") == f.doc.root.get());
 
-    velo::Theme theme;
-    auto after = velo::UIFactory::loadFromMarkup(R"(<Window><Label id="l" /><Menu><MenuItem header="A" /></Menu></Window>)", theme);
+    auto after = velo::UIFactory::loadFromMarkup(R"(<Window><Label id="l" /><Menu><MenuItem header="A" /></Menu></Window>)");
     CHECK(after.menu != nullptr);
     CHECK(after.getById<velo::Label>("l") == after.root.get());
 
-    auto none = velo::UIFactory::loadFromMarkup(R"(<Window><StackPanel /></Window>)", theme);
+    auto none = velo::UIFactory::loadFromMarkup(R"(<Window><StackPanel /></Window>)");
     CHECK(none.menu == nullptr);
 }
 

@@ -24,7 +24,7 @@ velo::LayoutContext fakeText() {
     return ctx;
 }
 
-UIDocument load(const char* markup) { return velo::UIFactory::loadFromMarkup(markup, velo::Theme{}); }
+UIDocument load(const char* markup) { return velo::UIFactory::loadFromMarkup(markup); }
 
 void layout(UIDocument& doc, int w, int h) { velo::layoutTree(*doc.root, {0, 0, w, h}, fakeText()); }
 

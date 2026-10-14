@@ -10,44 +10,67 @@ namespace velo {
 // ============================================================================
 // THEME & STYLING UTILITIES
 // ============================================================================
+// Colors and shapes of every widget. The defaults are the Windows 11 light
+// theme (Theme::light()); the other built-in themes start from them. By
+// default Application picks Theme::system(), which follows the OS's dark mode.
 struct Theme {
-    SDL_Color windowBg      = {24, 24, 27, 255};    // #18181B (Zinc 900)
-    SDL_Color textPrimary   = {244, 244, 245, 255}; // #F4F4F5 (Zinc 100)
-    SDL_Color textSecondary = {161, 161, 170, 255}; // #A1A1AA (Zinc 400)
-    SDL_Color btnNormal     = {59, 130, 246, 255};  // #3B82F6 (Blue 500)
-    SDL_Color btnHover      = {96, 165, 250, 255};  // #60A5FA (Blue 400)
-    SDL_Color btnActive     = {37, 99, 235, 255};   // #2563EB (Blue 600)
-    SDL_Color btnBorder     = {147, 197, 253, 100}; // Subtle inner highlight
-    SDL_Color defaultBorder = {191, 219, 254, 255}; // #BFDBFE (Blue 200): the default button
-    SDL_Color focusRing     = {244, 244, 245, 255}; // #F4F4F5 (Zinc 100): keyboard focus
+    bool isDark = false; // Asks the OS for a dark window frame (border, system title bar)
+
+    SDL_Color windowBg      = {243, 243, 243, 255}; // #F3F3F3
+    SDL_Color textPrimary   = {26, 26, 26, 255};    // #1A1A1A
+    SDL_Color textSecondary = {93, 93, 93, 255};    // #5D5D5D: secondary labels
+    SDL_Color btnNormal     = {251, 251, 251, 255}; // #FBFBFB
+    SDL_Color btnHover      = {246, 246, 246, 255}; // #F6F6F6
+    SDL_Color btnActive     = {240, 240, 240, 255}; // #F0F0F0
+    SDL_Color btnBorder     = {0, 0, 0, 25};        // Faint outline, translucent over the button
+    SDL_Color btnText       = {26, 26, 26, 255};    // #1A1A1A
+    SDL_Color focusRing     = {26, 26, 26, 255};    // #1A1A1A: keyboard focus
+
+    // The default button (default="true"): filled with the accent color
+    SDL_Color accentNormal  = {0, 95, 184, 255};    // #005FB8 (Windows 11 accent blue)
+    SDL_Color accentHover   = {25, 110, 191, 255};  // #196EBF
+    SDL_Color accentActive  = {49, 131, 202, 255};  // #3183CA
+    SDL_Color accentText    = {255, 255, 255, 255}; // #FFFFFF
+    SDL_Color defaultBorder = {255, 255, 255, 20};  // 2 px, translucent over the accent
+
+    int cornerRadius = 4; // Buttons and text boxes; more than half their height makes pills
 
     // Text boxes
-    SDL_Color inputBg           = {39, 39, 42, 255};    // #27272A (Zinc 800)
-    SDL_Color inputBorder       = {63, 63, 70, 255};    // #3F3F46 (Zinc 700)
-    SDL_Color inputBorderFocus  = {59, 130, 246, 255};  // #3B82F6 (Blue 500)
-    SDL_Color inputPlaceholder  = {113, 113, 122, 255}; // #71717A (Zinc 500)
-    SDL_Color selectionBg       = {37, 99, 235, 170};   // #2563EB (Blue 600), translucent
-    SDL_Color caret             = {244, 244, 245, 255}; // #F4F4F5 (Zinc 100)
+    SDL_Color inputBg          = {255, 255, 255, 255}; // #FFFFFF
+    SDL_Color inputBorder      = {0, 0, 0, 30};        // Translucent over inputBg
+    SDL_Color inputBorderFocus = {0, 95, 184, 255};    // #005FB8
+    SDL_Color inputPlaceholder = {138, 138, 138, 255}; // #8A8A8A
+    SDL_Color selectionBg      = {0, 95, 184, 60};     // Translucent: the text stays readable
+    SDL_Color caret            = {26, 26, 26, 255};    // #1A1A1A
 
     // Custom window chrome (title bar)
     SDL_Color titleBarBg        = {0, 0, 0, 0};         // Transparent: inherits the window background
-    SDL_Color titleText         = {228, 228, 231, 255}; // #E4E4E7 (Zinc 200)
-    SDL_Color titleTextInactive = {113, 113, 122, 255}; // #71717A (Zinc 500)
-    SDL_Color captionHover      = {255, 255, 255, 24};  // White overlay on hover
-    SDL_Color captionPressed    = {255, 255, 255, 14};  // Fainter overlay while pressed
+    SDL_Color titleText         = {26, 26, 26, 255};    // #1A1A1A
+    SDL_Color titleTextInactive = {138, 138, 138, 255}; // #8A8A8A
+    SDL_Color captionHover      = {0, 0, 0, 15};        // Dark overlay on hover
+    SDL_Color captionPressed    = {0, 0, 0, 10};        // Fainter overlay while pressed
     SDL_Color closeHover        = {196, 43, 28, 255};   // #C42B1C (Windows 11 close button)
-    SDL_Color closePressed      = {179, 41, 28, 255};   // Close button at 90% over the dark background
-    SDL_Color dialogBorder      = {63, 63, 70, 255};    // #3F3F46 (Zinc 700): sets dialogs apart from their parent
+    SDL_Color closePressed      = {200, 64, 49, 255};   // Close button at 90% over the light background
+    SDL_Color dialogBorder      = {208, 208, 208, 255}; // #D0D0D0: sets dialogs apart from their parent
 
     // Menu bar and dropdown menus
     SDL_Color menuBarBg        = {0, 0, 0, 0};         // Transparent: inherits the window background
-    SDL_Color menuText         = {228, 228, 231, 255}; // #E4E4E7 (Zinc 200)
-    SDL_Color menuTextDisabled = {113, 113, 122, 255}; // #71717A (Zinc 500)
-    SDL_Color menuShortcutText = {161, 161, 170, 255}; // #A1A1AA (Zinc 400)
-    SDL_Color menuHighlight    = {255, 255, 255, 24};  // White overlay on the hot header or item
-    SDL_Color menuBg           = {39, 39, 42, 255};    // #27272A (Zinc 800)
-    SDL_Color menuBorder       = {63, 63, 70, 255};    // #3F3F46 (Zinc 700)
-    SDL_Color menuSeparator    = {63, 63, 70, 255};    // #3F3F46 (Zinc 700)
+    SDL_Color menuText         = {26, 26, 26, 255};    // #1A1A1A
+    SDL_Color menuTextDisabled = {160, 160, 160, 255}; // #A0A0A0
+    SDL_Color menuShortcutText = {93, 93, 93, 255};    // #5D5D5D
+    SDL_Color menuHighlight    = {0, 0, 0, 12};        // Dark overlay on the hot header or item
+    SDL_Color menuBg           = {249, 249, 249, 255}; // #F9F9F9
+    SDL_Color menuBorder       = {224, 224, 224, 255}; // #E0E0E0
+    SDL_Color menuSeparator    = {224, 224, 224, 255}; // #E0E0E0
+
+    static Theme light();   // Windows 11 light: the defaults above
+    static Theme dark();    // Windows 11 dark
+    static Theme classic(); // VeloUI's original look: zinc greys, blue buttons, square corners
+    static Theme nord();    // Cool slate greys with a frost-blue accent (nordtheme.com)
+
+    // dark() if the OS is in dark mode, otherwise light() (also when it can't
+    // tell). Needs SDL's video subsystem, which Application initializes.
+    static Theme system();
 };
 
 inline SDL_Color parseHexColor(std::string_view hex, SDL_Color fallback) {

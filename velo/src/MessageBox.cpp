@@ -19,7 +19,6 @@ constexpr int kButtonMinimum = 88;
 
 Window& showMessageBox(Window& parent, const std::string& title, const std::string& message,
                        const std::vector<std::string>& buttons, std::function<void(int)> onClosed) {
-    const Theme& theme = parent.application().theme();
     const std::vector<std::string> labels = buttons.empty() ? std::vector<std::string>{"OK"} : buttons;
 
     // Built in code rather than markup, so the message needs no escaping
@@ -41,7 +40,7 @@ Window& showMessageBox(Window& parent, const std::string& title, const std::stri
     text->spacing = 0;
     for (size_t start = 0;;) {
         const size_t end = message.find('\n', start);
-        text->addChild(std::make_unique<Label>(message.substr(start, end - start), theme.textPrimary));
+        text->addChild(std::make_unique<Label>(message.substr(start, end - start)));
         if (end == std::string::npos) break;
         start = end + 1;
     }

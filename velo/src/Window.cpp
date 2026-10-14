@@ -81,7 +81,10 @@ Window::Window(Application& app, UIDocument document, Window* parent)
                 std::cerr << "Warning: Could not load icon '" << doc_.iconPath << "' (" << SDL_GetError() << ").\n";
             }
         }
-        if (!icon) icon = createDefaultIcon(32, app_.theme_.btnNormal);
+        if (!icon) {
+            icon         = createDefaultIcon(32, ctx_.theme.accentNormal);
+            defaultIcon_ = true; // Redrawn in the accent color of a new theme
+        }
     }
     if (customChrome) {
         createTitleBar(icon); // Takes ownership of the icon
@@ -171,6 +174,7 @@ Window::Window(Application& app, UIDocument document, Window* parent)
     SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
     ctx_.renderer = renderer_;
 
+    detail::setDarkFrame(window_, ctx_.theme.isDark);
     if (titleBar_) {
         detail::styleBorderlessWindow(window_);
         SDL_SetWindowHitTest(window_, &Window::hitTest, this);
@@ -215,6 +219,24 @@ void Window::createTitleBar(SDL_Surface* icon) {
     titleBar_->onClose = [this]() { requestClose(); };
 }
 
+void Window::applyTheme(const Theme& theme) {
+    ctx_.theme = theme;
+    detail::setDarkFrame(window_, theme.isDark);
+    if (popup_) detail::setDarkFrame(popup_, theme.isDark);
+    if (defaultIcon_) {
+        SDL_Surface* icon = createDefaultIcon(32, theme.accentNormal);
+        if (icon) {
+            SDL_SetWindowIcon(window_, icon); // Copies it
+            if (titleBar_) {
+                titleBar_->setIcon(icon); // Takes ownership
+            } else {
+                SDL_DestroySurface(icon);
+            }
+        }
+    }
+    dirty_ = true;
+}
+
 void Window::setTitle(const std::string& title) {
     doc_.title = title;
     SDL_SetWindowTitle(window_, title.c_str());
@@ -223,7 +245,7 @@ void Window::setTitle(const std::string& title) {
 }
 
 Window& Window::openDialog(std::string_view markup) {
-    return openDialog(UIFactory::loadFromMarkup(markup, app_.theme_));
+    return openDialog(UIFactory::loadFromMarkup(markup));
 }
 
 Window& Window::openDialog(UIDocument document) {
@@ -587,6 +609,7 @@ void Window::createDropdownPopup() {
     SDL_SetRenderDrawBlendMode(popupRenderer_, SDL_BLENDMODE_BLEND);
     popupID_ = SDL_GetWindowID(popup_);
     detail::styleDropdownPopup(popup_);
+    detail::setDarkFrame(popup_, ctx_.theme.isDark);
 
     doc_.menu->dropdownInWindow = false;
     updateDropdownArea();
@@ -664,7 +687,8 @@ void Window::paint() {
 }
 
 void Window::renderFrame() {
-    SDL_SetRenderDrawColor(renderer_, doc_.bgColor.r, doc_.bgColor.g, doc_.bgColor.b, 255);
+    const SDL_Color bg = background();
+    SDL_SetRenderDrawColor(renderer_, bg.r, bg.g, bg.b, 255);
     SDL_RenderClear(renderer_);
     ctx_.focusVisible = focusVisible_;
     if (doc_.root) {
@@ -687,7 +711,7 @@ void Window::renderFrame() {
     if (popupShown_) {
         RenderContext popupCtx = ctx_; // Same fonts and theme
         popupCtx.renderer      = popupRenderer_;
-        SDL_SetRenderDrawColor(popupRenderer_, doc_.bgColor.r, doc_.bgColor.g, doc_.bgColor.b, 255);
+        SDL_SetRenderDrawColor(popupRenderer_, bg.r, bg.g, bg.b, 255);
         SDL_RenderClear(popupRenderer_);
         doc_.menu->renderDropdown(popupCtx, {popupRect_.x, popupRect_.y});
         SDL_RenderPresent(popupRenderer_);

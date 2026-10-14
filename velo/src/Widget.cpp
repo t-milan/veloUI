@@ -27,6 +27,88 @@ void drawTexture(SDL_Renderer* renderer, SDL_Texture* texture, const SDL_Rect& d
     SDL_RenderTexture(renderer, texture, nullptr, &f);
 }
 
+namespace {
+
+// A white disc of the given radius whose alpha is its coverage of each pixel
+// (4x4 samples), drawn once per renderer and radius. The texture lives in the
+// renderer's properties, so it goes when the renderer does.
+SDL_Texture* discTexture(SDL_Renderer* renderer, int radius) {
+    char name[32];
+    SDL_snprintf(name, sizeof name, "velo.disc.%d", radius);
+    const SDL_PropertiesID props = SDL_GetRendererProperties(renderer);
+    if (auto* texture = static_cast<SDL_Texture*>(SDL_GetPointerProperty(props, name, nullptr))) return texture;
+
+    const int size       = radius * 2;
+    SDL_Surface* surface = SDL_CreateSurface(size, size, SDL_PIXELFORMAT_RGBA32);
+    if (!surface) return nullptr;
+    constexpr int kSamples = 4;
+    const float r          = static_cast<float>(radius);
+    for (int y = 0; y < size; ++y) {
+        auto* row = reinterpret_cast<Uint8*>(surface->pixels) + y * surface->pitch;
+        for (int x = 0; x < size; ++x) {
+            int inside = 0;
+            for (int sy = 0; sy < kSamples; ++sy) {
+                for (int sx = 0; sx < kSamples; ++sx) {
+                    const float dx = x + (sx + 0.5f) / kSamples - r, dy = y + (sy + 0.5f) / kSamples - r;
+                    if (dx * dx + dy * dy <= r * r) ++inside;
+                }
+            }
+            Uint8* pixel = row + x * 4;
+            pixel[0] = pixel[1] = pixel[2] = 255;
+            pixel[3] = static_cast<Uint8>(255 * inside / (kSamples * kSamples));
+        }
+    }
+    SDL_Texture* texture = SDL_CreateTextureFromSurface(renderer, surface);
+    SDL_DestroySurface(surface);
+    if (!texture) return nullptr;
+    SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
+    SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_NEAREST);
+    SDL_SetPointerProperty(props, name, texture);
+    return texture;
+}
+
+} // namespace
+
+void fillRoundedRect(SDL_Renderer* renderer, const SDL_Rect& rect, int radius, SDL_Color color) {
+    if (rect.w <= 0 || rect.h <= 0) return;
+    radius = std::min({radius, rect.w / 2, rect.h / 2});
+    SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a);
+    SDL_Texture* disc = radius > 0 ? discTexture(renderer, radius) : nullptr;
+    if (!disc) {
+        fillRect(renderer, rect);
+        return;
+    }
+
+    // The straight parts as three rectangles, the corners as quarters of the
+    // antialiased disc: a handful of cheap draw calls on any renderer
+    const float x = static_cast<float>(rect.x), y = static_cast<float>(rect.y);
+    const float w = static_cast<float>(rect.w), h = static_cast<float>(rect.h), r = static_cast<float>(radius);
+    const SDL_FRect parts[3] = {{x, y + r, w, h - r * 2}, {x + r, y, w - r * 2, r}, {x + r, y + h - r, w - r * 2, r}};
+    SDL_RenderFillRects(renderer, parts, 3);
+
+    SDL_SetTextureColorMod(disc, color.r, color.g, color.b);
+    SDL_SetTextureAlphaMod(disc, color.a);
+    const SDL_FRect corners[4][2] = {
+        {{0, 0, r, r}, {x, y, r, r}},
+        {{r, 0, r, r}, {x + w - r, y, r, r}},
+        {{0, r, r, r}, {x, y + h - r, r, r}},
+        {{r, r, r, r}, {x + w - r, y + h - r, r, r}},
+    };
+    for (const auto& corner : corners) SDL_RenderTexture(renderer, disc, &corner[0], &corner[1]);
+}
+
+void fillRoundedRectWithBorder(SDL_Renderer* renderer, const SDL_Rect& rect, int radius, SDL_Color fill,
+                               SDL_Color border, int borderWidth) {
+    // The border over the fill, so the inner shape can simply cover the middle
+    const float a = border.a / 255.0f;
+    auto mix      = [a](Uint8 top, Uint8 bottom) { return static_cast<Uint8>(top * a + bottom * (1 - a) + 0.5f); };
+    const SDL_Color outer = {mix(border.r, fill.r), mix(border.g, fill.g), mix(border.b, fill.b), fill.a};
+    fillRoundedRect(renderer, rect, radius, outer);
+    fillRoundedRect(renderer,
+                    {rect.x + borderWidth, rect.y + borderWidth, rect.w - borderWidth * 2, rect.h - borderWidth * 2},
+                    std::max(radius - borderWidth, 0), fill);
+}
+
 SDL_Point LayoutContext::textSize(const std::string& text, TTF_Font* withFont) const {
     if (measureText) return measureText(text);
     if (!withFont) withFont = font;

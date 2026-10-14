@@ -52,6 +52,7 @@ public:
 
     UIDocument& document() { return doc_; }
     Application& application() { return app_; }
+    const Theme& theme() const { return ctx_.theme; } // The application's, see Application::setTheme()
     SDL_Window* sdlWindow() const { return window_; }
 
     // Re-runs layout and repaints before the next frame
@@ -115,6 +116,8 @@ private:
     void setActive(bool active);              // The window gained or lost the system's focus
     void updateTextInput();                   // SDL text input on while a focused widget wants it
     void releasePointer();                    // Nothing stays hovered or pressed, e.g. under a menu
+    void applyTheme(const Theme& theme);      // Restyles the window, its frame and default icon
+    SDL_Color background() const { return doc_.bgColor.value_or(ctx_.theme.windowBg); }
     Uint64 nextTick() const;                  // When the focused widget's tick() is due; 0 for never
     void tick(Uint64 now);                    // Runs it if due
     void pointerLeft();                       // The pointer left the window or the dropdown popup
@@ -145,6 +148,7 @@ private:
     bool focusVisible_ = false;
     bool active_       = true;    // SDL activates windows when it shows them
     bool textInput_    = false;   // SDL text input is on for this window
+    bool defaultIcon_  = false;   // Drawn by VeloUI in the theme's accent color
     bool dropText_     = false;   // The last key press went to the menu: its text must not be typed
 
     // Dropdown popup (only with a menu, and unless the platform can't create one)

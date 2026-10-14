@@ -40,6 +40,8 @@ without a window.
 - **Keyboard focus.** Tab and Shift+Tab move between buttons and text boxes,
   Space and Enter press buttons, and Enter and Esc reach a dialog's default
   and cancel buttons; see [Keyboard focus](#keyboard-focus).
+- **Themes.** Windows 11 light and dark, following the OS's dark mode as it
+  changes, plus a classic and a Nord theme; see [Themes](#themes).
 - **Text entry.** A single-line `TextBox` with selection, clipboard, undo and
   word movement that behaves like a native edit box; see [Text boxes](#text-boxes).
 
@@ -56,7 +58,7 @@ velo/                      the library (CMake target velo::velo)
     Menu.h                 MenuBar, MenuItem and keyboard Shortcut parsing
     MessageBox.h           showMessageBox(): modal message box with buttons
     TextBox.h              single-line text entry
-    Theme.h                colors, parseHexColor, parseInt
+    Theme.h                themes (light, dark, classic, nord, system), parseHexColor, parseInt
     TitleBar.h             custom title bar, caption buttons, window hit testing
     Widget.h               Widget base class, two-pass layout, keyboard focus hooks, CachedText
     Widgets.h              StackPanel, Label, Button
@@ -128,7 +130,8 @@ The `SDL_RENDER_DRIVER` environment variable (e.g. `software`, `direct3d`,
 `direct3d11`, `direct3d12`, `opengl`) overrides the renderer chosen in the markup, which is
 handy for comparing renderers without rebuilding.
 
-The default font is `C:/Windows/Fonts/segoeui.ttf` on Windows,
+The default font is Segoe UI Variable (`C:/Windows/Fonts/SegUIVar.ttf`) on
+Windows 11, Segoe UI (`C:/Windows/Fonts/segoeui.ttf`) on older Windows,
 `/System/Library/Fonts/Supplemental/Arial.ttf` on macOS and
 `/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf` elsewhere. If the font can't
 be loaded the UI still runs, without text.
@@ -148,7 +151,8 @@ ctest --test-dir build --output-on-failure
   and quitting, message boxes, sizing to content), and keyboard focus (Tab
   order, click to focus, button keys, default and cancel buttons, key routing
   with a menu bar), and text boxes (editing, UTF-8, selection, word movement,
-  undo, mouse, scrolling, caret blinking, text input routing, clipboard). It uses synthetic
+  undo, mouse, scrolling, caret blinking, text input routing, clipboard), and
+  themes (presets, theme colors from markup, switching themes). It uses synthetic
   `SDL_Event`s; the window tests run SDL's offscreen "dummy" video driver, so
   nothing appears on screen.
 - `diagnostics_tests` drives the Presenter through a fake View. It links
@@ -177,7 +181,7 @@ Reference numbers from a Release build on a modern desktop (Windows 11):
 | Layout of the demo (text sizes cached)      | ~55 ns        |
 | Layout, per widget                          | ~35–45 ns     |
 | Mouse motion through the demo tree          | ~10 ns        |
-| Repaint of the demo, cached text, no present | ~3 µs        |
+| Repaint of the demo, cached text, no present | ~5–7 µs      |
 | Repaint after a label text change           | ~60 µs        |
 | Renderer creation (Direct3D 9)              | ~155 ms       |
 
@@ -205,10 +209,10 @@ better to large or maximized windows.
 ## Markup reference
 
 ```xml
-<Window title="VeloUI - Diagnostics" width="440" height="230" bg="#18181B">
+<Window title="VeloUI - Diagnostics" width="440" height="230">
     <StackPanel id="root" padding="28" spacing="16">
-        <Label id="lblTitle" text="System Telemetry" color="#F4F4F5" />
-        <Label id="lblStatus" text="Status: Idle" color="#A1A1AA" />
+        <Label id="lblTitle" text="System Telemetry" />
+        <Label id="lblStatus" text="Status: Idle" color="secondary" />
         <Button id="btnAction" text="Run Diagnostic" width="165" height="40" />
     </StackPanel>
 </Window>
@@ -220,10 +224,10 @@ one `Menu` (see [Menus](#menus)), before or after the content.
 
 | Element      | Attributes (default)                                          |
 | ------------ | ------------------------------------------------------------- |
-| `Window`     | `title` ("VeloUI Application"), `width` (420), `height` (250), `bg` (`#18181B`), `chrome` (`custom`), `resizable` (`true`), `icon` (built-in), `renderer` (`hardware` for windows, `software` for dialogs) |
+| `Window`     | `title` ("VeloUI Application"), `width` (420), `height` (250), `bg` (the theme's `windowBg`), `chrome` (`custom`), `resizable` (`true`), `icon` (built-in), `renderer` (`hardware` for windows, `software` for dialogs) |
 | `StackPanel` | `orientation` (`vertical` or `horizontal`), `padding` (24), `spacing` (14) |
 | `Grid`       | `rows` (`*`), `columns` (`*`), `padding` (0), `spacing` (0), `rowspacing`, `columnspacing` (both default to `spacing`) |
-| `Label`      | `text`, `color` (`#F4F4F5`). Sizes to its text, at least 26 px tall. |
+| `Label`      | `text`, `color` (`primary`, `secondary` or `#RRGGBB`). Sizes to its text, at least 26 px tall. |
 | `Button`     | `text`, `width` (150), `height` (38), `default` (`false`), `cancel` (`false`) |
 | `TextBox`    | `text`, `placeholder`. 160 px wide unless stretched or given a `width`, 32 px tall. |
 | `Menu`       | Menu bar; contains top-level `MenuItem`s                      |
@@ -254,7 +258,9 @@ title bar, taskbar and Alt+Tab; without it VeloUI draws a default icon.
 `renderer="software"` uses SDL's CPU renderer instead of the GPU (see
 [Benchmarks](#benchmarks) for when that's the better choice).
 
-Colors must be `#RRGGBB`. Attribute values must be in double quotes. Comments,
+Colors must be `#RRGGBB`. Leave them out where you can: a `Label`'s
+`primary` and `secondary` colors and the window background come from the
+theme, so they work in both light and dark mode. Attribute values must be in double quotes. Comments,
 character entities (`&amp;` etc.) and text content between tags are not
 supported. Unknown elements become plain containers.
 
@@ -565,6 +571,42 @@ characters (including those from input methods) arrive as text rather than
 key presses. Text from a key press that the menu bar used, such as an access
 key, is never typed into the box.
 
+## Themes
+
+By default an application follows the OS: `Theme::dark()` while Windows is in
+dark mode, `Theme::light()` otherwise (also when the OS doesn't say), and it
+switches open windows over when the user changes the setting. Both follow
+Windows 11: grey buttons with 4 px corners, and the default button filled with
+the accent color.
+
+```cpp
+velo::Application app(nullptr, velo::Theme::nord()); // A fixed theme instead
+app.setTheme(velo::Theme::classic());               // Restyles every open window
+app.followSystemTheme();                              // Back to following dark mode
+```
+
+| Theme              | Look                                                        |
+| ------------------ | ----------------------------------------------------------- |
+| `Theme::light()`   | Windows 11 light; also what `Theme{}` is                    |
+| `Theme::dark()`    | Windows 11 dark, with a light-blue accent and black text on it |
+| `Theme::classic()` | VeloUI's original look: zinc greys, blue buttons, square corners |
+| `Theme::nord()`    | Slate greys with a frost-blue accent and 6 px corners       |
+
+For your own theme, start from one of these and change its fields, e.g.
+`accentNormal`, `windowBg` or `cornerRadius` (a radius above half a widget's
+height makes pills). `isDark` asks Windows for a matching window frame: the
+border of custom-chrome windows and the title bar with `chrome="system"`.
+The built-in window icon is drawn in `accentNormal`.
+
+Widgets look colors up in the theme when they draw, so nothing needs rebuilding
+when it changes. Colors fixed in markup (`bg`, a `Label`'s `#RRGGBB`) stay as
+they are in every theme.
+
+A theme is about 200 bytes. Rounded corners are drawn from one small
+antialiased disc texture per radius and renderer, made on first use: a rounded
+rectangle is three rectangle fills and four corner blits, a few microseconds
+per frame for a typical window.
+
 ## Window chrome
 
 With the default `chrome="custom"`, the window is borderless and VeloUI draws
@@ -603,6 +645,7 @@ Window management is still left to the OS, so it behaves like a native window:
 - Menus can't nest (no submenus), and top-level menus must contain items.
   A dropdown taller than the screen doesn't scroll.
 - One font at a fixed 16 px size.
+- All windows of an application share one theme.
 - Changing a widget's text doesn't re-layout or repaint on its own; call
   `Window::markDirty()`.
 - The parser does no error reporting; malformed markup produces a partial tree.

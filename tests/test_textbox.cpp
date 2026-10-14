@@ -290,8 +290,7 @@ TEST_CASE(textbox_scrolls_to_keep_the_caret_visible) {
 
 TEST_CASE(textbox_is_built_from_markup) {
     velo::UIDocument doc = velo::UIFactory::loadFromMarkup(R"(
-        <Window><StackPanel><TextBox id="name" text="Ada" placeholder="Your name" /></StackPanel></Window>)",
-                                                           velo::Theme{});
+        <Window><StackPanel><TextBox id="name" text="Ada" placeholder="Your name" /></StackPanel></Window>)");
     auto* box = doc.getById<TextBox>("name");
     CHECK(box != nullptr);
     if (box) {

@@ -7,7 +7,8 @@
 
 namespace velo {
 
-Application::Application(const char* fontPath, const Theme& theme) : theme_(theme) {
+Application::Application(const char* fontPath, std::optional<Theme> theme)
+    : theme_(theme.value_or(Theme{})), followSystemTheme_(!theme) {
     if (!fontPath) fontPath = defaultFontPath();
 
     // SDL3 makes Windows processes per-monitor DPI aware, so on a scaled display
@@ -27,6 +28,7 @@ Application::Application(const char* fontPath, const Theme& theme) : theme_(them
         SDL_Quit();
         throw std::runtime_error("TTF_Init failed: " + error);
     }
+    if (followSystemTheme_) theme_ = Theme::system(); // Needs SDL's video subsystem
 
     font_ = TTF_OpenFont(fontPath, 16);
     if (!font_) {
@@ -52,7 +54,9 @@ Application::~Application() {
 
 const char* Application::defaultFontPath() {
 #if defined(_WIN32)
-    return "C:/Windows/Fonts/segoeui.ttf";
+    // Segoe UI Variable is Windows 11's UI font; Windows 10 has Segoe UI
+    static const char* const kVariable = "C:/Windows/Fonts/SegUIVar.ttf";
+    return SDL_GetPathInfo(kVariable, nullptr) ? kVariable : "C:/Windows/Fonts/segoeui.ttf";
 #elif defined(__APPLE__)
     return "/System/Library/Fonts/Supplemental/Arial.ttf";
 #else
@@ -70,7 +74,7 @@ SDL_Renderer* Application::createGpuRenderer(SDL_Window* window) {
 }
 
 Window& Application::createWindow(std::string_view markup) {
-    return createWindow(UIFactory::loadFromMarkup(markup, theme_));
+    return createWindow(UIFactory::loadFromMarkup(markup));
 }
 
 Window& Application::createWindow(UIDocument document) {
@@ -143,6 +147,23 @@ void Application::quit() {
     quitting_ = true;
 }
 
+void Application::setTheme(const Theme& theme) {
+    followSystemTheme_ = false;
+    applyTheme(theme);
+}
+
+void Application::followSystemTheme() {
+    followSystemTheme_ = true;
+    applyTheme(Theme::system());
+}
+
+void Application::applyTheme(const Theme& theme) {
+    theme_ = theme;
+    for (const auto& window : windows_) {
+        if (window->open_) window->applyTheme(theme_);
+    }
+}
+
 Uint64 Application::nextTick() const {
     Uint64 due = 0;
     for (const auto& window : windows_) {
@@ -171,6 +192,9 @@ void Application::handleEvent(const SDL_Event& event) {
         switch (event.type) {
         case SDL_EVENT_QUIT: // E.g. the user logs off
             quit();
+            return;
+        case SDL_EVENT_SYSTEM_THEME_CHANGED: // The user switched between dark and light mode
+            if (followSystemTheme_) applyTheme(Theme::system());
             return;
         case SDL_EVENT_KEY_DOWN:
         case SDL_EVENT_KEY_UP:            id = event.key.windowID; break;

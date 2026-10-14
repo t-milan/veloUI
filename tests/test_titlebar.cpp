@@ -143,12 +143,11 @@ TEST_CASE(hit_test_maximized_window_has_no_resize_edges) {
 }
 
 TEST_CASE(window_chrome_markup_attributes) {
-    velo::Theme theme;
-    auto defaults = velo::UIFactory::loadFromMarkup(R"(<Window><StackPanel /></Window>)", theme);
+    auto defaults = velo::UIFactory::loadFromMarkup(R"(<Window><StackPanel /></Window>)");
     CHECK(defaults.customChrome);
     CHECK(defaults.iconPath.empty());
 
-    auto system = velo::UIFactory::loadFromMarkup(R"(<Window chrome="system" icon="app.bmp"><StackPanel /></Window>)", theme);
+    auto system = velo::UIFactory::loadFromMarkup(R"(<Window chrome="system" icon="app.bmp"><StackPanel /></Window>)");
     CHECK(!system.customChrome);
     CHECK_EQ(system.iconPath, std::string("app.bmp"));
 }

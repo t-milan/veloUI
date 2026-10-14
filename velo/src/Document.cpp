@@ -64,7 +64,7 @@ void applyCommonAttributes(Widget& widget, const MarkupNode& node) {
 
 } // namespace
 
-UIDocument UIFactory::loadFromMarkup(std::string_view markup, const Theme& theme) {
+UIDocument UIFactory::loadFromMarkup(std::string_view markup) {
     UIDocument doc;
     MarkupNode rootNode = MarkupParser::parse(markup);
 
@@ -72,7 +72,9 @@ UIDocument UIFactory::loadFromMarkup(std::string_view markup, const Theme& theme
         doc.title   = rootNode.attr("title", doc.title);
         doc.width   = parseSize(rootNode.attr("width"), doc.width);
         doc.height  = parseSize(rootNode.attr("height"), doc.height);
-        doc.bgColor = parseHexColor(rootNode.attr("bg"), theme.windowBg);
+        const SDL_Color unset = {0, 0, 0, 0};
+        const SDL_Color bg    = parseHexColor(rootNode.attr("bg"), unset);
+        if (bg.a) doc.bgColor = bg;
         doc.customChrome = rootNode.attr("chrome", "custom") != "system";
         doc.resizable    = parseBool(rootNode.attr("resizable"), true);
         doc.iconPath     = rootNode.attr("icon");
@@ -86,14 +88,14 @@ UIDocument UIFactory::loadFromMarkup(std::string_view markup, const Theme& theme
             if (child.tag == "Menu") {
                 if (!doc.menu) doc.menu = buildMenu(child, doc);
             } else if (!doc.root) {
-                doc.root = buildWidget(child, doc, theme);
+                doc.root = buildWidget(child, doc);
             }
         }
     }
     return doc;
 }
 
-std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocument& doc, const Theme& theme) {
+std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocument& doc) {
     std::unique_ptr<Widget> widget;
 
     if (node.tag == "StackPanel") {
@@ -114,8 +116,16 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
         grid->columnSpacing = parseInt(node.attr("columnspacing"), spacing);
         widget              = std::move(grid);
     } else if (node.tag == "Label") {
-        SDL_Color col = parseHexColor(node.attr("color"), theme.textPrimary);
-        widget        = std::make_unique<Label>(node.attr("text"), col);
+        // "primary" (default) or "secondary" follow the theme; #RRGGBB is fixed
+        const std::string color = node.attr("color");
+        const SDL_Color fixed   = parseHexColor(color, {0, 0, 0, 0});
+        if (fixed.a) {
+            widget = std::make_unique<Label>(node.attr("text"), fixed);
+        } else {
+            const bool secondary = toLower(color) == "secondary";
+            widget = std::make_unique<Label>(node.attr("text"),
+                                             secondary ? Label::Tone::Secondary : Label::Tone::Primary);
+        }
     } else if (node.tag == "Button") {
         auto button       = std::make_unique<Button>(node.attr("text"), 150, 38); // Default size; attributes override
         button->isDefault = parseBool(node.attr("default"), false);
@@ -133,7 +143,7 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
     registerId(*widget, node, doc);
 
     for (const auto& childNode : node.children) {
-        widget->addChild(buildWidget(childNode, doc, theme));
+        widget->addChild(buildWidget(childNode, doc));
     }
     return widget;
 }

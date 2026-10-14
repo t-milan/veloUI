@@ -4,6 +4,7 @@
 #include "velo/Window.h"
 
 #include <memory>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -24,8 +25,10 @@ namespace velo {
 class Application {
 public:
     // A null fontPath uses defaultFontPath(). A font that can't be loaded is
-    // reported on stderr; the UI then runs without text.
-    explicit Application(const char* fontPath = nullptr, const Theme& theme = Theme{});
+    // reported on stderr; the UI then runs without text. Without a theme, the
+    // application follows the OS: Theme::dark() in dark mode, Theme::light()
+    // otherwise, switching while it runs (see followSystemTheme()).
+    explicit Application(const char* fontPath = nullptr, std::optional<Theme> theme = std::nullopt);
     Application(const Application&)            = delete;
     Application& operator=(const Application&) = delete;
     ~Application();
@@ -51,6 +54,14 @@ public:
 
     const Theme& theme() const { return theme_; }
 
+    // Restyles every window, now and later, and stops following the OS
+    void setTheme(const Theme& theme);
+
+    // Uses Theme::system() and switches between dark and light whenever the OS
+    // does. This is the default unless a theme was passed to the constructor.
+    void followSystemTheme();
+    bool followsSystemTheme() const { return followSystemTheme_; }
+
     // A system TTF font that exists on a stock install of the current platform
     static const char* defaultFontPath();
 
@@ -67,6 +78,7 @@ private:
     Window& addWindow(UIDocument document, Window* parent);
     Window* findWindow(SDL_WindowID id) const; // Also finds a window by its dropdown popup
     Uint64 nextTick() const;                   // The earliest tick due in any window; 0 if none
+    void applyTheme(const Theme& theme);       // To theme_ and every open window
     void handleEvent(const SDL_Event& event);
     void windowClosed(Window& window);         // Quits after the last top-level window
     void destroyClosedWindows();
@@ -74,8 +86,9 @@ private:
     static bool SDLCALL liveResizeWatch(void* data, SDL_Event* event);
 
     Theme theme_;
-    TTF_Font* font_        = nullptr;
-    TTF_Font* captionFont_ = nullptr; // Smaller font for window chrome and menus
+    bool followSystemTheme_ = true;    // Theme::system(), switching along with the OS
+    TTF_Font* font_         = nullptr;
+    TTF_Font* captionFont_  = nullptr; // Smaller font for window chrome and menus
     std::vector<std::unique_ptr<Window>> windows_;
     bool quitting_ = false;
 };

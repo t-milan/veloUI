@@ -72,6 +72,16 @@ void styleBorderlessWindow(SDL_Window* window) {
     DwmSetWindowAttribute(hwnd, kCornerPreference, &kRound, sizeof(kRound));
 }
 
+void setDarkFrame(SDL_Window* window, bool dark) {
+    auto hwnd = static_cast<HWND>(
+        SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
+    if (!hwnd) return;
+    // DWMWA_USE_IMMERSIVE_DARK_MODE; Windows before 10 20H1 rejects it
+    const DWORD kImmersiveDarkMode = 20;
+    const BOOL value               = dark ? TRUE : FALSE;
+    DwmSetWindowAttribute(hwnd, kImmersiveDarkMode, &value, sizeof(value));
+}
+
 void styleDropdownPopup(SDL_Window* popup) {
     auto hwnd = static_cast<HWND>(
         SDL_GetPointerProperty(SDL_GetWindowProperties(popup), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
@@ -87,6 +97,7 @@ void styleDropdownPopup(SDL_Window* popup) {
 
 void installBorderlessMaximizeFix(SDL_Window*) {}
 void styleBorderlessWindow(SDL_Window*) {}
+void setDarkFrame(SDL_Window*, bool) {}
 void styleDropdownPopup(SDL_Window*) {}
 
 #endif

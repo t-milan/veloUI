@@ -31,6 +31,14 @@ void drawRect(SDL_Renderer* renderer, const SDL_Rect& rect);
 void drawLine(SDL_Renderer* renderer, int x1, int y1, int x2, int y2);
 void drawTexture(SDL_Renderer* renderer, SDL_Texture* texture, const SDL_Rect& dst);
 
+// A rectangle with antialiased corners of radius (clamped to half its size)
+void fillRoundedRect(SDL_Renderer* renderer, const SDL_Rect& rect, int radius, SDL_Color color);
+
+// fillRoundedRect with a border of borderWidth. fill must be opaque; the border
+// may be translucent over it.
+void fillRoundedRectWithBorder(SDL_Renderer* renderer, const SDL_Rect& rect, int radius, SDL_Color fill,
+                               SDL_Color border, int borderWidth = 1);
+
 // The pixel containing a float mouse coordinate (-0.5 is outside, not pixel 0)
 inline int toPixel(float coordinate) { return static_cast<int>(SDL_floorf(coordinate)); }
 

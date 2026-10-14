@@ -31,18 +31,18 @@ int main(int argc, char* argv[]) {
                 </MenuItem>
             </Menu>
             <Grid rows="auto,*,auto,auto" padding="24" spacing="16">
-                <Label text="System Summary" color="#F4F4F5" halign="center" />
+                <Label text="System Summary" halign="center" />
 
                 <Grid row="1" columns="auto,*" rows="auto,auto,auto" columnspacing="24" rowspacing="6">
-                    <Label text="Processor" color="#A1A1AA" />
+                    <Label text="Processor" color="secondary" />
                     <Label text="Core 2 Duo E8400" column="1" halign="right" />
-                    <Label text="Memory" color="#A1A1AA" row="1" />
+                    <Label text="Memory" color="secondary" row="1" />
                     <Label text="4 GB DDR2" row="1" column="1" halign="right" />
-                    <Label text="Graphics" color="#A1A1AA" row="2" />
+                    <Label text="Graphics" color="secondary" row="2" />
                     <Label text="GeForce 9600 GT" row="2" column="1" halign="right" />
                 </Grid>
 
-                <Label id="lblStatus" row="2" text="Not refreshed yet" color="#A1A1AA" halign="center" />
+                <Label id="lblStatus" row="2" text="Not refreshed yet" color="secondary" halign="center" />
 
                 <StackPanel row="3" orientation="horizontal" padding="0" spacing="12" halign="center">
                     <Button id="btnRefresh" text="Refresh" width="120" height="36" default="true" />
@@ -89,7 +89,7 @@ int main(int argc, char* argv[]) {
         velo::Window& dialog = window.openDialog(R"xaml(
             <Window title="Rename Window" width="auto" height="auto" resizable="false">
                 <StackPanel padding="20" spacing="12" minwidth="340">
-                    <Label text="Window title" color="#A1A1AA" />
+                    <Label text="Window title" color="secondary" />
                     <TextBox id="txtTitle" placeholder="Enter a title" />
                     <StackPanel orientation="horizontal" padding="0" spacing="8" halign="right">
                         <Button id="btnRename" text="Rename" width="96" height="32" default="true" />

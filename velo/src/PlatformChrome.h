@@ -21,6 +21,11 @@ void styleBorderlessWindow(SDL_Window* window);
 // monitor's work area. No-op on platforms other than Windows.
 void installBorderlessMaximizeFix(SDL_Window* window);
 
+// Asks Windows 10/11 for a dark or light window frame: the border and shadow
+// of borderless windows, and the system title bar with chrome="system".
+// No-op elsewhere.
+void setDarkFrame(SDL_Window* window, bool dark);
+
 // Gives a dropdown popup window the system's menu look where available: small
 // rounded corners and a drop shadow on Windows 11. No-op elsewhere.
 void styleDropdownPopup(SDL_Window* popup);

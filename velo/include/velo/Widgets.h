@@ -26,15 +26,24 @@ protected:
 
 // --- Label Widget ---
 // Sizes to its text (at least kMinHeight tall); the text is vertically centered.
+// Its color is a theme color (the theme's textPrimary or textSecondary, so it
+// follows theme changes) or a fixed one.
 class Label : public Widget {
 public:
     static constexpr int kMinHeight = 26;
 
-    Label(std::string txt, SDL_Color col);
+    enum class Tone { Primary, Secondary };
+
+    explicit Label(std::string txt, Tone tone = Tone::Primary);
+    Label(std::string txt, SDL_Color fixedColor);
 
     // Call Window::markDirty() afterwards: a new text can change the label's size
     void setText(const std::string& newText) { text = newText; }
     const std::string& getText() const { return text; }
+
+    void setTone(Tone newTone) { tone = newTone; fixed = false; }
+    void setColor(SDL_Color newColor) { color = newColor; fixed = true; }
+    SDL_Color colorIn(const Theme& theme) const; // The color it draws with
 
     void render(RenderContext& ctx) override;
 
@@ -43,7 +52,9 @@ protected:
 
 private:
     std::string text;
-    SDL_Color color;
+    Tone tone       = Tone::Primary;
+    SDL_Color color = {0, 0, 0, 255}; // Only if fixed
+    bool fixed      = false;
     CachedText cache;
     TextMeasureCache measured;
 };

@@ -6,6 +6,7 @@
 #include "velo/Widget.h"
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -26,7 +27,7 @@ struct UIDocument {
     std::string title = "VeloUI Application";
     int width         = 420; // Content size; 0 (width="auto") sizes the window to its content
     int height        = 250;
-    SDL_Color bgColor = {24, 24, 27, 255};
+    std::optional<SDL_Color> bgColor; // bg="#RRGGBB"; unset uses the theme's windowBg
     bool customChrome = true; // chrome="custom" (default) or "system"
     bool resizable    = true; // resizable="false": fixed size, no maximize button
     std::string iconPath;     // icon="file.bmp"; empty uses the built-in icon
@@ -45,10 +46,12 @@ struct UIDocument {
 
 class UIFactory {
 public:
-    static UIDocument loadFromMarkup(std::string_view markup, const Theme& theme);
+    // Colors the markup leaves out (the window background, label colors) come
+    // from the theme of the window that shows the document, when drawing
+    static UIDocument loadFromMarkup(std::string_view markup);
 
 private:
-    static std::unique_ptr<Widget> buildWidget(const MarkupNode& node, UIDocument& doc, const Theme& theme);
+    static std::unique_ptr<Widget> buildWidget(const MarkupNode& node, UIDocument& doc);
     static std::unique_ptr<MenuBar> buildMenu(const MarkupNode& node, UIDocument& doc);
     static std::unique_ptr<MenuItem> buildMenuItem(const MarkupNode& node, UIDocument& doc, bool topLevel);
 };

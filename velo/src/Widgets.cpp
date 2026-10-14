@@ -39,7 +39,14 @@ void StackPanel::layout(const SDL_Rect& rect) {
 }
 
 // --- Label ---
-Label::Label(std::string txt, SDL_Color col) : text(std::move(txt)), color(col) {}
+Label::Label(std::string txt, Tone tone) : text(std::move(txt)), tone(tone) {}
+
+Label::Label(std::string txt, SDL_Color fixedColor) : text(std::move(txt)), color(fixedColor), fixed(true) {}
+
+SDL_Color Label::colorIn(const Theme& theme) const {
+    if (fixed) return color;
+    return tone == Tone::Secondary ? theme.textSecondary : theme.textPrimary;
+}
 
 SDL_Point Label::measureContent(const LayoutContext& ctx) {
     SDL_Point size = measured.measure(ctx, text);
@@ -47,7 +54,7 @@ SDL_Point Label::measureContent(const LayoutContext& ctx) {
 }
 
 void Label::render(RenderContext& ctx) {
-    cache.update(ctx, text, color);
+    cache.update(ctx, text, colorIn(ctx.theme));
     if (cache.texture) {
         SDL_Rect dst = {bounds.x, bounds.y + (bounds.h - cache.height) / 2, cache.width, cache.height};
         drawTexture(ctx.renderer, cache.texture, dst);
@@ -119,33 +126,32 @@ void Button::focusChanged(bool focused) {
 }
 
 void Button::render(RenderContext& ctx) {
-    const bool down = isPressed();
-    SDL_Color bg = down ? ctx.theme.btnActive
-                 : (hovered ? ctx.theme.btnHover : ctx.theme.btnNormal);
+    const Theme& theme = ctx.theme;
+    const bool down    = isPressed();
+    SDL_Color bg;
+    if (isDefault) {
+        bg = down ? theme.accentActive : (hovered ? theme.accentHover : theme.accentNormal);
+    } else {
+        bg = down ? theme.btnActive : (hovered ? theme.btnHover : theme.btnNormal);
+    }
 
     // Subtle 1px press offset for snappy tactile feedback
     int yOffset = down ? 1 : 0;
     SDL_Rect body = {bounds.x, bounds.y + yOffset, bounds.w, bounds.h};
+    const int radius = theme.cornerRadius;
 
-    // Fill button body
-    SDL_SetRenderDrawColor(ctx.renderer, bg.r, bg.g, bg.b, bg.a);
-    fillRect(ctx.renderer, body);
-
-    // Crisp 1px border highlight; 2px and stronger on the default button
-    const SDL_Color& border = isDefault ? ctx.theme.defaultBorder : ctx.theme.btnBorder;
-    SDL_SetRenderDrawColor(ctx.renderer, border.r, border.g, border.b, border.a);
-    drawRect(ctx.renderer, body);
-    if (isDefault) drawRect(ctx.renderer, {body.x + 1, body.y + 1, body.w - 2, body.h - 2});
+    // Body with a crisp 1px border highlight; 2px and stronger on the default button
+    const SDL_Color& border = isDefault ? theme.defaultBorder : theme.btnBorder;
+    fillRoundedRectWithBorder(ctx.renderer, body, radius, bg, border, isDefault ? 2 : 1);
 
     // Focus ring inside the body, clear of the default border and of neighbouring widgets
     if (isFocused() && ctx.focusVisible) {
-        const SDL_Color& ring = ctx.theme.focusRing;
-        SDL_SetRenderDrawColor(ctx.renderer, ring.r, ring.g, ring.b, ring.a);
-        drawRect(ctx.renderer, {body.x + 3, body.y + 3, body.w - 6, body.h - 6});
+        fillRoundedRectWithBorder(ctx.renderer, {body.x + 3, body.y + 3, body.w - 6, body.h - 6},
+                                  std::max(radius - 3, 0), bg, theme.focusRing);
     }
 
     // Centered cached label
-    cache.update(ctx, text, ctx.theme.textPrimary);
+    cache.update(ctx, text, isDefault ? theme.accentText : theme.btnText);
     if (cache.texture) {
         SDL_Rect txtRect = {
             body.x + (body.w - cache.width) / 2,

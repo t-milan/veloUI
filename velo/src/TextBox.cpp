@@ -446,10 +446,8 @@ void TextBox::render(RenderContext& ctx) {
     SDL_Renderer* renderer = ctx.renderer;
     const bool focused     = isFocused();
 
-    setDrawColor(renderer, theme.inputBg);
-    fillRect(renderer, bounds);
-    setDrawColor(renderer, focused ? theme.inputBorderFocus : theme.inputBorder);
-    drawRect(renderer, bounds);
+    fillRoundedRectWithBorder(renderer, bounds, theme.cornerRadius, theme.inputBg,
+                              focused ? theme.inputBorderFocus : theme.inputBorder);
 
     const SDL_Rect view = {bounds.x + kPaddingX, bounds.y + 1, std::max(bounds.w - kPaddingX * 2, 0),
                            std::max(bounds.h - 2, 0)};

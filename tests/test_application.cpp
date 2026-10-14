@@ -207,3 +207,59 @@ TEST_CASE(message_box_reports_the_chosen_button) {
     }
     CHECK(!window.hasDialog());
 }
+
+namespace {
+
+bool sameColor(SDL_Color a, SDL_Color b) { return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a; }
+
+} // namespace
+
+TEST_CASE(app_follows_the_system_theme_by_default) {
+    AppFixture f; // The dummy video driver can't tell dark mode: light
+    CHECK(f.app.followsSystemTheme());
+    CHECK(sameColor(f.app.theme().windowBg, velo::Theme::light().windowBg));
+}
+
+TEST_CASE(app_uses_a_given_theme_and_stops_following_the_system) {
+    OffscreenVideo video;
+    Application app(nullptr, velo::Theme::nord());
+    CHECK(!app.followsSystemTheme());
+    CHECK(sameColor(app.theme().windowBg, velo::Theme::nord().windowBg));
+
+    // A theme change is ignored while a theme is set explicitly
+    SDL_Event changed{};
+    changed.type = SDL_EVENT_SYSTEM_THEME_CHANGED;
+    SDL_PushEvent(&changed);
+    app.processEvents();
+    CHECK(sameColor(app.theme().windowBg, velo::Theme::nord().windowBg));
+}
+
+TEST_CASE(app_set_theme_restyles_open_and_new_windows) {
+    AppFixture f;
+    Window& window = f.app.createWindow(kMarkup);
+    f.app.setTheme(velo::Theme::dark());
+    CHECK(!f.app.followsSystemTheme());
+    CHECK(sameColor(window.theme().windowBg, velo::Theme::dark().windowBg));
+    CHECK(window.theme().isDark);
+
+    Window& dialog = window.openDialog(kDialog);
+    CHECK(sameColor(dialog.theme().accentNormal, velo::Theme::dark().accentNormal));
+
+    f.app.followSystemTheme();
+    CHECK(f.app.followsSystemTheme());
+    CHECK(sameColor(window.theme().windowBg, velo::Theme::light().windowBg));
+    CHECK(sameColor(dialog.theme().windowBg, velo::Theme::light().windowBg));
+}
+
+TEST_CASE(built_in_themes_differ_where_they_should) {
+    const velo::Theme light = velo::Theme::light(), dark = velo::Theme::dark();
+    const velo::Theme classic = velo::Theme::classic(), nord = velo::Theme::nord();
+    CHECK(!light.isDark);
+    CHECK(dark.isDark && classic.isDark && nord.isDark);
+    CHECK(sameColor(light.windowBg, velo::Theme{}.windowBg));
+    CHECK_EQ(classic.cornerRadius, 0);
+    CHECK(light.cornerRadius > 0 && dark.cornerRadius > 0 && nord.cornerRadius > 0);
+    // Classic's default button looks like the others apart from its border
+    CHECK(sameColor(classic.accentNormal, classic.btnNormal));
+    CHECK(!sameColor(light.accentNormal, light.btnNormal));
+}
