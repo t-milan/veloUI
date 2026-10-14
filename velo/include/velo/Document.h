@@ -17,17 +17,20 @@ namespace velo {
 // ============================================================================
 // Hardware: GPU renderer (Direct3D on Windows) with vsync, falling back to
 // software if unavailable. Software: SDL's CPU renderer; starts faster and uses
-// far less memory, but repaints cost more as the window grows.
-enum class RenderBackend { Hardware, Software };
+// far less memory, but repaints cost more as the window grows. Default is
+// Hardware for top-level windows and Software for dialogs, which are small and
+// should open instantly.
+enum class RenderBackend { Default, Hardware, Software };
 
 struct UIDocument {
     std::string title = "VeloUI Application";
-    int width         = 420;
+    int width         = 420; // Content size; 0 (width="auto") sizes the window to its content
     int height        = 250;
     SDL_Color bgColor = {24, 24, 27, 255};
     bool customChrome = true; // chrome="custom" (default) or "system"
+    bool resizable    = true; // resizable="false": fixed size, no maximize button
     std::string iconPath;     // icon="file.bmp"; empty uses the built-in icon
-    RenderBackend renderer = RenderBackend::Hardware; // renderer="hardware" or "software"
+    RenderBackend renderer = RenderBackend::Default; // renderer="hardware" or "software"
 
     std::unique_ptr<Widget> root;
     std::unique_ptr<MenuBar> menu; // From a <Menu> element; null if the window has none

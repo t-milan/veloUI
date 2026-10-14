@@ -27,6 +27,7 @@ struct Theme {
     SDL_Color captionPressed    = {255, 255, 255, 14};  // Fainter overlay while pressed
     SDL_Color closeHover        = {196, 43, 28, 255};   // #C42B1C (Windows 11 close button)
     SDL_Color closePressed      = {179, 41, 28, 255};   // Close button at 90% over the dark background
+    SDL_Color dialogBorder      = {63, 63, 70, 255};    // #3F3F46 (Zinc 700): sets dialogs apart from their parent
 
     // Menu bar and dropdown menus
     SDL_Color menuBarBg        = {0, 0, 0, 0};         // Transparent: inherits the window background

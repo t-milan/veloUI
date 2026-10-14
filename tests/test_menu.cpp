@@ -270,7 +270,7 @@ TEST_CASE(menu_dropdown_renders_at_given_origin) {
     ctx.renderer = renderer;
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
 
-    // As App does for a popup window: no in-window drawing, the dropdown's own top-left at (0, 0)
+    // As Window does for a popup window: no in-window drawing, the dropdown's own top-left at (0, 0)
     f.bar.dropdownInWindow = false;
     f.bar.renderDropdown(ctx, {4, 60});
     SDL_FlushRenderer(renderer);

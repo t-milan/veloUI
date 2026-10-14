@@ -36,7 +36,7 @@ Shortcut parseShortcut(std::string_view text);
 // --- MenuItem: a top-level menu (File, Help) or a command inside one ---
 // The header marks its access key with an underscore, as in "_File" or "E_xit";
 // "__" is a literal underscore. After changing an item from code, call
-// App::markDirty().
+// Window::markDirty().
 class MenuItem : public Widget {
 public:
     std::function<void()> onClick;
@@ -104,13 +104,13 @@ private:
 //    menu is keyboard driven. Right Alt is left alone, as it is AltGr on many
 //    keyboard layouts.
 //  - Shortcuts of enabled items work whenever no menu is open.
-// Activated items are queued and run by runPendingCommands(), which App calls
+// Activated items are queued and run by runPendingCommands(), which Window calls
 // after repainting, so a command that blocks (e.g. a modal dialog) never shows
 // above a stale dropdown.
 //
 // All geometry, including the open dropdown, is in window coordinates. By
 // default render() draws the dropdown inside the window, below the bar and
-// within its width. App instead shows it in a popup window: it clears
+// within its width. Window instead shows it in a popup window: it clears
 // dropdownInWindow, sets the monitor's work area as the dropdown area, and
 // draws the dropdown itself with renderDropdown().
 class MenuBar : public Widget {
@@ -139,6 +139,9 @@ public:
 
     // Activates the items chosen since the last call; returns true if any ran
     bool runPendingCommands();
+
+    // The enabled item whose shortcut matches the key press, if any
+    MenuItem* findShortcut(const SDL_KeyboardEvent& key) const;
 
     // Where dropdowns may appear, in window coordinates (may extend beyond the
     // window). Dropdowns stay inside it, shifted left at its right edge, and open
@@ -177,7 +180,6 @@ private:
     int menuAt(int x, int y) const;
     int itemAt(int x, int y) const;
     int menuWithAccessKey(char key) const;
-    MenuItem* findShortcut(const SDL_KeyboardEvent& key) const;
     MenuItem* openMenu() const { return isOpen() ? menus_[openIndex_].get() : nullptr; }
     void placeDropdowns(); // Positions every dropdown and its items for the bar and area
 

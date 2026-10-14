@@ -54,11 +54,24 @@ TEST_CASE(get_by_id_is_type_checked) {
 TEST_CASE(window_renderer_attribute) {
     using velo::RenderBackend;
     auto parse = [](const char* markup) { return UIFactory::loadFromMarkup(markup, velo::Theme{}).renderer; };
-    CHECK(parse(R"(<Window><StackPanel /></Window>)") == RenderBackend::Hardware);
+    CHECK(parse(R"(<Window><StackPanel /></Window>)") == RenderBackend::Default);
     CHECK(parse(R"(<Window renderer="software"><StackPanel /></Window>)") == RenderBackend::Software);
     CHECK(parse(R"(<Window renderer="Software"><StackPanel /></Window>)") == RenderBackend::Software);
     CHECK(parse(R"(<Window renderer="hardware"><StackPanel /></Window>)") == RenderBackend::Hardware);
-    CHECK(parse(R"(<Window renderer="bogus"><StackPanel /></Window>)") == RenderBackend::Hardware);
+    CHECK(parse(R"(<Window renderer="bogus"><StackPanel /></Window>)") == RenderBackend::Default);
+}
+
+TEST_CASE(window_size_auto_and_resizable_attributes) {
+    velo::Theme theme;
+    auto defaults = UIFactory::loadFromMarkup(R"(<Window><StackPanel /></Window>)", theme);
+    CHECK_EQ(defaults.width, 420);
+    CHECK_EQ(defaults.height, 250);
+    CHECK(defaults.resizable);
+
+    auto fitted = UIFactory::loadFromMarkup(R"(<Window width="auto" height="Auto" resizable="false"><StackPanel /></Window>)", theme);
+    CHECK_EQ(fitted.width, 0); // Sized to the content when the window is created
+    CHECK_EQ(fitted.height, 0);
+    CHECK(!fitted.resizable);
 }
 
 TEST_CASE(non_window_root_yields_empty_document) {

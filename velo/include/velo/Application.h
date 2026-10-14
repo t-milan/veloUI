@@ -1,0 +1,81 @@
+#pragma once
+
+#include "velo/Theme.h"
+#include "velo/Window.h"
+
+#include <memory>
+#include <string_view>
+#include <vector>
+
+namespace velo {
+
+// ============================================================================
+// APPLICATION (SDL Lifetime, Shared Fonts + Demand-Driven Event Loop)
+// ============================================================================
+// One per process. The constructor initializes SDL and opens the fonts, and
+// throws std::runtime_error if SDL can't start. Windows are created with
+// createWindow() and live until they close; run() returns when the last
+// top-level window has closed or quit() was called.
+//
+//   velo::Application app;
+//   velo::Window& window = app.createWindow(markup);
+//   window.getById<velo::Button>("ok")->onClick = [&] { window.close(); };
+//   return app.run();
+class Application {
+public:
+    // A null fontPath uses defaultFontPath(). A font that can't be loaded is
+    // reported on stderr; the UI then runs without text.
+    explicit Application(const char* fontPath = nullptr, const Theme& theme = Theme{});
+    Application(const Application&)            = delete;
+    Application& operator=(const Application&) = delete;
+    ~Application();
+
+    // Creates, paints and shows a top-level window. Throws std::runtime_error
+    // if the window can't be created.
+    Window& createWindow(std::string_view markup);
+    Window& createWindow(UIDocument document);
+
+    // Runs the event loop, sleeping at 0% CPU until input or a window event
+    // arrives. Returns the process exit code.
+    int run();
+
+    // Handles all queued events, runs menu commands and repaints what changed,
+    // without waiting. Returns false once the application should quit. run() is
+    // this in a loop; call it directly to drive VeloUI from another loop (or tests).
+    bool processEvents();
+
+    // Makes run() return after the current events, closing all windows
+    void quit();
+    bool quitRequested() const { return quitting_; }
+
+    const Theme& theme() const { return theme_; }
+
+    // A system TTF font that exists on a stock install of the current platform
+    static const char* defaultFontPath();
+
+    // The GPU renderer for renderer="hardware", without vsync; null if none can
+    // be created. SDL_RENDER_DRIVER, if set, picks the driver. Otherwise Windows
+    // uses Direct3D 9, which creates as fast as SDL's default Direct3D 11 but
+    // needs ~20 MB less memory, falling back to SDL's choice elsewhere and if
+    // Direct3D 9 is unavailable.
+    static SDL_Renderer* createGpuRenderer(SDL_Window* window);
+
+private:
+    friend class Window;
+
+    Window& addWindow(UIDocument document, Window* parent);
+    Window* findWindow(SDL_WindowID id) const; // Also finds a window by its dropdown popup
+    void handleEvent(const SDL_Event& event);
+    void windowClosed(Window& window);         // Quits after the last top-level window
+    void destroyClosedWindows();
+
+    static bool SDLCALL liveResizeWatch(void* data, SDL_Event* event);
+
+    Theme theme_;
+    TTF_Font* font_        = nullptr;
+    TTF_Font* captionFont_ = nullptr; // Smaller font for window chrome and menus
+    std::vector<std::unique_ptr<Window>> windows_;
+    bool quitting_ = false;
+};
+
+} // namespace velo

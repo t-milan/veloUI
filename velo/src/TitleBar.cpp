@@ -53,7 +53,7 @@ void CaptionButton::drawGlyph(SDL_Renderer* renderer, int cx, int cy) const {
 }
 
 // --- TitleBar ---
-TitleBar::TitleBar(std::string title) : title_(std::move(title)) {
+TitleBar::TitleBar(std::string title, bool minimizeButton, bool maximizeButton) : title_(std::move(title)) {
     auto makeButton = [this](CaptionButton::Kind kind, std::function<void()> TitleBar::*action) {
         auto button     = std::make_unique<CaptionButton>(kind, kButtonWidth, kHeight);
         button->onClick = [this, action]() {
@@ -63,9 +63,9 @@ TitleBar::TitleBar(std::string title) : title_(std::move(title)) {
         addChild(std::move(button));
         return raw;
     };
-    minimize_ = makeButton(CaptionButton::Kind::Minimize, &TitleBar::onMinimize);
-    maximize_ = makeButton(CaptionButton::Kind::Maximize, &TitleBar::onToggleMaximize);
-    close_    = makeButton(CaptionButton::Kind::Close, &TitleBar::onClose);
+    if (minimizeButton) minimize_ = makeButton(CaptionButton::Kind::Minimize, &TitleBar::onMinimize);
+    if (maximizeButton) maximize_ = makeButton(CaptionButton::Kind::Maximize, &TitleBar::onToggleMaximize);
+    close_ = makeButton(CaptionButton::Kind::Close, &TitleBar::onClose);
     bounds.h  = kHeight;
 }
 
@@ -81,21 +81,39 @@ void TitleBar::setIcon(SDL_Surface* icon) {
     iconSurface_ = icon;
 }
 
+std::vector<CaptionButton*> TitleBar::buttons() const {
+    std::vector<CaptionButton*> result;
+    for (CaptionButton* button : {close_, maximize_, minimize_}) {
+        if (button) result.push_back(button);
+    }
+    return result;
+}
+
+int TitleBar::buttonsLeft() const {
+    return bounds.x + bounds.w - static_cast<int>(buttons().size()) * kButtonWidth;
+}
+
 void TitleBar::setMaximized(bool maximized) {
     maximized_ = maximized;
-    maximize_->setMaximized(maximized);
+    if (maximize_) maximize_->setMaximized(maximized);
 }
 
 void TitleBar::setActive(bool active) {
     active_ = active;
-    for (CaptionButton* button : {minimize_, maximize_, close_}) {
+    for (CaptionButton* button : buttons()) {
         button->setActive(active);
     }
 }
 
 bool TitleBar::isDragArea(int x, int y) const {
-    return x >= bounds.x && x < minimize_->bounds.x &&
+    return x >= bounds.x && x < buttonsLeft() &&
            y >= bounds.y && y < bounds.y + bounds.h;
+}
+
+int TitleBar::minimumWidth(const LayoutContext& ctx) const {
+    const int icon  = iconSurface_ ? kIconSize + 10 : 0;
+    const int title = ctx.textSize(title_, ctx.chromeFont()).x;
+    return 12 + icon + title + 8 + static_cast<int>(buttons().size()) * kButtonWidth;
 }
 
 void TitleBar::layout(const SDL_Rect& available) {
@@ -103,7 +121,7 @@ void TitleBar::layout(const SDL_Rect& available) {
 
     // Caption buttons are right-aligned: [minimize][maximize][close]
     int x = bounds.x + bounds.w;
-    for (CaptionButton* button : {close_, maximize_, minimize_}) {
+    for (CaptionButton* button : buttons()) {
         x -= kButtonWidth;
         button->layout({x, bounds.y, kButtonWidth, kHeight});
     }
@@ -130,7 +148,7 @@ void TitleBar::render(RenderContext& ctx) {
     // Title, clipped so it never runs under the caption buttons
     SDL_Color color = active_ ? ctx.theme.titleText : ctx.theme.titleTextInactive;
     titleCache_.update(ctx, title_, color, ctx.captionFont);
-    SDL_Rect clip = {x, bounds.y, minimize_->bounds.x - 8 - x, kHeight};
+    SDL_Rect clip = {x, bounds.y, buttonsLeft() - 8 - x, kHeight};
     if (titleCache_.texture && clip.w > 0) {
         SDL_Rect dst = {x, bounds.y + (kHeight - titleCache_.height) / 2, titleCache_.width, titleCache_.height};
         SDL_SetRenderClipRect(ctx.renderer, &clip);

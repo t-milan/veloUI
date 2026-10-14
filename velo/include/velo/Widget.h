@@ -84,6 +84,8 @@ public:
 
     int width     = 0; // Explicit size; 0 sizes the widget to its content
     int height    = 0;
+    int minWidth  = 0; // Lower bound for the desired size, explicit or content
+    int minHeight = 0;
     Align hAlign  = Align::Stretch;
     Align vAlign  = Align::Stretch;
     GridCell cell;

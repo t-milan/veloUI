@@ -1,14 +1,16 @@
 add_library(velo STATIC
-    src/App.cpp
+    src/Application.cpp
     src/Document.cpp
     src/Grid.cpp
     src/Icon.cpp
     src/Markup.cpp
     src/Menu.cpp
+    src/MessageBox.cpp
     src/PlatformChrome.cpp
     src/TitleBar.cpp
     src/Widget.cpp
     src/Widgets.cpp
+    src/Window.cpp
 )
 add_library(velo::velo ALIAS velo)
 

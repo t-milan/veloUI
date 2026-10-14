@@ -32,7 +32,7 @@ public:
 
     Label(std::string txt, SDL_Color col);
 
-    // Call App::markDirty() afterwards: a new text can change the label's size
+    // Call Window::markDirty() afterwards: a new text can change the label's size
     void setText(const std::string& newText) { text = newText; }
     const std::string& getText() const { return text; }
 

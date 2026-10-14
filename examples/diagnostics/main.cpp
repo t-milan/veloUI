@@ -18,11 +18,13 @@ int main(int argc, char* argv[]) {
         </Window>
     )xaml";
 
+    // Font: argv[1] if given, else the platform default system TTF
+    velo::Application app(argc > 1 ? argv[1] : nullptr);
+
     // Assemble MVP triad
     DiagnosticsModel model;
-    DeclarativeDiagnosticsView view(kMainWindowMarkup);
+    DeclarativeDiagnosticsView view(app, kMainWindowMarkup);
     DiagnosticsPresenter presenter(model, view);
 
-    // Font: argv[1] if given, else the platform default system TTF
-    return view.run(argc > 1 ? argv[1] : nullptr);
+    return app.run();
 }

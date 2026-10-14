@@ -47,8 +47,10 @@ void registerId(Widget& widget, const MarkupNode& node, UIDocument& doc) {
 
 // Attributes every element supports: size, alignment and grid cell
 void applyCommonAttributes(Widget& widget, const MarkupNode& node) {
-    widget.width  = parseSize(node.attr("width"), widget.width);
-    widget.height = parseSize(node.attr("height"), widget.height);
+    widget.width     = parseSize(node.attr("width"), widget.width);
+    widget.height    = parseSize(node.attr("height"), widget.height);
+    widget.minWidth  = parseInt(node.attr("minwidth"), widget.minWidth);
+    widget.minHeight = parseInt(node.attr("minheight"), widget.minHeight);
     widget.hAlign = parseAlign(node.attr("halign"), widget.hAlign);
     widget.vAlign = parseAlign(node.attr("valign"), widget.vAlign);
 
@@ -66,13 +68,16 @@ UIDocument UIFactory::loadFromMarkup(std::string_view markup, const Theme& theme
 
     if (rootNode.tag == "Window") {
         doc.title   = rootNode.attr("title", doc.title);
-        doc.width   = parseInt(rootNode.attr("width"), doc.width);
-        doc.height  = parseInt(rootNode.attr("height"), doc.height);
+        doc.width   = parseSize(rootNode.attr("width"), doc.width);
+        doc.height  = parseSize(rootNode.attr("height"), doc.height);
         doc.bgColor = parseHexColor(rootNode.attr("bg"), theme.windowBg);
         doc.customChrome = rootNode.attr("chrome", "custom") != "system";
+        doc.resizable    = parseBool(rootNode.attr("resizable"), true);
         doc.iconPath     = rootNode.attr("icon");
-        doc.renderer     = toLower(rootNode.attr("renderer")) == "software" ? RenderBackend::Software
-                                                                            : RenderBackend::Hardware;
+        const std::string renderer = toLower(rootNode.attr("renderer"));
+        doc.renderer = renderer == "hardware"   ? RenderBackend::Hardware
+                       : renderer == "software" ? RenderBackend::Software
+                                                : RenderBackend::Default;
 
         // An optional <Menu> plus one content element, in either order
         for (const auto& child : rootNode.children) {

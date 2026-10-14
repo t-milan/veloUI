@@ -17,7 +17,7 @@ without a window.
   arrange them in slots with alignment. Layout only re-runs on resize or
   `markDirty()`, not on every hover repaint; see [Layout](#layout).
 - **Cached text.** Each `Label`/`Button` holds its rendered text as an
-  `SDL_Texture` and only re-runs `TTF_RenderUTF8_Blended` when the text or
+  `SDL_Texture` and only re-runs `TTF_RenderText_Blended` when the text or
   color changes.
 - **Zero-dependency markup parser.** A single-pass `std::string_view` parser,
   no XML library.
@@ -32,27 +32,32 @@ without a window.
 - **Menu bar.** An optional `File`/`Edit`/`Help` style menu bar with dropdowns,
   access keys, shortcuts and native keyboard and mouse behavior; see
   [Menus](#menus).
+- **Windows and dialogs.** Any number of windows, modal dialogs and message
+  boxes in VeloUI's style. Dialogs never block the event loop: results arrive
+  in callbacks; see [Windows and dialogs](#windows-and-dialogs).
 
 ## Project layout
 
 ```
 velo/                      the library (CMake target velo::velo)
   include/velo/
-    App.h                  window + event loop host, getById<T>(), markDirty()
+    Application.h          SDL lifetime, fonts and the event loop; creates windows
     Document.h             UIDocument and UIFactory (markup -> widget tree)
     Grid.h                 Grid panel and GridLength track sizes
     Icon.h                 built-in procedurally drawn app icon
     Markup.h               XAML-lite parser
     Menu.h                 MenuBar, MenuItem and keyboard Shortcut parsing
+    MessageBox.h           showMessageBox(): modal message box with buttons
     Theme.h                colors, parseHexColor, parseInt
     TitleBar.h             custom title bar, caption buttons, window hit testing
     Widget.h               Widget base class, two-pass layout, CachedText
     Widgets.h              StackPanel, Label, Button
+    Window.h               a window or dialog: getById<T>(), markDirty(), openDialog(), close()
   src/
     PlatformChrome.cpp     Windows-specific borderless window fixes
 examples/
   diagnostics/             demo app: Model, IView, View, Presenter + Presenter tests
-  layout/                  layout showcase: Grid, horizontal StackPanel, alignment, menu bar
+  layout/                  layout showcase: Grid, horizontal StackPanel, alignment, menu bar, message boxes
 bench/                     velo_bench micro-benchmarks (opt-in)
 tests/                     headless library tests
   support/check.h          tiny test harness (shared with example tests)
@@ -128,9 +133,11 @@ ctest --test-dir build --output-on-failure
   and `getById` type checks, layout (alignment, both StackPanel orientations,
   Grid track sizing, spans and placement, using a fake text measurer),
   button hover/press/click logic, the title bar (caption buttons, drag area, resize-edge hit testing),
-  the menu bar (markup, shortcut parsing, dropdown layout, mouse and keyboard navigation)
-  and the built-in icon. It uses synthetic `SDL_Event`s and never opens a
-  window.
+  the menu bar (markup, shortcut parsing, dropdown layout, mouse and keyboard navigation),
+  the built-in icon, and windows and dialogs (event routing, modality, closing
+  and quitting, message boxes, sizing to content). It uses synthetic
+  `SDL_Event`s; the window tests run SDL's offscreen "dummy" video driver, so
+  nothing appears on screen.
 - `diagnostics_tests` drives the Presenter through a fake View. It links
   neither velo nor SDL.
 
@@ -200,7 +207,7 @@ one `Menu` (see [Menus](#menus)), before or after the content.
 
 | Element      | Attributes (default)                                          |
 | ------------ | ------------------------------------------------------------- |
-| `Window`     | `title` ("VeloUI Application"), `width` (420), `height` (250), `bg` (`#18181B`), `chrome` (`custom`), `icon` (built-in), `renderer` (`hardware`) |
+| `Window`     | `title` ("VeloUI Application"), `width` (420), `height` (250), `bg` (`#18181B`), `chrome` (`custom`), `resizable` (`true`), `icon` (built-in), `renderer` (`hardware` for windows, `software` for dialogs) |
 | `StackPanel` | `orientation` (`vertical` or `horizontal`), `padding` (24), `spacing` (14) |
 | `Grid`       | `rows` (`*`), `columns` (`*`), `padding` (0), `spacing` (0), `rowspacing`, `columnspacing` (both default to `spacing`) |
 | `Label`      | `text`, `color` (`#F4F4F5`). Sizes to its text, at least 26 px tall. |
@@ -215,6 +222,7 @@ Every element (except `Window`) also accepts:
 | -------------------- | ------------------------------------------------------ |
 | `id`                 | Registers the widget for lookup with `getById<T>()`    |
 | `width`, `height`    | Explicit size in pixels; `auto` sizes to content       |
+| `minwidth`, `minheight` | Lower bound for the size, explicit or content       |
 | `halign`             | `left`, `center` (or `centre`), `right`, `stretch` (default) |
 | `valign`             | `top`, `center` (or `centre`), `bottom`, `stretch` (default) |
 | `row`, `column`      | Cell inside a `Grid` parent (0-based, default 0)       |
@@ -223,7 +231,9 @@ Every element (except `Window`) also accepts:
 Enum values such as `orientation`, `halign` and `auto` are case-insensitive.
 
 `width` and `height` are the content size: with custom chrome the window is
-32 px taller to fit the title bar. `chrome="system"` uses the operating
+32 px taller to fit the title bar. `auto` sizes the window to its content,
+but never narrower than the title bar and menu bar need. `resizable="false"`
+gives a fixed-size window without a maximize button. `chrome="system"` uses the operating
 system's title bar instead. `icon` takes a path to a `.bmp` file, used for the
 title bar, taskbar and Alt+Tab; without it VeloUI draws a default icon.
 `renderer="software"` uses SDL's CPU renderer instead of the GPU (see
@@ -236,13 +246,14 @@ supported. Unknown elements become plain containers.
 ## Using the library
 
 ```cpp
-#include <velo/App.h>
+#include <velo/Application.h>
 #include <velo/Widgets.h>
 
 #include <SDL3/SDL_main.h> // Entry point: WinMain on Windows
 
 int main(int argc, char* argv[]) {
-    velo::App app(R"xaml(
+    velo::Application app(argc > 1 ? argv[1] : nullptr); // Font; null for the system default
+    velo::Window& window = app.createWindow(R"xaml(
         <Window title="Hello" width="300" height="140">
             <StackPanel padding="20" spacing="12">
                 <Label id="msg" text="Not clicked yet" />
@@ -251,14 +262,14 @@ int main(int argc, char* argv[]) {
         </Window>
     )xaml");
 
-    auto* msg = app.getById<velo::Label>("msg");
-    auto* btn = app.getById<velo::Button>("btn");
+    auto* msg = window.getById<velo::Label>("msg");
+    auto* btn = window.getById<velo::Button>("btn");
     btn->onClick = [&] {
         msg->setText("Clicked!");
-        app.markDirty();   // request a repaint after changing widget state
+        window.markDirty();   // request a repaint after changing widget state
     };
 
-    return app.run(argc > 1 ? argv[1] : nullptr);
+    return app.run(); // Returns once the last window has closed
 }
 ```
 
@@ -272,7 +283,8 @@ target_link_libraries(hello PRIVATE velo::velo)
 velo_copy_runtime_dlls(hello)
 ```
 
-Call `markDirty()` whenever you change widget state yourself: it re-runs layout
+`Application` initializes SDL and throws `std::runtime_error` if it can't.
+Call `Window::markDirty()` whenever you change widget state yourself: it re-runs layout
 (a new label text may change its size) and repaints. Redraws caused by input
 (hover, press) are tracked automatically. For anything beyond a toy,
 put the logic in a Presenter behind a View interface, as `examples/diagnostics`
@@ -321,8 +333,9 @@ Centering a row of buttons under a centered heading:
 </Window>
 ```
 
-Layout uses the font for text sizes, so it first runs inside `App::run()`.
-After changing a widget's text or size from code, call `App::markDirty()`; it
+Layout uses the font for text sizes, so it first runs when the window is
+created. After changing a widget's text or size from code, call
+`Window::markDirty()`; it
 re-runs layout before the next repaint. Repaints caused by input (hover,
 press) skip layout.
 
@@ -349,9 +362,9 @@ press) skip layout.
 ```
 
 ```cpp
-app.getById<velo::MenuItem>("mnuExit")->onClick = &velo::App::quit;
-app.getById<velo::MenuItem>("mnuAbout")->onClick = [&] {
-    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "About", "Editor 1.0", app.window());
+window.getById<velo::MenuItem>("mnuExit")->onClick = [&] { window.close(); };
+window.getById<velo::MenuItem>("mnuAbout")->onClick = [&] {
+    velo::showMessageBox(window, "About", "Editor 1.0");
 };
 ```
 
@@ -395,11 +408,62 @@ It behaves like a native Windows menu bar:
 - The menu closes when the window loses focus.
 
 Menu commands run after the closed menu has been repainted, so a command that
-blocks, such as a message box, never shows over a stale dropdown. Items are
+blocks (e.g. a native dialog) never shows over a stale dropdown. Items are
 `Widget`s, so `getById<velo::MenuItem>()` finds them; after changing `enabled`,
-`checked` or a header from code, call `App::markDirty()`. `App::quit()` asks
-the event loop to exit, and `App::window()` returns the `SDL_Window` (e.g. as
-a message box parent).
+`checked` or a header from code, call `Window::markDirty()`.
+
+## Windows and dialogs
+
+`Application` owns everything shared (SDL, fonts, theme, the event loop) and
+every `Window`. Each window has its own document, title bar, menu bar and
+renderer, and is painted and shown when it is created:
+
+```cpp
+velo::Application app;
+velo::Window& main = app.createWindow(mainMarkup);
+velo::Window& tools = app.createWindow(toolsMarkup); // A second top-level window
+return app.run(); // Until the last top-level window has closed, or app.quit()
+```
+
+`openDialog()` opens a modal dialog over a window and returns at once. The
+parent ignores input until the dialog closes (on Windows the system also
+disables it), and dialogs are centered on their parent, have no minimize
+button, and use the software renderer unless the markup asks otherwise, so
+they open instantly. Results come back through callbacks rather than a nested
+event loop, which keeps one predictable loop and works with SDL3's callback
+main loop on platforms that need it:
+
+```cpp
+velo::Window& dialog = window.openDialog(R"xaml(
+    <Window title="Rename" width="auto" height="auto" resizable="false">...</Window>
+)xaml");
+dialog.getById<velo::Button>("ok")->onClick = [&dialog] { /* apply */ dialog.close(); };
+dialog.onClosed = [&] { /* runs however the dialog closed */ };
+```
+
+`showMessageBox()` builds a sized-to-fit message box in VeloUI's style. Enter
+picks the first button, Esc and the close button dismiss it (-1):
+
+```cpp
+velo::showMessageBox(window, "Unsaved changes", "Save before closing?", {"Save", "Discard", "Cancel"},
+                     [&](int button) { if (button == 0) save(); if (button != 2 && button != -1) window.close(); });
+```
+
+Closing:
+
+- `onCloseRequested` runs when the user closes a window (title bar, Alt+F4,
+  taskbar); return `false` to keep it open, e.g. to ask about unsaved changes
+  first. While a dialog is open, closing its parent brings the dialog forward
+  instead.
+- `close()` closes a window without asking. Its dialogs close first, then its
+  `onClosed` runs. The `Window` stays valid until control returns to the event
+  loop, so it's safe to close a window from its own button.
+- The application quits once its last top-level window has closed.
+
+`onKeyDown` receives key presses the menu bar doesn't use, until VeloUI has
+keyboard focus. `setTitle()` renames a window. `Application::processEvents()`
+handles the queued events once, without waiting, for driving VeloUI from
+another loop or tests.
 
 ## Window chrome
 
@@ -424,13 +488,14 @@ Window management is still left to the OS, so it behaves like a native window:
 
 - Widgets: `StackPanel`, `Grid`, `Label` and `Button`. No margins, scrolling
   or text wrapping yet.
-- Keyboard input reaches only the menu bar; widgets have no keyboard focus or
-  text entry.
+- Keyboard input reaches only the menu bar and `Window::onKeyDown`; widgets
+  have no keyboard focus or text entry.
+- Message box lines don't wrap; break long messages with `\n`.
 - Menus can't nest (no submenus), and top-level menus must contain items.
   A dropdown taller than the screen doesn't scroll.
 - One font at a fixed 16 px size.
 - Changing a widget's text doesn't re-layout or repaint on its own; call
-  `App::markDirty()`.
+  `Window::markDirty()`.
 - The parser does no error reporting; malformed markup produces a partial tree.
 - Custom chrome has only been tested on Windows 11. The Windows 11 Snap
   Layouts flyout (hovering the maximize button) isn't supported.

@@ -57,7 +57,8 @@ bool Widget::handleEvent(const SDL_Event& e) {
 
 SDL_Point Widget::measure(const LayoutContext& ctx) {
     SDL_Point content = measureContent(ctx);
-    desired_          = {width > 0 ? width : content.x, height > 0 ? height : content.y};
+    desired_          = {std::max(width > 0 ? width : content.x, minWidth),
+                         std::max(height > 0 ? height : content.y, minHeight)};
     return desired_;
 }
 

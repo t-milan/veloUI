@@ -5,6 +5,7 @@ target_include_directories(velo_check INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/supp
 # Library tests: exercise markup, layout and input handling without a window
 add_executable(velo_tests
     main.cpp
+    test_application.cpp
     test_document.cpp
     test_layout.cpp
     test_markup.cpp

@@ -47,6 +47,19 @@ std::string str(const std::vector<int>& v) {
 
 // --- Alignment ---
 
+TEST_CASE(min_size_raises_desired_size) {
+    auto doc = load(R"(
+        <Window><StackPanel padding="0" spacing="0">
+            <Button id="small" text="OK" width="auto" height="auto" minwidth="88" halign="left" />
+            <Button id="large" text="A much longer caption" width="auto" minwidth="88" halign="left" />
+            <Label id="tall" text="Hi" minheight="40" halign="left" />
+        </StackPanel></Window>)");
+    layout(doc, 400, 300);
+    CHECK_EQ(rectOf(doc, "small"), std::string("0,0 88x38"));   // Text + padding is only 48 wide
+    CHECK_EQ(rectOf(doc, "large"), std::string("0,38 200x38")); // 21 chars * 8 + 32 > 88
+    CHECK_EQ(rectOf(doc, "tall"), std::string("0,76 16x40"));
+}
+
 TEST_CASE(label_halign_center_left_right_and_stretch) {
     auto doc = load(R"(
         <Window><StackPanel padding="20" spacing="0">

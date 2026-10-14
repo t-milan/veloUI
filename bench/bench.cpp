@@ -5,7 +5,7 @@
 //
 // --startup measures only the startup phases (run it once per SDL_RENDER_DRIVER
 // value to compare cold renderer creation).
-#include <velo/App.h>
+#include <velo/Application.h>
 #include <velo/Document.h>
 #include <velo/Grid.h>
 #include <velo/Icon.h>
@@ -203,8 +203,8 @@ void benchRendering(SDL_Renderer* renderer, TTF_Font* font, TTF_Font* captionFon
 }
 
 void benchStartup(const char* fontPath, bool startupOnly) {
-    std::printf("\nStartup phases (same calls as App::run, hidden window)\n");
-    SDL_SetHint("SDL_WINDOWS_DPI_AWARENESS", "unaware"); // As App::run
+    std::printf("\nStartup phases (same calls as Application and Window, hidden window)\n");
+    SDL_SetHint("SDL_WINDOWS_DPI_AWARENESS", "unaware"); // As Application
     auto t = Clock::now();
     SDL_Init(SDL_INIT_VIDEO);
     report("SDL_Init(VIDEO)", elapsedMs(t) * 1e6);
@@ -218,7 +218,7 @@ void benchStartup(const char* fontPath, bool startupOnly) {
     report("SDL_CreateWindow", elapsedMs(t) * 1e6);
 
     t = Clock::now();
-    SDL_Renderer* vsyncRenderer = velo::App::createGpuRenderer(window);
+    SDL_Renderer* vsyncRenderer = velo::Application::createGpuRenderer(window);
     SDL_SetRenderVSync(vsyncRenderer, 1);
     std::string label = std::string("SDL_CreateRenderer (") + SDL_GetRendererName(vsyncRenderer) + ", vsync)";
     report(label.c_str(), elapsedMs(t) * 1e6);
@@ -250,7 +250,7 @@ void benchStartup(const char* fontPath, bool startupOnly) {
     benchRendering(vsyncRenderer, font, captionFont, true);
     SDL_DestroyRenderer(vsyncRenderer);
 
-    SDL_Renderer* renderer = velo::App::createGpuRenderer(window);
+    SDL_Renderer* renderer = velo::Application::createGpuRenderer(window);
     benchRendering(renderer, font, captionFont, false);
     SDL_DestroyRenderer(renderer);
 
@@ -269,7 +269,7 @@ void benchStartup(const char* fontPath, bool startupOnly) {
 
 int main(int argc, char* argv[]) {
     bool startupOnly     = false;
-    const char* fontPath = velo::App::defaultFontPath();
+    const char* fontPath = velo::Application::defaultFontPath();
     for (int i = 1; i < argc; ++i) {
         if (std::string(argv[i]) == "--startup") {
             startupOnly = true;

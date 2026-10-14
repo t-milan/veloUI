@@ -81,6 +81,27 @@ TEST_CASE(caption_buttons_follow_width_changes) {
     CHECK(f.bar.isDragArea(440, 16)); // Old button area is now draggable
 }
 
+TEST_CASE(dialog_title_bar_has_only_a_close_button) {
+    TitleBar bar("Dialog", false, false);
+    int closed = 0;
+    bar.onClose = [&closed]() { ++closed; };
+    bar.layout({0, 0, 300, 32});
+    CHECK(bar.isDragArea(253, 16));  // Where the maximize button would be
+    CHECK(!bar.isDragArea(254, 16)); // Close button
+    click(bar, 280, 16);
+    CHECK_EQ(closed, 1);
+    bar.setMaximized(true); // No maximize button to update
+    bar.setActive(false);
+    CHECK(!bar.isActive());
+}
+
+TEST_CASE(title_bar_minimum_width_fits_title_and_buttons) {
+    velo::LayoutContext ctx;
+    ctx.measureText = [](const std::string& text) { return SDL_Point{static_cast<int>(text.size()) * 8, 20}; };
+    CHECK_EQ(TitleBar("Dialog", false, false).minimumWidth(ctx), 12 + 48 + 8 + 46);
+    CHECK_EQ(TitleBar("Dialog").minimumWidth(ctx), 12 + 48 + 8 + 3 * 46);
+}
+
 TEST_CASE(maximized_and_active_state) {
     BarFixture f;
     CHECK(!f.bar.isMaximized());

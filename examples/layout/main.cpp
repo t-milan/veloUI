@@ -1,6 +1,8 @@
 // Layout showcase: Grid, horizontal StackPanel and alignment, plus a menu bar
-#include <velo/App.h>
+// and message boxes
+#include <velo/Application.h>
 #include <velo/Menu.h>
+#include <velo/MessageBox.h>
 #include <velo/Widgets.h>
 
 #include <SDL3/SDL_main.h> // Entry point: WinMain on Windows
@@ -47,40 +49,48 @@ int main(int argc, char* argv[]) {
         </Window>
     )xaml";
 
-    velo::App app(kMarkup);
+    velo::Application app(argc > 1 ? argv[1] : nullptr);
+    velo::Window& window = app.createWindow(kMarkup);
 
     int refreshes = 0;
-    auto* status  = app.getById<velo::Label>("lblStatus");
-    auto* reset   = app.getById<velo::MenuItem>("mnuReset");
+    auto* status  = window.getById<velo::Label>("lblStatus");
+    auto* reset   = window.getById<velo::MenuItem>("mnuReset");
     auto refresh  = [&]() {
         ++refreshes;
         status->setText("Refreshed " + std::to_string(refreshes) + (refreshes == 1 ? " time" : " times"));
         reset->enabled = true;
-        app.markDirty(); // Re-runs layout, so the longer text stays centered
+        window.markDirty(); // Re-runs layout, so the longer text stays centered
     };
-    app.getById<velo::Button>("btnRefresh")->onClick   = refresh;
-    app.getById<velo::MenuItem>("mnuRefresh")->onClick = refresh;
-    app.getById<velo::Button>("btnClose")->onClick     = &velo::App::quit;
-    app.getById<velo::MenuItem>("mnuExit")->onClick    = &velo::App::quit;
+    window.getById<velo::Button>("btnRefresh")->onClick   = refresh;
+    window.getById<velo::MenuItem>("mnuRefresh")->onClick = refresh;
 
+    // Closing the last window ends app.run()
+    auto close = [&]() { window.close(); };
+    window.getById<velo::Button>("btnClose")->onClick  = close;
+    window.getById<velo::MenuItem>("mnuExit")->onClick = close;
+
+    // Asks first; the answer arrives in the callback once the box closes
     reset->onClick = [&]() {
-        refreshes = 0;
-        status->setText("Not refreshed yet");
-        reset->enabled = false;
-        app.markDirty();
+        velo::showMessageBox(window, "Reset Counter", "Reset the refresh counter to zero?", {"Reset", "Cancel"},
+                             [&](int button) {
+                                 if (button != 0) return;
+                                 refreshes = 0;
+                                 status->setText("Not refreshed yet");
+                                 reset->enabled = false;
+                                 window.markDirty();
+                             });
     };
 
-    app.getById<velo::MenuItem>("mnuAbout")->onClick = [&]() {
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "About VeloUI",
-                                 "VeloUI layout demo\nA small retained-mode GUI library on SDL3.", app.window());
+    window.getById<velo::MenuItem>("mnuAbout")->onClick = [&]() {
+        velo::showMessageBox(window, "About VeloUI", "VeloUI layout demo\nA small retained-mode GUI library on SDL3.");
     };
 
     // View > Status Line is checkable: its check mark is toggled before onClick runs
-    auto* showStatus    = app.getById<velo::MenuItem>("mnuStatus");
+    auto* showStatus    = window.getById<velo::MenuItem>("mnuStatus");
     showStatus->onClick = [&]() {
         status->setText(showStatus->checked ? "Status line shown" : "");
-        app.markDirty();
+        window.markDirty();
     };
 
-    return app.run(argc > 1 ? argv[1] : nullptr);
+    return app.run();
 }

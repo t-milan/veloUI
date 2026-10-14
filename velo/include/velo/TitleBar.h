@@ -4,6 +4,7 @@
 
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace velo {
 
@@ -43,7 +44,8 @@ public:
     std::function<void()> onToggleMaximize;
     std::function<void()> onClose;
 
-    explicit TitleBar(std::string title);
+    // Dialogs and fixed-size windows leave out the minimize and/or maximize button
+    explicit TitleBar(std::string title, bool minimizeButton = true, bool maximizeButton = true);
     ~TitleBar() override;
 
     void setTitle(const std::string& title) { title_ = title; }
@@ -62,13 +64,20 @@ public:
     // True inside the bar but not over a caption button: dragging here moves the window
     bool isDragArea(int x, int y) const;
 
+    // Width that shows the icon, the whole title and the caption buttons
+    int minimumWidth(const LayoutContext& ctx) const;
+
     void layout(const SDL_Rect& available) override;
     void render(RenderContext& ctx) override;
 
 private:
     std::string title_;
-    CaptionButton* minimize_ = nullptr; // Owned by children
-    CaptionButton* maximize_ = nullptr;
+    // Caption buttons, right to left; owned by children
+    std::vector<CaptionButton*> buttons() const;
+    int buttonsLeft() const; // Left edge of the leftmost caption button
+
+    CaptionButton* minimize_ = nullptr; // Null if left out
+    CaptionButton* maximize_ = nullptr; // Null if left out
     CaptionButton* close_    = nullptr;
     SDL_Surface* iconSurface_ = nullptr;
     SDL_Texture* iconTexture_ = nullptr;
