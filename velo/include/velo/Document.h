@@ -1,0 +1,41 @@
+#pragma once
+
+#include "velo/Markup.h"
+#include "velo/Theme.h"
+#include "velo/Widget.h"
+
+#include <memory>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+
+namespace velo {
+
+// ============================================================================
+// UI DOCUMENT & FACTORY (Builds Widget Tree + ID Registry from Markup)
+// ============================================================================
+struct UIDocument {
+    std::string title = "VeloUI Application";
+    int width         = 420;
+    int height        = 250;
+    SDL_Color bgColor = {24, 24, 27, 255};
+
+    std::unique_ptr<Widget> root;
+    std::unordered_map<std::string, Widget*> idRegistry;
+
+    template <typename T>
+    T* getById(const std::string& id) const {
+        auto it = idRegistry.find(id);
+        return it != idRegistry.end() ? dynamic_cast<T*>(it->second) : nullptr;
+    }
+};
+
+class UIFactory {
+public:
+    static UIDocument loadFromMarkup(std::string_view markup, const Theme& theme);
+
+private:
+    static std::unique_ptr<Widget> buildWidget(const MarkupNode& node, UIDocument& doc, const Theme& theme);
+};
+
+} // namespace velo

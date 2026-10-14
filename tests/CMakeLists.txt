@@ -1,0 +1,15 @@
+# Zero-dependency test harness, shared with example test suites
+add_library(velo_check INTERFACE)
+target_include_directories(velo_check INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/support)
+
+# Library tests: exercise markup, layout and input handling without a window
+add_executable(velo_tests
+    main.cpp
+    test_document.cpp
+    test_markup.cpp
+    test_widgets.cpp
+)
+target_link_libraries(velo_tests PRIVATE velo::velo velo_check)
+velo_copy_runtime_dlls(velo_tests)
+
+add_test(NAME velo_tests COMMAND velo_tests)

@@ -1,0 +1,13 @@
+# Build output
+/build/
+/build-*/
+
+# SDL2 / SDL2_ttf packages downloaded by CMake on first configure
+/external/
+
+# Editor and tool caches
+/.cache/
+/.vs/
+/.vscode/
+/.idea/
+*.user
