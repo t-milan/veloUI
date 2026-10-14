@@ -45,8 +45,9 @@ void registerId(Widget& widget, const MarkupNode& node, UIDocument& doc) {
     }
 }
 
-// Attributes every element supports: size, alignment and grid cell
+// Attributes every element supports: size, alignment, grid cell and tab stop
 void applyCommonAttributes(Widget& widget, const MarkupNode& node) {
+    widget.tabStop   = parseBool(node.attr("tabstop"), widget.tabStop);
     widget.width     = parseSize(node.attr("width"), widget.width);
     widget.height    = parseSize(node.attr("height"), widget.height);
     widget.minWidth  = parseInt(node.attr("minwidth"), widget.minWidth);

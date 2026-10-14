@@ -37,8 +37,8 @@ public:
     // Called once the window has closed, by the user or by close()
     std::function<void()> onClosed;
 
-    // Key presses the menu bar doesn't use (VeloUI has no keyboard focus yet).
-    // Return true if the key was handled.
+    // Key presses that neither the focused widget, the menu bar nor focus
+    // navigation (Tab) used. Return true if the key was handled.
     std::function<bool(const SDL_KeyboardEvent&)> onKeyDown;
 
     Window(const Window&)            = delete;
@@ -59,6 +59,24 @@ public:
 
     void setTitle(const std::string& title);
     const std::string& title() const { return doc_.title; }
+
+    // Keyboard focus: the widget that gets key presses first. Clicking a widget
+    // that accepts focus focuses it; Tab and Shift+Tab move through the tab
+    // stops in markup order, wrapping around. Dialogs start on their first tab
+    // stop, top-level windows with nothing focused.
+    Widget* focusedWidget() const { return focus_; }
+
+    // Focuses widget, a widget of this window; null clears the focus. Returns
+    // false, changing nothing, if widget doesn't accept focus.
+    bool setFocus(Widget* widget);
+
+    // Focuses the next (or previous) tab stop, as Tab (Shift+Tab) does, and shows
+    // focus rings. Returns false if the window has no tab stops.
+    bool moveFocus(bool backward = false);
+
+    // Focus rings are shown once the keyboard moved focus, and hidden again when
+    // a click focuses a widget, as on Windows
+    bool focusVisible() const { return focusVisible_; }
 
     // Opens a modal dialog owned by this window and returns at once: this window
     // ignores input until the dialog closes. Results come back through the
@@ -91,6 +109,11 @@ private:
     void handleEvent(const SDL_Event& event); // Window and input events for this window or its popup
     void handleWindowEvent(const SDL_Event& event);
     void dispatch(const SDL_Event& event);    // Input to menu, title bar and document; marks dirty
+    void dispatchKey(const SDL_Event& event); // Menu, focused widget, Tab, then onKeyDown
+    void focusAt(int x, int y);               // Focuses the widget clicked at x, y, if it accepts focus
+    Widget* nextTabStop(bool backward) const;
+    void setActive(bool active);              // The window gained or lost the system's focus
+    void releasePointer();                    // Nothing stays hovered or pressed, e.g. under a menu
     void pointerLeft();                       // The pointer left the window or the dropdown popup
     void requestClose();
 
@@ -114,6 +137,10 @@ private:
     bool dirty_            = true;    // Repaint needed
     bool layoutDirty_      = true;    // Layout needed before the next repaint
     SDL_Point laidOutSize_ = {0, 0}; // Window size of the last layout
+
+    Widget* focus_     = nullptr; // Kept while the window is inactive, when the widget isn't isFocused()
+    bool focusVisible_ = false;
+    bool active_       = true;    // SDL activates windows when it shows them
 
     // Dropdown popup (only with a menu, and unless the platform can't create one)
     SDL_Window* popup_           = nullptr;

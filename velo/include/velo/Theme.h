@@ -18,6 +18,7 @@ struct Theme {
     SDL_Color btnHover      = {96, 165, 250, 255};  // #60A5FA (Blue 400)
     SDL_Color btnActive     = {37, 99, 235, 255};   // #2563EB (Blue 600)
     SDL_Color btnBorder     = {147, 197, 253, 100}; // Subtle inner highlight
+    SDL_Color focusRing     = {244, 244, 245, 255}; // #F4F4F5 (Zinc 100): keyboard focus
 
     // Custom window chrome (title bar)
     SDL_Color titleBarBg        = {0, 0, 0, 0};         // Transparent: inherits the window background

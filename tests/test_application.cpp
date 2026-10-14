@@ -6,12 +6,14 @@
 #include <velo/Widgets.h>
 
 #include <check.h>
+#include <sdl_events.h>
 
 #include <string>
 #include <vector>
 
 using velo::Application;
 using velo::Window;
+using namespace sdltest;
 
 namespace {
 
@@ -24,54 +26,6 @@ constexpr const char* kMarkup = R"(
     </Window>)";
 
 constexpr const char* kDialog = R"(<Window title="Dialog" width="200" height="100"><StackPanel /></Window>)";
-
-struct OffscreenVideo {
-    OffscreenVideo() { SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy"); }
-};
-
-struct AppFixture {
-    OffscreenVideo video; // Before the Application initializes SDL
-    Application app;
-};
-
-SDL_WindowID idOf(Window& window) { return SDL_GetWindowID(window.sdlWindow()); }
-
-void push(SDL_Event e) { SDL_PushEvent(&e); }
-
-void click(Window& window, int x, int y) {
-    for (Uint32 type : {SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_EVENT_MOUSE_BUTTON_UP}) {
-        SDL_Event e{};
-        e.type            = type;
-        e.button.windowID = idOf(window);
-        e.button.button   = SDL_BUTTON_LEFT;
-        e.button.down     = type == SDL_EVENT_MOUSE_BUTTON_DOWN;
-        e.button.x        = static_cast<float>(x);
-        e.button.y        = static_cast<float>(y);
-        push(e);
-    }
-}
-
-void clickCenter(Window& window, const char* id) {
-    if (auto* widget = window.getById<velo::Widget>(id)) {
-        click(window, widget->bounds.x + widget->bounds.w / 2, widget->bounds.y + widget->bounds.h / 2);
-    }
-}
-
-void press(Window& window, SDL_Keycode key) {
-    SDL_Event e{};
-    e.type         = SDL_EVENT_KEY_DOWN;
-    e.key.windowID = idOf(window);
-    e.key.key      = key;
-    e.key.down     = true;
-    push(e);
-}
-
-void requestClose(Window& window) {
-    SDL_Event e{};
-    e.type            = SDL_EVENT_WINDOW_CLOSE_REQUESTED;
-    e.window.windowID = idOf(window);
-    push(e);
-}
 
 void countClicks(Window& window, int& counter) {
     window.getById<velo::Button>("btn")->onClick = [&counter]() { ++counter; };

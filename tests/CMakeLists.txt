@@ -7,6 +7,7 @@ add_executable(velo_tests
     main.cpp
     test_application.cpp
     test_document.cpp
+    test_focus.cpp
     test_layout.cpp
     test_markup.cpp
     test_menu.cpp

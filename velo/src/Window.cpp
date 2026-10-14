@@ -8,6 +8,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace velo {
 
@@ -21,6 +22,28 @@ SDL_Event pointerOutside(SDL_WindowID windowID) {
     outside.motion.x        = -1.0f;
     outside.motion.y        = -1.0f;
     return outside;
+}
+
+bool isTabStop(const Widget& widget) {
+    return widget.acceptsFocus() && widget.tabStop && widget.bounds.w > 0 && widget.bounds.h > 0;
+}
+
+// Tab stops in markup order, plus the focused widget even if it isn't one, so
+// Tab moves on from where the focus is
+void collectTabStops(Widget& widget, const Widget* focus, std::vector<Widget*>& stops) {
+    if (&widget == focus || isTabStop(widget)) stops.push_back(&widget);
+    for (const auto& child : widget.getChildren()) collectTabStops(*child, focus, stops);
+}
+
+// The innermost widget at x, y that accepts focus
+Widget* focusableAt(Widget& widget, int x, int y) {
+    const SDL_Rect& b = widget.bounds;
+    if (x < b.x || x >= b.x + b.w || y < b.y || y >= b.y + b.h) return nullptr; // Children stay inside
+    const auto& children = widget.getChildren();
+    for (auto it = children.rbegin(); it != children.rend(); ++it) { // Later children are drawn on top
+        if (Widget* hit = focusableAt(**it, x, y)) return hit;
+    }
+    return widget.acceptsFocus() ? &widget : nullptr;
 }
 
 } // namespace
@@ -147,6 +170,7 @@ Window::Window(Application& app, UIDocument document, Window* parent)
     if (doc_.menu) createDropdownPopup();
 
     relayout();
+    if (dialog) setFocus(nextTabStop(false)); // Needs the layout: empty widgets are no tab stops
     SDL_ShowWindow(window_);
     renderFrame();
     dirty_ = false;
@@ -194,10 +218,7 @@ Window& Window::openDialog(UIDocument document) {
     // This window takes no more input until the dialog closes: close its menu,
     // and leave nothing hovered or pressed
     if (doc_.menu) doc_.menu->close();
-    const SDL_Event outside = pointerOutside(SDL_GetWindowID(window_));
-    if (titleBar_) titleBar_->handleEvent(outside);
-    if (doc_.root) doc_.root->handleEvent(outside);
-    dirty_ = true;
+    releasePointer();
     return app_.addWindow(std::move(document), this);
 }
 
@@ -285,6 +306,7 @@ void Window::handleWindowEvent(const SDL_Event& event) {
         break;
     case SDL_EVENT_WINDOW_FOCUS_GAINED:
     case SDL_EVENT_WINDOW_FOCUS_LOST:
+        setActive(event.type == SDL_EVENT_WINDOW_FOCUS_GAINED);
         if (titleBar_) {
             titleBar_->setActive(event.type == SDL_EVENT_WINDOW_FOCUS_GAINED);
             dirty_ = true;
@@ -325,6 +347,11 @@ bool Window::isPopupEvent(const SDL_Event& event) const {
 }
 
 void Window::dispatch(const SDL_Event& input) {
+    if (input.type == SDL_EVENT_KEY_DOWN || input.type == SDL_EVENT_KEY_UP) {
+        dispatchKey(input);
+        return;
+    }
+
     SDL_Event event = input;
     if (popupShown_ && (event.type == SDL_EVENT_MOUSE_MOTION || event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
                         event.type == SDL_EVENT_MOUSE_BUTTON_UP)) {
@@ -364,26 +391,110 @@ void Window::dispatch(const SDL_Event& input) {
 
     if (MenuBar* menu = doc_.menu.get()) {
         // While a menu is open or has keyboard focus, input belongs to it alone,
-        // including the click outside that closes it. Shortcuts are its too.
+        // including the click outside that closes it
         const bool captured = menu->capturesInput();
-        const bool shortcut = !captured && event.type == SDL_EVENT_KEY_DOWN && menu->findShortcut(event.key);
         dirty_ |= menu->handleEvent(event);
-        if (captured || shortcut) return;
+        if (captured) return;
         if (menu->capturesInput()) {
-            // Just opened: nothing under the menu stays hovered or pressed
-            const SDL_Event outside = pointerOutside(SDL_GetWindowID(window_));
-            if (titleBar_) titleBar_->handleEvent(outside);
-            if (doc_.root) doc_.root->handleEvent(outside);
-            dirty_ = true;
+            releasePointer(); // Just opened: nothing under the menu stays hovered or pressed
             return;
         }
     }
-    if (event.type == SDL_EVENT_KEY_DOWN) {
-        if (onKeyDown) onKeyDown(event.key);
-        return;
+    if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT) {
+        focusAt(toPixel(event.button.x), toPixel(event.button.y)); // Before the widget reacts to the press
     }
     if (titleBar_) dirty_ |= titleBar_->handleEvent(event);
     if (doc_.root) dirty_ |= doc_.root->handleEvent(event);
+}
+
+void Window::dispatchKey(const SDL_Event& event) {
+    const SDL_KeyboardEvent& key = event.key;
+    MenuBar* menu                = doc_.menu.get();
+
+    // While a menu is open or has keyboard focus, keys belong to it alone
+    if (menu && menu->capturesInput()) {
+        dirty_ |= menu->handleEvent(event);
+        return;
+    }
+
+    // The focused widget comes first, even before menu shortcuts, so that e.g. an
+    // Edit menu's Del shortcut can't take the key from a widget that uses it.
+    // Left Alt always goes to the menu bar.
+    if (focus_ && key.key != SDLK_LALT && focus_->handleKey(key)) {
+        if (menu) menu->cancelAltTap();
+        dirty_ = true;
+        return;
+    }
+
+    if (menu) {
+        const bool shortcut = key.down && menu->findShortcut(key);
+        dirty_ |= menu->handleEvent(event);
+        if (shortcut) return;
+        if (menu->capturesInput()) {
+            releasePointer(); // Opened or focused by the keyboard
+            return;
+        }
+    }
+    if (!key.down) return;
+
+    const bool plainOrShift = !(key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI));
+    if (key.key == SDLK_TAB && plainOrShift && moveFocus((key.mod & SDL_KMOD_SHIFT) != 0)) return;
+    if (onKeyDown) onKeyDown(key);
+}
+
+void Window::releasePointer() {
+    const SDL_Event outside = pointerOutside(SDL_GetWindowID(window_));
+    if (titleBar_) titleBar_->handleEvent(outside);
+    if (doc_.root) doc_.root->handleEvent(outside);
+    dirty_ = true;
+}
+
+bool Window::setFocus(Widget* widget) {
+    if (widget && !widget->acceptsFocus()) return false;
+    if (widget == focus_) return true;
+    if (focus_) focus_->setFocused(false);
+    focus_ = widget;
+    if (focus_) focus_->setFocused(active_);
+    dirty_ = true;
+    return true;
+}
+
+bool Window::moveFocus(bool backward) {
+    Widget* next = nextTabStop(backward);
+    if (!next) return false;
+    setFocus(next);
+    focusVisible_ = true;
+    dirty_        = true;
+    return true;
+}
+
+Widget* Window::nextTabStop(bool backward) const {
+    std::vector<Widget*> stops;
+    if (doc_.root) collectTabStops(*doc_.root, focus_, stops);
+    const auto current = std::find(stops.begin(), stops.end(), focus_);
+    if (current == stops.end()) {
+        if (stops.empty()) return nullptr;
+        return backward ? stops.back() : stops.front();
+    }
+    const size_t count = stops.size();
+    const size_t index = static_cast<size_t>(current - stops.begin());
+    Widget* next       = stops[backward ? (index + count - 1) % count : (index + 1) % count];
+    return next == focus_ && !isTabStop(*next) ? nullptr : next; // No tab stop besides the focus itself
+}
+
+void Window::focusAt(int x, int y) {
+    Widget* widget = doc_.root ? focusableAt(*doc_.root, x, y) : nullptr;
+    if (!widget) return; // Clicking where nothing takes focus keeps it, as in native dialogs
+    setFocus(widget);
+    if (focusVisible_) {
+        focusVisible_ = false;
+        dirty_        = true;
+    }
+}
+
+void Window::setActive(bool active) {
+    active_ = active;
+    if (focus_) focus_->setFocused(active);
 }
 
 // Dropdowns go in a popup window so they can extend past the window's edges.
@@ -492,6 +603,7 @@ void Window::paint() {
 void Window::renderFrame() {
     SDL_SetRenderDrawColor(renderer_, doc_.bgColor.r, doc_.bgColor.g, doc_.bgColor.b, 255);
     SDL_RenderClear(renderer_);
+    ctx_.focusVisible = focusVisible_;
     if (doc_.root) {
         doc_.root->render(ctx_);
     }

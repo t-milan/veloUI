@@ -81,8 +81,8 @@ bool Button::handleEvent(const SDL_Event& e) {
     } else if (e.type == SDL_EVENT_MOUSE_BUTTON_UP && e.button.button == SDL_BUTTON_LEFT) {
         if (pressed) {
             pressed = false;
-            if (isPointInside(toPixel(e.button.x), toPixel(e.button.y)) && onClick) {
-                onClick();
+            if (isPointInside(toPixel(e.button.x), toPixel(e.button.y))) {
+                click();
             }
             return true;
         }
@@ -90,12 +90,41 @@ bool Button::handleEvent(const SDL_Event& e) {
     return false;
 }
 
+void Button::click() {
+    if (onClick) onClick();
+}
+
+bool Button::handleKey(const SDL_KeyboardEvent& key) {
+    const bool modified = (key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI)) != 0;
+    if (key.key == SDLK_SPACE) {
+        if (key.down) {
+            if (modified) return false;
+            if (!key.repeat) spaceDown = true;
+            return true;
+        }
+        if (!spaceDown) return false;
+        spaceDown = false;
+        click();
+        return true;
+    }
+    if ((key.key == SDLK_RETURN || key.key == SDLK_KP_ENTER) && key.down && !modified) {
+        if (!key.repeat) click();
+        return true;
+    }
+    return false;
+}
+
+void Button::focusChanged(bool focused) {
+    if (!focused) spaceDown = false; // Releasing Space elsewhere must not click
+}
+
 void Button::render(RenderContext& ctx) {
-    SDL_Color bg = pressed ? ctx.theme.btnActive
+    const bool down = isPressed();
+    SDL_Color bg = down ? ctx.theme.btnActive
                  : (hovered ? ctx.theme.btnHover : ctx.theme.btnNormal);
 
     // Subtle 1px press offset for snappy tactile feedback
-    int yOffset = pressed ? 1 : 0;
+    int yOffset = down ? 1 : 0;
     SDL_Rect body = {bounds.x, bounds.y + yOffset, bounds.w, bounds.h};
 
     // Fill button body
@@ -106,6 +135,13 @@ void Button::render(RenderContext& ctx) {
     SDL_SetRenderDrawColor(ctx.renderer, ctx.theme.btnBorder.r, ctx.theme.btnBorder.g,
                            ctx.theme.btnBorder.b, ctx.theme.btnBorder.a);
     drawRect(ctx.renderer, body);
+
+    // Focus ring inside the body, so it never overlaps neighbouring widgets
+    if (isFocused() && ctx.focusVisible) {
+        const SDL_Color& ring = ctx.theme.focusRing;
+        SDL_SetRenderDrawColor(ctx.renderer, ring.r, ring.g, ring.b, ring.a);
+        drawRect(ctx.renderer, {body.x + 2, body.y + 2, body.w - 4, body.h - 4});
+    }
 
     // Centered cached label
     cache.update(ctx, text, ctx.theme.textPrimary);

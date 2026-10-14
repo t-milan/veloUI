@@ -20,6 +20,7 @@ struct RenderContext {
     TTF_Font* font         = nullptr;
     Theme theme;
     TTF_Font* captionFont  = nullptr; // Smaller font for window chrome; falls back to font
+    bool focusVisible      = false;   // Draw focus rings: the keyboard was used to move focus
 };
 
 // SDL3 draws and reports the mouse in float coordinates; widgets lay out on
@@ -72,11 +73,17 @@ struct GridCell {
     int columnSpan = 1;
 };
 
+class Window;
+
 // Layout runs in two passes, started by layoutTree():
 //   1. measure(): bottom-up, every widget computes its desired size
 //   2. arrange(): top-down, each parent gives every child a slot and the child
 //      positions itself in it according to its alignment, then layout() runs
 //      with the final rect so containers can arrange their own children
+//
+// Keyboard focus is kept by Window: a widget whose acceptsFocus() is true gets
+// it when clicked or reached with Tab/Shift+Tab, and then receives key presses
+// through handleKey() before anything else in the window.
 class Widget {
 public:
     std::string id;
@@ -89,12 +96,26 @@ public:
     Align hAlign  = Align::Stretch;
     Align vAlign  = Align::Stretch;
     GridCell cell;
+    bool tabStop  = true; // false: Tab skips the widget, though a click still focuses it
 
     virtual ~Widget() = default;
 
-    // Returns true if the event caused a visual state change requiring a redraw
+    // Returns true if the event caused a visual state change requiring a redraw.
+    // Mouse events only: keys go to the focused widget's handleKey().
     virtual bool handleEvent(const SDL_Event& e);
     virtual void render(RenderContext& ctx);
+
+    virtual bool acceptsFocus() const { return false; }
+
+    // True while the widget has the focus of its window and that window is active
+    bool isFocused() const { return focused_; }
+
+    // A key press or release while focused. Returns true if the widget used it;
+    // the window then repaints and passes the key on to nobody else. Leave keys
+    // with Left Alt held alone, so menu access keys keep working.
+    virtual bool handleKey(const SDL_KeyboardEvent&) { return false; }
+
+    const std::vector<std::unique_ptr<Widget>>& getChildren() const { return children; }
 
     // Pass 1: computes and caches the desired size (explicit size wins over content)
     SDL_Point measure(const LayoutContext& ctx);
@@ -114,10 +135,18 @@ protected:
     // here. The default is the largest child.
     virtual SDL_Point measureContent(const LayoutContext& ctx);
 
+    // Called when isFocused() changes, e.g. to cancel a key press in progress
+    virtual void focusChanged(bool) {}
+
     std::vector<std::unique_ptr<Widget>> children;
 
 private:
+    friend class Window;
+
+    void setFocused(bool focused);
+
     SDL_Point desired_ = {0, 0};
+    bool focused_      = false;
 };
 
 // Runs both layout passes over a widget tree within area

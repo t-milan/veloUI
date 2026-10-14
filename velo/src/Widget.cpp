@@ -117,6 +117,12 @@ void Widget::addChild(std::unique_ptr<Widget> child) {
     children.push_back(std::move(child));
 }
 
+void Widget::setFocused(bool focused) {
+    if (focused == focused_) return;
+    focused_ = focused;
+    focusChanged(focused);
+}
+
 void CachedText::destroy() {
     if (texture) {
         SDL_DestroyTexture(texture);

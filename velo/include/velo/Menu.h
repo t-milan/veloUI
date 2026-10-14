@@ -143,6 +143,10 @@ public:
     // The enabled item whose shortcut matches the key press, if any
     MenuItem* findShortcut(const SDL_KeyboardEvent& key) const;
 
+    // Something else used a key press: a held Alt no longer counts as a tap on
+    // its own, so releasing it doesn't focus the bar
+    void cancelAltTap() { altTap_ = false; }
+
     // Where dropdowns may appear, in window coordinates (may extend beyond the
     // window). Dropdowns stay inside it, shifted left at its right edge, and open
     // upwards when there is no room below, like native menus.

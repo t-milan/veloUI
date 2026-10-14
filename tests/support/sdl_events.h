@@ -1,0 +1,77 @@
+#pragma once
+
+// Helpers for tests that drive real windows with synthetic SDL events. The
+// fixture selects SDL's offscreen "dummy" video driver, so real windows and the
+// software renderer work without anything appearing on screen. Events are
+// queued; Application::processEvents() delivers them.
+
+#include <velo/Application.h>
+
+namespace sdltest {
+
+struct OffscreenVideo {
+    OffscreenVideo() { SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy"); }
+};
+
+struct AppFixture {
+    OffscreenVideo video; // Before the Application initializes SDL
+    velo::Application app;
+};
+
+inline SDL_WindowID idOf(velo::Window& window) { return SDL_GetWindowID(window.sdlWindow()); }
+
+inline void push(SDL_Event e) { SDL_PushEvent(&e); }
+
+inline void mouseButton(velo::Window& window, Uint32 type, int x, int y) {
+    SDL_Event e{};
+    e.type            = type;
+    e.button.windowID = idOf(window);
+    e.button.button   = SDL_BUTTON_LEFT;
+    e.button.down     = type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+    e.button.x        = static_cast<float>(x);
+    e.button.y        = static_cast<float>(y);
+    push(e);
+}
+
+inline void click(velo::Window& window, int x, int y) {
+    mouseButton(window, SDL_EVENT_MOUSE_BUTTON_DOWN, x, y);
+    mouseButton(window, SDL_EVENT_MOUSE_BUTTON_UP, x, y);
+}
+
+inline void clickCenter(velo::Window& window, const char* id) {
+    if (auto* widget = window.getById<velo::Widget>(id)) {
+        click(window, widget->bounds.x + widget->bounds.w / 2, widget->bounds.y + widget->bounds.h / 2);
+    }
+}
+
+inline void key(velo::Window& window, SDL_Keycode code, bool down, SDL_Keymod mod = SDL_KMOD_NONE) {
+    SDL_Event e{};
+    e.type         = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+    e.key.windowID = idOf(window);
+    e.key.key      = code;
+    e.key.mod      = mod;
+    e.key.down     = down;
+    push(e);
+}
+
+// Key down only
+inline void press(velo::Window& window, SDL_Keycode code, SDL_Keymod mod = SDL_KMOD_NONE) {
+    key(window, code, true, mod);
+}
+
+// Key down and up
+inline void tap(velo::Window& window, SDL_Keycode code, SDL_Keymod mod = SDL_KMOD_NONE) {
+    key(window, code, true, mod);
+    key(window, code, false, mod);
+}
+
+inline void windowEvent(velo::Window& window, Uint32 type) {
+    SDL_Event e{};
+    e.type            = type;
+    e.window.windowID = idOf(window);
+    push(e);
+}
+
+inline void requestClose(velo::Window& window) { windowEvent(window, SDL_EVENT_WINDOW_CLOSE_REQUESTED); }
+
+} // namespace sdltest

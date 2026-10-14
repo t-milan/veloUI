@@ -49,6 +49,8 @@ private:
 };
 
 // --- Button Widget ---
+// Clicked with the mouse, or while focused like a native button: Space presses
+// it and clicks on release, Enter clicks at once.
 class Button : public Widget {
 public:
     std::function<void()> onClick;
@@ -58,14 +60,20 @@ public:
     void setText(const std::string& newText) { text = newText; }
     const std::string& getText() const { return text; }
     bool isHovered() const { return hovered; }
-    bool isPressed() const { return pressed; }
+    bool isPressed() const { return pressed || spaceDown; }
 
+    // Calls onClick, as a click or key press does
+    void click();
+
+    bool acceptsFocus() const override { return true; }
     bool handleEvent(const SDL_Event& e) override;
+    bool handleKey(const SDL_KeyboardEvent& key) override;
     void render(RenderContext& ctx) override;
 
 protected:
     // Used when width/height are 0: the text plus kPaddingX on each side
     SDL_Point measureContent(const LayoutContext& ctx) override;
+    void focusChanged(bool focused) override;
 
 private:
     static constexpr int kPaddingX  = 16;
@@ -74,8 +82,9 @@ private:
     bool isPointInside(int x, int y) const;
 
     std::string text;
-    bool hovered = false;
-    bool pressed = false;
+    bool hovered   = false;
+    bool pressed   = false; // By the mouse
+    bool spaceDown = false; // By the Space key, until it is released
     CachedText cache;
     TextMeasureCache measured;
 };
