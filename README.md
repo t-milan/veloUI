@@ -1017,7 +1017,4 @@ Window management is still left to the OS, so it behaves like a native window:
   Layouts flyout (hovering the maximize button) isn't supported.
 - Icons must be BMP files (no SDL_image dependency); an icon file is drawn
   scaled from its own size, only the built-in icon is redrawn for the scale.
-- High DPI was tested with `VELO_SCALE` on 100% monitors and with offscreen
-  renders. Moving a window between monitors of different scales, and changing
-  the scale while it runs, follow SDL's display scale events but haven't been
-  tried on such hardware yet. Other platforms than Windows are untested.
+- High DPI has only been tested on Windows.
