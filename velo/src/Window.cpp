@@ -30,7 +30,7 @@ SDL_Event pointerOutside(SDL_WindowID windowID) {
 
 bool isTabStop(const Widget& widget) {
     return widget.acceptsFocus() && widget.tabStop && widget.inTabOrder() && widget.bounds.w > 0 &&
-           widget.bounds.h > 0;
+           widget.bounds.h > 0 && widget.isEnabled();
 }
 
 // Tab stops in markup order, plus the focused widget even if it isn't one, so
@@ -40,9 +40,9 @@ void collectTabStops(Widget& widget, const Widget* focus, std::vector<Widget*>& 
     for (const auto& child : widget.getChildren()) collectTabStops(*child, focus, stops);
 }
 
-// The innermost widget at x, y that accepts focus
+// The innermost widget at x, y that accepts focus; none inside a disabled one
 Widget* focusableAt(Widget& widget, int x, int y) {
-    if (!contains(widget.bounds, x, y)) return nullptr; // Children stay inside
+    if (!contains(widget.bounds, x, y) || !widget.isEnabled()) return nullptr; // Children stay inside
     if (contains(widget.childClip(), x, y)) {          // Not scrolled out of view
         const auto& children = widget.getChildren();
         for (auto it = children.rbegin(); it != children.rend(); ++it) { // Later children are drawn on top
@@ -63,8 +63,9 @@ Widget* hiddenBy(Widget& widget) {
     return hiding;
 }
 
-// The first scroll viewer in markup order
+// The first enabled scroll viewer in markup order
 ScrollViewer* firstScrollViewer(Widget& widget) {
+    if (!widget.isEnabled()) return nullptr;
     if (auto* viewer = dynamic_cast<ScrollViewer*>(&widget)) return viewer;
     for (const auto& child : widget.getChildren()) {
         if (ScrollViewer* found = firstScrollViewer(*child)) return found;
@@ -72,8 +73,9 @@ ScrollViewer* firstScrollViewer(Widget& widget) {
     return nullptr;
 }
 
-// The first button marked as cancel button (or else default button), in markup order
+// The first enabled button marked as cancel button (or else default button), in markup order
 Button* findButton(Widget& widget, bool cancel) {
+    if (!widget.isEnabled()) return nullptr;
     if (auto* button = dynamic_cast<Button*>(&widget)) {
         if (cancel ? button->isCancel : button->isDefault) return button;
     }
@@ -383,8 +385,10 @@ void Window::handleEvent(const SDL_Event& event) {
     if (event.type >= SDL_EVENT_WINDOW_FIRST && event.type <= SDL_EVENT_WINDOW_LAST) {
         handleWindowEvent(event);
     } else if (!hasDialog()) { // Modal: while a dialog is open, input belongs to it
+        checkMenu();  // Code may have disabled the open menu since the last repaint
+        checkFocus(); // Or the focused widget
         dispatch(event);
-        leaveHiddenPages(); // The input may have switched tabs
+        checkFocus(); // The input may have switched tabs or disabled the focused widget
     }
 }
 
@@ -537,7 +541,7 @@ void Window::dispatch(const SDL_Event& input) {
         focusAt(toPixel(event.button.x), toPixel(event.button.y)); // Before the widget reacts to the press
     }
     if (titleBar_) dirty_ |= titleBar_->handleEvent(event);
-    if (doc_.root) dirty_ |= doc_.root->handleEvent(event);
+    if (doc_.root && doc_.root->isEnabled()) dirty_ |= doc_.root->handleEvent(event);
 }
 
 void Window::dispatchKey(const SDL_Event& event) {
@@ -663,7 +667,7 @@ void Window::reveal(Widget& widget) {
 }
 
 void Window::refreshHover() {
-    if (!doc_.root || SDL_GetMouseFocus() != window_) return;
+    if (!doc_.root || !doc_.root->isEnabled() || SDL_GetMouseFocus() != window_) return;
     SDL_Event motion = pointerOutside(SDL_GetWindowID(window_));
     SDL_GetMouseState(&motion.motion.x, &motion.motion.y);
     dirty_ |= doc_.root->handleEvent(motion);
@@ -684,7 +688,7 @@ bool Window::setFocus(Widget* widget) {
 }
 
 bool Window::focusOn(Widget* widget) {
-    if (widget && !widget->acceptsFocus()) return false;
+    if (widget && (!widget->acceptsFocus() || !widget->isEnabled())) return false;
     if (widget == focus_) return true;
     if (focus_) focus_->setFocused(false);
     focus_ = widget;
@@ -697,12 +701,20 @@ bool Window::focusOn(Widget* widget) {
     return true;
 }
 
-void Window::leaveHiddenPages() {
+void Window::checkFocus() {
     if (!focus_) return;
-    Widget* hiding = hiddenBy(*focus_);
-    if (!hiding) return;
-    while (hiding && !hiding->acceptsFocus()) hiding = hiding->parent(); // A tab control does
-    focusOn(hiding);
+    if (Widget* hiding = hiddenBy(*focus_)) {
+        while (hiding && !hiding->acceptsFocus()) hiding = hiding->parent(); // A tab control does
+        if (!focusOn(hiding)) focusOn(nullptr);
+    }
+    if (focus_ && !focus_->isEnabled()) {
+        if (layoutDirty_) layoutWindow(laidOutSize_.x, laidOutSize_.y); // Empty widgets are no tab stops
+        focusOn(nextTabStop(false)); // Null if there is none
+    }
+}
+
+void Window::checkMenu() {
+    if (doc_.menu && doc_.menu->closeDisabled()) dirty_ = true;
 }
 
 bool Window::moveFocus(bool backward) {
@@ -830,6 +842,7 @@ const SDL_Rect* Window::openPopup() const {
 }
 
 void Window::syncPopup() {
+    checkMenu(); // A dropdown that code has disabled closes before it is shown again
     const bool widgetPopup = focus_ && focus_->popup();
     if (!popupShown_ && !widgetPopup && !(popup_ && doc_.menu && doc_.menu->isOpen())) return;
     if (layoutDirty_) layoutWindow(laidOutSize_.x, laidOutSize_.y); // Popup placement is part of layout
@@ -891,7 +904,8 @@ void Window::relayout() {
 void Window::paint() {
     if (!dirty_) return;
     if (layoutDirty_) layoutWindow(laidOutSize_.x, laidOutSize_.y);
-    leaveHiddenPages(); // Code may have switched tabs
+    checkMenu();        // Code may have disabled the open menu
+    checkFocus();       // Or switched tabs or disabled the focused widget
     if (layoutDirty_) layoutWindow(laidOutSize_.x, laidOutSize_.y); // Moving the focus ended a tab rename
     updateTextInput();  // The text box may have moved (e.g. scrolled), or the focus started or stopped wanting text
     renderFrame();

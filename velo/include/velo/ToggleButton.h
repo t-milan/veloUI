@@ -40,6 +40,8 @@ protected:
 
     // The mark's fill for the current state: the accent color while checked
     SDL_Color markFill(const Theme& theme) const;
+    SDL_Color markBorder(const Theme& theme) const; // While unchecked
+    SDL_Color markColor(const Theme& theme) const;  // The check mark or dot, while checked
 
     bool checked = false;
 

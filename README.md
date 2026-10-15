@@ -93,7 +93,8 @@ examples/
   layout/                  layout showcase: Grid, horizontal StackPanel, alignment, margins, tabs
                            that can be dragged and renamed, a scrolling summary (make the window
                            smaller), menu bar, message boxes, focus, a rename dialog with a text box
-                           (File > Rename Window..., F2), an options dialog with vertical tabs, a
+                           (File > Rename Window..., F2) whose Rename button is disabled while
+                           the title is empty, an options dialog with vertical tabs, a
                            combo box, check box and radio buttons (View > Options..., F9)
 bench/                     velo_bench micro-benchmarks (opt-in)
 tests/                     headless library tests
@@ -185,6 +186,9 @@ ctest --test-dir build --output-on-failure
     message boxes, sizing to content
   - keyboard focus: Tab order, click to focus, button keys, default and
     cancel buttons, key routing with a menu bar
+  - disabled widgets: markup and inheritance; in windows no clicks, focus or
+    Tab, the focus moving on, letting go of a press, Enter and Esc, radio
+    groups, scroll viewers, combo boxes, disabled tabs and tab controls
   - text boxes: editing, UTF-8, selection, word movement, undo, mouse,
     scrolling, caret blinking, text input routing, clipboard
   - check boxes and radio buttons: markup, toggling, radio groups, their Tab
@@ -304,6 +308,7 @@ Every widget element (all but `Window`, `Menu`, `MenuItem`, `Separator` and
 | `row`, `column`      | Cell inside a `Grid` parent (0-based, default 0)       |
 | `rowspan`, `columnspan` | Number of grid rows/columns to cover (default 1)    |
 | `tabstop`            | `false` leaves a focusable widget out of the Tab order |
+| `enabled`            | `false` disables the widget and everything inside it (see [Disabled widgets](#disabled-widgets)) |
 
 Enum values such as `orientation`, `halign` and `auto` are case-insensitive.
 
@@ -597,7 +602,10 @@ window can't be created, dropdowns are drawn inside the window instead.
   must match the held modifiers exactly, so `Ctrl+S` doesn't fire on
   `Ctrl+Shift+S`.
 - **`enabled="false"`** greys an item out and disables its shortcut; on a
-  top-level menu it disables the whole menu.
+  top-level menu it disables the whole menu. Disabling the open menu from code
+  (or the whole menu bar) closes it; disabling the highlighted item clears the
+  highlight, so Enter can't run it. A command chosen just before it is
+  disabled doesn't run.
 - **`checked="true"`** (which implies `checkable`) draws a check mark;
   activating a checkable item toggles `checked` before `onClick` runs.
 
@@ -686,6 +694,8 @@ labels and panels don't.
   single tab stop, and the arrow keys move within it.
 - **Clicking** a widget that takes focus focuses it. Clicking anything else
   leaves the focus where it was.
+- **Disabled widgets** take no focus, and Tab skips them (see
+  [Disabled widgets](#disabled-widgets)).
 - **Focus rings** appear once the keyboard moves focus and disappear when a
   click focuses a widget, as on Windows. A widget isn't `isFocused()` while
   its window is inactive; the window remembers it and restores it.
@@ -739,6 +749,50 @@ The window shows it in the same kind of popup window as menu dropdowns
 (inside the window if it can't create one), sends the widget all mouse input
 while it is open, tells it where popups may go with `setPopupArea()`, and
 closes it with `closePopup()` when a menu or dialog opens.
+
+## Disabled widgets
+
+```xml
+<CheckBox id="chkProxy" text="Use a proxy" />
+<StackPanel id="proxy" padding="0" enabled="false">
+    <TextBox id="host" placeholder="Host" />
+    <TextBox id="port" placeholder="Port" />
+</StackPanel>
+```
+
+```cpp
+auto* useProxy = window.getById<velo::CheckBox>("chkProxy");
+useProxy->onChanged = [&window, useProxy] {
+    window.getById<velo::Widget>("proxy")->setEnabled(useProxy->isChecked());
+};
+```
+
+`enabled="false"` or `setEnabled(false)` disables a widget and everything
+inside it. `isEnabled()` is false for a widget that is disabled itself or sits
+inside a disabled one; enabling the panel again enables its contents, apart
+from those disabled on their own. A disabled widget:
+
+- takes no clicks, wheel or hover, and can't be focused: clicking it leaves the
+  focus where it was, Tab skips it, and `setFocus()` returns false for it.
+- lets go at once of a press or drag in progress, so a button that disables
+  itself in its `onClick` doesn't stay pressed.
+- loses the focus, if it has it, to the next tab stop (to nothing if there is
+  none), before the window handles any more input.
+- isn't clicked by Enter or Esc as the default or cancel button; the key then
+  goes on to `Window::onKeyDown`.
+- is skipped by the arrow keys in its radio group. If the group's checked
+  button is disabled, Tab reaches the group at its first enabled button.
+- doesn't scroll, if it is a scroll viewer; the wheel over it scrolls the
+  scroll viewer around it.
+- is drawn greyed out, in the theme's disabled colors (see [Themes](#themes)).
+
+Tabs can be disabled too (see [Tabs](#tabs)), and so can menus and menu items
+(see [Menus](#menus)): a disabled top-level menu disables its items.
+
+Custom widgets need nothing extra to take no input: a container only passes
+mouse events on to its enabled children. A container that passes them on
+itself, rather than through `Widget::handleEvent()`, should skip children that
+aren't `isEnabled()`. `render()` checks `isEnabled()` to draw the disabled look.
 
 ## Text boxes
 
@@ -900,6 +954,9 @@ their content a `margin`.
   keeps the old one, and an empty name is ignored. Keys the box doesn't use
   end the edit and then work as usual, apart from Up/Down, which do nothing.
   `startRename(index)` starts it from code once the tab control is focused.
+- **Disabled tabs** (`enabled="false"` on a `TabItem`) are greyed out, can't
+  be pressed or renamed, and the keys above skip them. `setSelectedIndex()`
+  still selects one, showing its page with everything on it disabled.
 - The tab control takes focus from clicks on its tabs, not on its pages, and
   is a tab stop before the widgets of the shown page. Widgets on hidden pages
   are laid out with no size, so they take no clicks and Tab skips them. If the
@@ -942,7 +999,11 @@ For your own theme, start from one of these and change its fields, e.g.
 `accentNormal`, `windowBg` or `cornerRadius` (a radius above half a widget's
 height makes pills). Combo boxes use the text box colors (`input...`) and
 their lists, like tabs, the menu colors (`menu...`); unchecked check boxes and radio
-buttons use `toggleBg`, `toggleBgHover`, `toggleBgPressed` and `toggleBorder`. `isDark` asks Windows for a matching window frame: the
+buttons use `toggleBg`, `toggleBgHover`, `toggleBgPressed` and `toggleBorder`.
+Disabled widgets draw their text in `textDisabled`, and buttons, text boxes,
+combo boxes and unchecked marks in `controlDisabled` with a `borderDisabled`;
+the default button and checked marks are filled with `accentDisabled` and
+marked in `accentTextDisabled`. `isDark` asks Windows for a matching window frame: the
 border of custom-chrome windows and the title bar with `chrome="system"`.
 The built-in window icon is drawn in `accentNormal`.
 
@@ -1023,8 +1084,8 @@ Window management is still left to the OS, so it behaves like a native window:
   viewer doesn't take focus itself, and the content is measured whole, so
   very long lists cost layout time for every item (repaints only draw what
   is in view).
-- Keyboard focus: arrow keys don't move between buttons, the Tab order
-  can't be changed, and widgets can't be disabled.
+- Keyboard focus: arrow keys don't move between buttons, and the Tab order
+  can't be changed.
 - Text boxes are single-line, with no password mode, read-only mode or
   length limit. Input method (IME) composition isn't drawn inside the box;
   only the system's own composition window is positioned at it, which is
@@ -1035,7 +1096,7 @@ Window management is still left to the OS, so it behaves like a native window:
   with the keys and the wheel, but the scroll thumb can't be dragged. Typing
   a letter matches only the first character of items, and only ASCII. Check
   boxes have no third (indeterminate) state.
-- Tabs have no close buttons, icons or disabled tabs, and can't be dragged
+- Tabs have no close buttons or icons, and can't be dragged
   to another tab control or out into a window. A strip whose tabs don't fit
   scrolls with the wheel and to the selected tab, but has no scroll buttons,
   and doesn't scroll by itself while a tab is dragged past its end. Vertical

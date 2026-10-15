@@ -61,6 +61,8 @@ private:
 // A page's widget that is focused when its tab is hidden loses the focus to the
 // tab control, and focusing a widget on a hidden page from code shows its page.
 // The tab control only takes focus from clicks on its tabs, not on the page.
+// A disabled TabItem's tab is greyed out, can't be pressed or renamed, and the
+// keys skip it; setSelectedIndex() still selects it, showing its disabled page.
 //
 // Its children are its TabItems, in tab order: add them with addTab() or in
 // markup, not with addChild(). It is as large as its strip and its largest
@@ -130,7 +132,7 @@ public:
 
     bool showsChild(const Widget& child) const override { return &child == selectedTab(); }
     bool acceptsFocus() const override { return true; }
-    bool takesFocusAt(int x, int y) const override { return tabAt(x, y) >= 0; }
+    bool takesFocusAt(int x, int y) const override { return usable(tabAt(x, y)); }
     bool handleEvent(const SDL_Event& e) override;
     bool handleKey(const SDL_KeyboardEvent& key) override;
     bool wantsTextInput() const override { return isRenaming(); }
@@ -148,6 +150,9 @@ protected:
 private:
     bool vertical() const { return placement == Placement::Left || placement == Placement::Right; }
     TabItem& item(int index) const { return static_cast<TabItem&>(*children[index]); }
+    bool usable(int index) const { return tab(index) && item(index).isEnabled(); } // Its tab can be picked
+    int usableTabAt(int x, int y) const { return usable(tabAt(x, y)) ? tabAt(x, y) : -1; }
+    int nextUsable(int from, int step, bool wrap) const; // The next usable tab after from; -1 if none
 
     void select(int index, bool byUser);
     void arrangePages();   // The selected page in the content area, the others with no size

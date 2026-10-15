@@ -17,10 +17,10 @@ constexpr int kThickThumb = 6;  // While the pointer is over the bar or dragging
 // told the pointer is while it is outside the viewport
 constexpr float kFarAway = -1.0e9f;
 
-// True if a scroll viewer inside widget, under x, y, can scroll by dx, dy
+// True if an enabled scroll viewer inside widget, under x, y, can scroll by dx, dy
 bool innerScrolls(const Widget& widget, int x, int y, float dx, float dy) {
     for (const auto& child : widget.getChildren()) {
-        if (!contains(child->bounds, x, y)) continue;
+        if (!contains(child->bounds, x, y) || !child->isEnabled()) continue;
         if (auto* viewer = dynamic_cast<const ScrollViewer*>(child.get()); viewer && viewer->canScroll(dx, dy)) {
             return true;
         }
@@ -310,7 +310,8 @@ void ScrollViewer::render(RenderContext& ctx) {
         const SDL_Rect shape = part == Part::Vertical
                                    ? SDL_Rect{thumb.x + (thumb.w - thickness) / 2, thumb.y, thickness, thumb.h}
                                    : SDL_Rect{thumb.x, thumb.y + (thumb.h - thickness) / 2, thumb.w, thickness};
-        fillRoundedRect(ctx.renderer, shape, thickness / 2, ctx.theme.textSecondary);
+        const SDL_Color& color = isEnabled() ? ctx.theme.textSecondary : ctx.theme.textDisabled;
+        fillRoundedRect(ctx.renderer, shape, thickness / 2, color);
     }
 }
 

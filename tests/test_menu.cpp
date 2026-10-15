@@ -532,3 +532,95 @@ TEST_CASE(menu_close_resets_everything) {
     f.send(key(SDL_EVENT_KEY_UP, SDLK_LALT)); // Release arrives later: not a tap
     CHECK(!f.bar.capturesInput());
 }
+
+TEST_CASE(menu_disabling_the_highlighted_item_clears_the_highlight) {
+    MenuFixture f;
+    f.altPress('f');
+    CHECK_EQ(f.bar.highlightedItem(), kOpen);
+    f.item("mnuOpen")->setEnabled(false);
+    f.press(SDLK_RETURN); // Nothing is highlighted any more, so nothing runs
+    CHECK(f.bar.isOpen());
+    CHECK_EQ(f.bar.highlightedItem(), -1);
+    CHECK(!f.bar.runPendingCommands());
+    CHECK_EQ(f.opened, 0);
+    f.press(SDLK_DOWN);
+    CHECK_EQ(f.bar.highlightedItem(), kWrap); // Skips the disabled Open and Save
+}
+
+TEST_CASE(menu_disabling_the_open_menu_closes_it) {
+    MenuFixture f;
+    MenuItem& file = *f.bar.menus()[kFile];
+    MenuItem& help = *f.bar.menus()[kHelp];
+    f.altPress('h');
+    CHECK_EQ(f.bar.openIndex(), kHelp);
+    help.setEnabled(false);
+    CHECK(f.bar.closeDisabled());
+    CHECK(!f.bar.capturesInput());
+    CHECK(!f.bar.closeDisabled()); // Nothing left to close
+    f.press(SDLK_RETURN);
+    CHECK(!f.bar.runPendingCommands());
+    CHECK_EQ(f.abouts, 0);
+
+    // Keyboard mode on the bar moves on from a header that is disabled, and
+    // ends when no menu can open
+    help.setEnabled(true);
+    f.altTap();
+    CHECK_EQ(f.bar.hotIndex(), kFile);
+    file.setEnabled(false);
+    CHECK(f.bar.closeDisabled());
+    CHECK(f.bar.capturesInput());
+    CHECK_EQ(f.bar.hotIndex(), kHelp); // Skips the disabled Edit menu
+    help.setEnabled(false);
+    CHECK(f.bar.closeDisabled());
+    CHECK(!f.bar.capturesInput());
+}
+
+TEST_CASE(menu_disabled_bar_closes_and_takes_no_input) {
+    MenuFixture f;
+    f.altPress('f');
+    CHECK(f.bar.isOpen());
+    f.bar.setEnabled(false);
+    f.press(SDLK_RETURN);
+    CHECK(!f.bar.capturesInput());
+    CHECK(!f.bar.runPendingCommands());
+    CHECK_EQ(f.opened, 0);
+
+    f.click(20, 40); // The File header
+    CHECK(!f.bar.isOpen());
+    f.altTap();
+    CHECK(!f.bar.capturesInput());
+    f.press('o', SDL_KMOD_LCTRL);
+    CHECK(!f.bar.runPendingCommands());
+
+    // Access keys stop showing when the bar is disabled while Alt is held
+    f.bar.setEnabled(true);
+    f.send(key(SDL_EVENT_KEY_DOWN, SDLK_LALT, SDL_KMOD_LALT));
+    CHECK(f.bar.accessKeysVisible());
+    f.bar.setEnabled(false);
+    CHECK(f.bar.closeDisabled());
+    CHECK(!f.bar.accessKeysVisible());
+    f.send(key(SDL_EVENT_KEY_UP, SDLK_LALT));
+
+    f.bar.setEnabled(true);
+    f.click(20, 40);
+    CHECK_EQ(f.bar.openIndex(), kFile);
+}
+
+TEST_CASE(menu_commands_disabled_before_their_turn_dont_run) {
+    MenuFixture f;
+    f.item("mnuOpen")->onClick = [&f]() {
+        ++f.opened;
+        f.item("mnuAbout")->setEnabled(false);
+    };
+    f.press('o', SDL_KMOD_LCTRL);
+    f.press(SDLK_F1);
+    CHECK(f.bar.runPendingCommands());
+    CHECK_EQ(f.opened, 1);
+    CHECK_EQ(f.abouts, 0);
+
+    f.item("mnuAbout")->setEnabled(true);
+    f.press(SDLK_F1);
+    f.item("mnuAbout")->setEnabled(false);
+    CHECK(!f.bar.runPendingCommands()); // Nothing ran
+    CHECK_EQ(f.abouts, 0);
+}

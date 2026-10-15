@@ -96,6 +96,20 @@ void TabControl::movePage(int from, int to) {
     placeTabs();
 }
 
+int TabControl::nextUsable(int from, int step, bool wrap) const {
+    const int count = tabCount();
+    for (int i = 1; i <= count; ++i) {
+        int index = from + step * i;
+        if (wrap) {
+            index = (index % count + count) % count;
+        } else if (index < 0 || index >= count) {
+            break;
+        }
+        if (usable(index)) return index;
+    }
+    return -1;
+}
+
 // --- Measuring and layout ---
 void TabControl::measureHeader(TabItem& tab) {
     tab.textWidth_ = tab.measured_.measure(metrics_, tab.header_).x;
@@ -226,7 +240,7 @@ int TabControl::tabAt(int x, int y) const {
 
 // --- Renaming ---
 bool TabControl::startRename(int index) {
-    if (!allowRename || !isFocused() || !tab(index) || dragging_) return false;
+    if (!allowRename || !isFocused() || !usable(index) || dragging_) return false;
     if (index == renaming_) return true;
     endRename(true);
     select(index, false);
@@ -334,7 +348,7 @@ bool TabControl::handleEvent(const SDL_Event& e) {
                 return true;
             }
         }
-        const int hot = tabAt(x, y);
+        const int hot = usableTabAt(x, y);
         if (hot != hot_) {
             hot_  = hot;
             dirty = true;
@@ -348,7 +362,7 @@ bool TabControl::handleEvent(const SDL_Event& e) {
             endRename(true); // A press anywhere else keeps the new name
             dirty = true;
         }
-        const int index = e.button.button == SDL_BUTTON_LEFT ? tabAt(x, y) : -1;
+        const int index = e.button.button == SDL_BUTTON_LEFT ? usableTabAt(x, y) : -1;
         if (index >= 0) {
             if (e.button.clicks >= 2 && index == selected_ && startRename(index)) return true;
             select(index, true);
@@ -364,7 +378,7 @@ bool TabControl::handleEvent(const SDL_Event& e) {
         if (e.button.button == SDL_BUTTON_LEFT && pressed_ >= 0) {
             endDrag(true);
             pressed_ = -1;
-            hot_     = tabAt(toPixel(e.button.x), toPixel(e.button.y));
+            hot_     = usableTabAt(toPixel(e.button.x), toPixel(e.button.y));
             dirty    = true;
         }
         break;
@@ -380,13 +394,13 @@ bool TabControl::handleEvent(const SDL_Event& e) {
             if (by) wheelRest_ = 0; // At the end: don't save up movement past it
             return false;
         }
-        hot_ = tabAt(x, y);
+        hot_ = usableTabAt(x, y);
         return true;
     }
     default:
         break;
     }
-    if (TabItem* page = selectedTab()) dirty |= page->handleEvent(e);
+    if (TabItem* page = selectedTab(); page && page->isEnabled()) dirty |= page->handleEvent(e);
     return dirty;
 }
 
@@ -420,20 +434,20 @@ bool TabControl::handleKey(const SDL_KeyboardEvent& key) {
     if (key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI)) return false;
     const int count = tabCount();
     if (count == 0) return false;
+    int to = -1; // Disabled tabs are skipped; with none left that way, the selection stays
     if (key.key == (vertical() ? SDLK_UP : SDLK_LEFT)) {
-        select(std::max(selected_ - 1, 0), true);
-        return true;
+        to = nextUsable(selected_, -1, false);
+    } else if (key.key == (vertical() ? SDLK_DOWN : SDLK_RIGHT)) {
+        to = nextUsable(selected_, 1, false);
+    } else if (key.key == SDLK_HOME) {
+        to = nextUsable(-1, 1, false);
+    } else if (key.key == SDLK_END) {
+        to = nextUsable(count, -1, false);
+    } else {
+        return key.key == SDLK_F2 && startRename(selected_);
     }
-    if (key.key == (vertical() ? SDLK_DOWN : SDLK_RIGHT)) {
-        select(std::min(selected_ + 1, count - 1), true);
-        return true;
-    }
-    switch (key.key) {
-    case SDLK_HOME: select(0, true); return true;
-    case SDLK_END:  select(count - 1, true); return true;
-    case SDLK_F2:   return startRename(selected_);
-    default:        return false;
-    }
+    if (to >= 0) select(to, true);
+    return true;
 }
 
 bool TabControl::handleTabKey(const SDL_KeyboardEvent& key) {
@@ -460,7 +474,7 @@ bool TabControl::handleTabKey(const SDL_KeyboardEvent& key) {
         if (onTabMoved) onTabMoved(from, to);
         return true;
     }
-    select(((selected_ + step) % count + count) % count, true);
+    if (const int to = nextUsable(selected_, step, true); to >= 0) select(to, true);
     return true;
 }
 
@@ -500,6 +514,7 @@ void TabControl::renderTab(RenderContext& ctx, int index) {
     const int inset        = px(kInset);
     const SDL_Rect shade   = {slot.x + inset, slot.y + inset, slot.w - inset * 2, slot.h - inset * 2};
     const bool selected    = index == selected_;
+    const bool enabled     = tab.isEnabled(); // Also false while the whole control is disabled
     const int radius       = px(theme.cornerRadius);
 
     // Like the items of a combo box list: the selected tab is shaded and marked
@@ -522,14 +537,15 @@ void TabControl::renderTab(RenderContext& ctx, int index) {
         case Placement::Left:   bar = {shade.x, y, thick, h}; break;
         case Placement::Right:  bar = {shade.x + shade.w - thick, y, thick, h}; break;
         }
-        fillRoundedRect(renderer, bar, px(1), theme.accentNormal);
+        fillRoundedRect(renderer, bar, px(1), enabled ? theme.accentNormal : theme.accentDisabled);
     }
     if (selected && isFocused() && ctx.focusVisible && !isRenaming()) {
         strokeRoundedRect(renderer, shade, radius, theme.focusRing, px(1));
     }
 
     if (index == renaming_) return; // The rename box covers the header
-    tab.cache_.update(ctx, tab.header_, selected ? theme.textPrimary : theme.textSecondary);
+    const SDL_Color color = !enabled ? theme.textDisabled : (selected ? theme.textPrimary : theme.textSecondary);
+    tab.cache_.update(ctx, tab.header_, color);
     if (!tab.cache_.texture) return;
     const int textInset = px(kVerticalInset);
     const int textX     = vertical() ? slot.x + textInset : slot.x + (slot.w - tab.cache_.width) / 2;

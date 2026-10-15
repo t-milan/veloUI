@@ -94,7 +94,7 @@ std::string element(const MarkupNode& node) { return "<" + node.tag + ">"; }
 // Attributes every widget element supports: see registerId() and applyCommonAttributes()
 constexpr std::string_view kCommonAttributes[] = {
     "id", "width", "height", "minwidth", "minheight", "margin", "halign",
-    "valign", "row", "column", "rowspan", "columnspan", "tabstop",
+    "valign", "row", "column", "rowspan", "columnspan", "tabstop", "enabled",
 };
 
 // Throws for an attribute of node that is neither in allowed nor, for a
@@ -131,8 +131,9 @@ void registerId(Widget& widget, const MarkupNode& node, UIDocument& doc) {
     }
 }
 
-// Attributes every element supports: size, margin, alignment, grid cell and tab stop
+// Attributes every element supports: size, margin, alignment, grid cell, tab stop and enabled
 void applyCommonAttributes(Widget& widget, const MarkupNode& node) {
+    widget.setEnabled(parseBool(node.attr("enabled"), widget.isEnabled()));
     widget.tabStop   = parseBool(node.attr("tabstop"), widget.tabStop);
     widget.width     = parseSize(node.attr("width"), widget.width);
     widget.height    = parseSize(node.attr("height"), widget.height);

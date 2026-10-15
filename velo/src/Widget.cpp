@@ -233,9 +233,36 @@ SDL_Point TextMeasureCache::measure(const LayoutContext& ctx, const std::string&
 bool Widget::handleEvent(const SDL_Event& e) {
     bool dirty = false;
     for (auto& child : children) {
-        dirty |= child->handleEvent(e);
+        if (child->enabled_) dirty |= child->handleEvent(e); // Disabled ones take no input
     }
     return dirty;
+}
+
+void Widget::setEnabled(bool enabled) {
+    if (enabled == enabled_) return;
+    if (!enabled) {
+        // It gets no mouse input from now on: release the button far away, then
+        // move the pointer away, so nothing inside stays pressed, dragged or hovered
+        constexpr float kFarAway = -1.0e9f;
+        SDL_Event release{};
+        release.type          = SDL_EVENT_MOUSE_BUTTON_UP;
+        release.button.button = SDL_BUTTON_LEFT;
+        release.button.x = release.button.y = kFarAway;
+        handleEvent(release);
+        SDL_Event away{};
+        away.type     = SDL_EVENT_MOUSE_MOTION;
+        away.motion.x = away.motion.y = kFarAway;
+        handleEvent(away);
+    }
+    enabled_ = enabled;
+    invalidate(false);
+}
+
+bool Widget::isEnabled() const {
+    for (const Widget* widget = this; widget; widget = widget->parent_) {
+        if (!widget->enabled_) return false;
+    }
+    return true;
 }
 
 SDL_Point Widget::measure(const LayoutContext& ctx) {

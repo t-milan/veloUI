@@ -155,12 +155,6 @@ void MenuItem::setShortcut(std::string text) {
     invalidate(); // Sizes the dropdown
 }
 
-void MenuItem::setEnabled(bool enabled) {
-    if (enabled == enabled_) return;
-    enabled_ = enabled;
-    invalidate(false);
-}
-
 void MenuItem::setChecked(bool checked) {
     if (checked == checked_) return;
     checked_ = checked;
@@ -200,23 +194,62 @@ void MenuBar::closeMenus() {
     focused_ = keyboardCues_ = false;
 }
 
+bool MenuBar::closeDisabled() {
+    if (!isEnabled()) {
+        if (!capturesInput() && hotIndex_ < 0 && !altHeld_ && !keyboardCues_) return false;
+        close();
+        return true;
+    }
+    if (isOpen() && !canOpen(openIndex_)) {
+        closeMenus();
+        return true;
+    }
+    if (focused_ && !canOpen(hotIndex_)) {
+        const int next = adjacentMenu(hotIndex_, 1); // The next header that can open, if any
+        if (canOpen(next)) {
+            hotIndex_ = next;
+        } else {
+            closeMenus();
+        }
+        return true;
+    }
+    if (isOpen() && itemIndex_ >= 0 && !openMenu()->items_[itemIndex_]->selectable()) {
+        itemIndex_ = -1; // Down or Up highlights an enabled item again
+        return true;
+    }
+    return false;
+}
+
 bool MenuBar::runPendingCommands() {
     if (pending_.empty()) return false;
     std::vector<MenuItem*> commands;
     commands.swap(pending_); // Commands may queue more, e.g. by sending key events
-    for (MenuItem* item : commands) item->activate();
-    return true;
+    bool ran = false;
+    for (MenuItem* item : commands) {
+        if (!item->isEnabled()) continue; // Disabled since it was chosen, e.g. by an earlier command
+        item->activate();
+        ran = true;
+    }
+    return ran;
 }
 
 bool MenuBar::handleEvent(const SDL_Event& e) {
+    const bool closed = closeDisabled(); // Code may have disabled something since the last event
+    if (!isEnabled()) return closed;
+    bool changed = false;
     switch (e.type) {
-    case SDL_EVENT_KEY_DOWN:          return handleKeyDown(e.key);
-    case SDL_EVENT_KEY_UP:            return handleKeyUp(e.key);
-    case SDL_EVENT_MOUSE_MOTION:      return handleMouseMotion(toPixel(e.motion.x), toPixel(e.motion.y));
-    case SDL_EVENT_MOUSE_BUTTON_DOWN: return handleMouseDown(toPixel(e.button.x), toPixel(e.button.y), e.button.button);
-    case SDL_EVENT_MOUSE_BUTTON_UP:   return handleMouseUp(toPixel(e.button.x), toPixel(e.button.y), e.button.button);
-    default:                  return false;
+    case SDL_EVENT_KEY_DOWN:          changed = handleKeyDown(e.key); break;
+    case SDL_EVENT_KEY_UP:            changed = handleKeyUp(e.key); break;
+    case SDL_EVENT_MOUSE_MOTION:      changed = handleMouseMotion(toPixel(e.motion.x), toPixel(e.motion.y)); break;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        changed = handleMouseDown(toPixel(e.button.x), toPixel(e.button.y), e.button.button);
+        break;
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+        changed = handleMouseUp(toPixel(e.button.x), toPixel(e.button.y), e.button.button);
+        break;
+    default: break;
     }
+    return closed || changed;
 }
 
 bool MenuBar::handleKeyDown(const SDL_KeyboardEvent& key) {
@@ -392,7 +425,7 @@ bool MenuBar::handleMouseUp(int x, int y, Uint8 button) {
 
 bool MenuBar::canOpen(int index) const {
     return index >= 0 && index < static_cast<int>(menus_.size()) &&
-           menus_[index]->enabled_ && !menus_[index]->items_.empty();
+           menus_[index]->isEnabled() && !menus_[index]->items_.empty();
 }
 
 void MenuBar::open(int index, bool highlightFirst) {
@@ -466,7 +499,7 @@ int MenuBar::menuWithAccessKey(char key) const {
 
 MenuItem* MenuBar::findShortcut(const SDL_KeyboardEvent& key) const {
     for (const auto& menu : menus_) {
-        if (!menu->enabled_) continue;
+        if (!menu->isEnabled()) continue;
         for (const auto& item : menu->items_) {
             if (item->selectable() && item->shortcut_.matches(key)) return item.get();
         }
@@ -568,7 +601,7 @@ void MenuBar::render(RenderContext& ctx) {
             fillRect(ctx.renderer, {box.x, box.y + inset, box.w, box.h - inset * 2}, theme.menuHighlight);
         }
         renderText(ctx, menu, box.x + px(kHeaderPadding), box.y + box.h / 2,
-                   menu.enabled_ ? theme.menuText : theme.menuTextDisabled, font);
+                   menu.isEnabled() ? theme.menuText : theme.menuTextDisabled, font);
     }
 
     if (dropdownInWindow) renderDropdown(ctx, {0, 0});
@@ -616,7 +649,7 @@ void MenuBar::renderDropdown(RenderContext& ctx, SDL_Point origin) {
             fillRect(renderer, {slot.x + px(3), slot.y + line, slot.w - px(6), slot.h - line * 2}, theme.menuHighlight);
         }
 
-        const SDL_Color color = item.enabled_ ? theme.menuText : theme.menuTextDisabled;
+        const SDL_Color color = item.isEnabled() ? theme.menuText : theme.menuTextDisabled;
         if (item.checked_) {
             // Check mark centered in the gutter
             const int cx = box.x + px(kGutter) / 2;
@@ -636,7 +669,7 @@ void MenuBar::renderDropdown(RenderContext& ctx, SDL_Point origin) {
         renderText(ctx, item, box.x + px(kGutter), cy, color, font);
 
         if (!item.shortcutText_.empty()) {
-            item.shortcutCache_.update(ctx, item.shortcutText_, item.enabled_ ? theme.menuShortcutText : theme.menuTextDisabled, font);
+            item.shortcutCache_.update(ctx, item.shortcutText_, item.isEnabled() ? theme.menuShortcutText : theme.menuTextDisabled, font);
             const CachedText& text = item.shortcutCache_;
             if (text.texture) {
                 drawTexture(renderer, text.texture, {box.x + box.w - line - px(kRightPadding) - text.width,

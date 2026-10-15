@@ -44,9 +44,6 @@ public:
     explicit MenuItem(std::string_view header);
     static std::unique_ptr<MenuItem> separator();
 
-    void setEnabled(bool enabled);
-    bool isEnabled() const { return enabled_; }
-
     void setChecked(bool checked); // Shows a check mark, also if not checkable
     bool isChecked() const { return checked_; }
 
@@ -73,9 +70,8 @@ public:
 private:
     friend class MenuBar;
 
-    bool selectable() const { return enabled_ && !separator_; }
+    bool selectable() const { return isEnabled() && !separator_; }
 
-    bool enabled_ = true;
     bool checked_ = false;
     std::string text_;
     char accessKey_   = 0;
@@ -109,6 +105,8 @@ private:
 //    menu is keyboard driven. Right Alt is left alone, as it is AltGr on many
 //    keyboard layouts.
 //  - Shortcuts of enabled items work whenever no menu is open.
+//  - Disabling the open menu, or the bar, closes the menu; disabling the
+//    highlighted item only clears the highlight. A disabled bar takes no input.
 // Activated items are queued and run by runPendingCommands(), which Window calls
 // after repainting, so a command that blocks (e.g. a modal dialog) never shows
 // above a stale dropdown.
@@ -142,7 +140,14 @@ public:
     // Closes any open menu and leaves keyboard mode (e.g. when the window loses focus)
     void close();
 
-    // Activates the items chosen since the last call; returns true if any ran
+    // Closes the open menu if it, or the bar, has been disabled since, leaves
+    // keyboard mode the same way, and clears the highlight of a disabled item.
+    // Returns true if anything changed. handleEvent() does this first; Window
+    // also does it before it decides whether the menu captures an event.
+    bool closeDisabled();
+
+    // Activates the items chosen since the last call that are still enabled;
+    // returns true if any ran
     bool runPendingCommands();
 
     // The enabled item whose shortcut matches the key press, if any

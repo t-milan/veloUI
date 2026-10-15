@@ -36,8 +36,17 @@ SDL_Point ToggleButton::measureContent(const LayoutContext& ctx) {
 }
 
 SDL_Color ToggleButton::markFill(const Theme& theme) const {
+    if (!isEnabled()) return checked ? theme.accentDisabled : theme.controlDisabled;
     if (checked) return isPressed() ? theme.accentActive : (isHovered() ? theme.accentHover : theme.accentNormal);
     return isPressed() ? theme.toggleBgPressed : (isHovered() ? theme.toggleBgHover : theme.toggleBg);
+}
+
+SDL_Color ToggleButton::markBorder(const Theme& theme) const {
+    return isEnabled() ? theme.toggleBorder : theme.borderDisabled;
+}
+
+SDL_Color ToggleButton::markColor(const Theme& theme) const {
+    return isEnabled() ? theme.accentText : theme.accentTextDisabled;
 }
 
 void ToggleButton::render(RenderContext& ctx) {
@@ -48,7 +57,7 @@ void ToggleButton::render(RenderContext& ctx) {
 
     int right = mark.x + mark.w;
     int top = mark.y, bottom = mark.y + mark.h;
-    cache.update(ctx, text, ctx.theme.textPrimary);
+    cache.update(ctx, text, isEnabled() ? ctx.theme.textPrimary : ctx.theme.textDisabled);
     if (cache.texture) {
         const SDL_Rect dst = {mark.x + mark.w + px(kTextGap), cy - cache.height / 2, cache.width, cache.height};
         drawTexture(ctx.renderer, cache.texture, dst);
@@ -85,13 +94,13 @@ void CheckBox::renderMark(RenderContext& ctx, const SDL_Rect& rect) {
     const int radius     = std::min(px(theme.cornerRadius), rect.w / 4);
     const SDL_Color fill = markFill(theme);
     if (!checked) {
-        fillRoundedRectWithBorder(ctx.renderer, rect, radius, fill, theme.toggleBorder, px(1));
+        fillRoundedRectWithBorder(ctx.renderer, rect, radius, fill, markBorder(theme), px(1));
         return;
     }
     fillRoundedRect(ctx.renderer, rect, radius, fill);
     const int inset = rect.w / 5;
     drawGlyph(ctx.renderer, Glyph::CheckMark, {rect.x + inset, rect.y + inset, rect.w - inset * 2, rect.h - inset * 2},
-              theme.accentText);
+              markColor(theme));
 }
 
 // --- RadioButton ---
@@ -130,9 +139,12 @@ void RadioButton::click() {
 
 bool RadioButton::inTabOrder() const {
     if (checked) return true;
+    // The group's checked button, else its first; disabled buttons don't count
     const std::vector<RadioButton*> members = groupMembers();
-    if (std::any_of(members.begin(), members.end(), [](const RadioButton* r) { return r->checked; })) return false;
-    const auto first = std::find_if(members.begin(), members.end(), [](const RadioButton* r) { return r->tabStop; });
+    const auto checkedOne = [](const RadioButton* r) { return r->checked && r->isEnabled(); };
+    if (std::any_of(members.begin(), members.end(), checkedOne)) return false;
+    const auto stop  = [](const RadioButton* r) { return r->tabStop && r->isEnabled(); };
+    const auto first = std::find_if(members.begin(), members.end(), stop);
     return first == members.end() || *first == this;
 }
 
@@ -148,13 +160,13 @@ bool RadioButton::handleKey(const SDL_KeyboardEvent& key) {
     default:         return false;
     }
 
-    // The next button of the group that is on screen
+    // The next enabled button of the group that is on screen
     const std::vector<RadioButton*> members = groupMembers();
     const int count = static_cast<int>(members.size());
     const int index = static_cast<int>(std::find(members.begin(), members.end(), this) - members.begin());
     for (int i = 1; i < count; ++i) {
         RadioButton* next = members[((index + step * i) % count + count) % count];
-        if (next->bounds.w <= 0 || next->bounds.h <= 0) continue;
+        if (next->bounds.w <= 0 || next->bounds.h <= 0 || !next->isEnabled()) continue;
         next->click();
         passFocus(*next);
         return true;
@@ -166,14 +178,14 @@ void RadioButton::renderMark(RenderContext& ctx, const SDL_Rect& rect) {
     const Theme& theme   = ctx.theme;
     const SDL_Color fill = markFill(theme);
     if (!checked) {
-        fillRoundedRectWithBorder(ctx.renderer, rect, rect.w / 2, fill, theme.toggleBorder, px(1));
+        fillRoundedRectWithBorder(ctx.renderer, rect, rect.w / 2, fill, markBorder(theme), px(1));
         return;
     }
     // The dot grows under the pointer and shrinks while pressed, as on Windows 11
     fillRoundedRect(ctx.renderer, rect, rect.w / 2, fill);
     const int dot = px(isPressed() ? 8 : (isHovered() ? 12 : 10));
     fillRoundedRect(ctx.renderer, {rect.x + (rect.w - dot) / 2, rect.y + (rect.h - dot) / 2, dot, dot}, dot / 2,
-                    theme.accentText);
+                    markColor(theme));
 }
 
 } // namespace velo

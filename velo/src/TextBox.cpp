@@ -450,10 +450,12 @@ void TextBox::render(RenderContext& ctx) {
     const Theme& theme     = ctx.theme;
     SDL_Renderer* renderer = ctx.renderer;
     const bool focused     = isFocused();
+    const bool enabled     = isEnabled();
 
     const int border = px(1), padding = px(kPaddingX);
-    fillRoundedRectWithBorder(renderer, bounds, px(theme.cornerRadius), theme.inputBg,
-                              focused ? theme.inputBorderFocus : theme.inputBorder, border);
+    const SDL_Color& edge = focused ? theme.inputBorderFocus : (enabled ? theme.inputBorder : theme.borderDisabled);
+    fillRoundedRectWithBorder(renderer, bounds, px(theme.cornerRadius), enabled ? theme.inputBg : theme.controlDisabled,
+                              edge, border);
 
     const SDL_Rect view = {bounds.x + padding, bounds.y + border, std::max(bounds.w - padding * 2, 0),
                            std::max(bounds.h - border * 2, 0)};
@@ -473,13 +475,13 @@ void TextBox::render(RenderContext& ctx) {
     }
 
     if (!text_.empty()) {
-        textCache_.update(ctx, text_, theme.textPrimary);
+        textCache_.update(ctx, text_, enabled ? theme.textPrimary : theme.textDisabled);
         if (textCache_.texture) {
             drawTexture(renderer, textCache_.texture, {originX, bounds.y + (bounds.h - textCache_.height) / 2,
                                                        textCache_.width, textCache_.height});
         }
     } else if (!placeholder.empty()) {
-        placeholderCache_.update(ctx, placeholder, theme.inputPlaceholder);
+        placeholderCache_.update(ctx, placeholder, enabled ? theme.inputPlaceholder : theme.textDisabled);
         if (placeholderCache_.texture) {
             drawTexture(renderer, placeholderCache_.texture,
                         {view.x, bounds.y + (bounds.h - placeholderCache_.height) / 2, placeholderCache_.width,

@@ -67,6 +67,7 @@ void Label::setColor(SDL_Color newColor) {
 }
 
 SDL_Color Label::colorIn(const Theme& theme) const {
+    if (!isEnabled()) return theme.textDisabled;
     if (fixed) return color;
     return tone == Tone::Secondary ? theme.textSecondary : theme.textPrimary;
 }
@@ -166,8 +167,11 @@ bool Button::handleKey(const SDL_KeyboardEvent& key) {
 void Button::render(RenderContext& ctx) {
     const Theme& theme = ctx.theme;
     const bool down    = isPressed();
+    const bool enabled = isEnabled();
     SDL_Color bg;
-    if (isDefault) {
+    if (!enabled) {
+        bg = isDefault ? theme.accentDisabled : theme.controlDisabled;
+    } else if (isDefault) {
         bg = down ? theme.accentActive : (isHovered() ? theme.accentHover : theme.accentNormal);
     } else {
         bg = down ? theme.btnActive : (isHovered() ? theme.btnHover : theme.btnNormal);
@@ -179,8 +183,9 @@ void Button::render(RenderContext& ctx) {
     const int radius = px(theme.cornerRadius);
 
     // Body with a crisp 1px border highlight; 2px and stronger on the default button
-    const SDL_Color& border = isDefault ? theme.defaultBorder : theme.btnBorder;
-    fillRoundedRectWithBorder(ctx.renderer, body, radius, bg, border, px(isDefault ? 2 : 1));
+    const bool strong       = isDefault && enabled;
+    const SDL_Color& border = !enabled ? theme.borderDisabled : (isDefault ? theme.defaultBorder : theme.btnBorder);
+    fillRoundedRectWithBorder(ctx.renderer, body, radius, bg, border, px(strong ? 2 : 1));
 
     // Focus ring inside the body, clear of the default border and of neighbouring widgets
     if (isFocused() && ctx.focusVisible) {
@@ -190,7 +195,9 @@ void Button::render(RenderContext& ctx) {
     }
 
     // Centered cached label
-    cache.update(ctx, text, isDefault ? theme.accentText : theme.btnText);
+    const SDL_Color label = isDefault ? (enabled ? theme.accentText : theme.accentTextDisabled)
+                                      : (enabled ? theme.btnText : theme.textDisabled);
+    cache.update(ctx, text, label);
     if (cache.texture) {
         SDL_Rect txtRect = {
             body.x + (body.w - cache.width) / 2,

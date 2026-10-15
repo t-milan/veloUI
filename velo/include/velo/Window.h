@@ -78,7 +78,7 @@ public:
 
     // Focuses widget, a widget of this window, and scrolls the scroll viewers
     // around it to show it; null clears the focus. Returns false, changing
-    // nothing, if widget doesn't accept focus.
+    // nothing, if widget doesn't accept focus or is disabled.
     bool setFocus(Widget* widget);
 
     // Focuses the next (or previous) tab stop, as Tab (Shift+Tab) does, and shows
@@ -129,7 +129,8 @@ private:
     void focusAt(int x, int y);               // Focuses the widget clicked at x, y, if it accepts focus
     bool focusOn(Widget* widget);             // setFocus() without scrolling the widget into view
     void reveal(Widget& widget);              // Shows its tab pages and scrolls the scroll viewers around it to it
-    void leaveHiddenPages();                  // Focuses the tab control that hides the focused widget, if one does (showsChild())
+    void checkFocus();                        // Off a hidden widget to its tab control (showsChild()), off a disabled one to the next tab stop
+    void checkMenu();                         // Closes a menu that has been disabled (MenuBar::closeDisabled())
     bool scrollByKey(const SDL_KeyboardEvent& key); // Scroll keys for the scroll viewers around the focus
     void refreshHover();                      // Content moved under the pointer: hover what is now there
     Widget* nextTabStop(bool backward) const;

@@ -141,11 +141,13 @@ int main(int argc, char* argv[]) try {
                 </StackPanel>
             </Window>
         )xaml");
-        auto* title = dialog.getById<velo::TextBox>("txtTitle");
+        auto* title  = dialog.getById<velo::TextBox>("txtTitle");
+        auto* rename = dialog.getById<velo::Button>("btnRename");
         title->setText(window.title());
         title->selectAll(); // Typing replaces the old title
-        dialog.getById<velo::Button>("btnRename")->onClick = [&window, &dialog, title]() {
-            if (!title->getText().empty()) window.setTitle(title->getText());
+        title->onTextChanged = [title, rename]() { rename->setEnabled(!title->getText().empty()); };
+        rename->onClick      = [&window, &dialog, title]() {
+            window.setTitle(title->getText()); // Never empty: the button is disabled then
             dialog.close();
         };
         dialog.getById<velo::Button>("btnCancel")->onClick = [&dialog]() { dialog.close(); };

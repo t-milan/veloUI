@@ -160,6 +160,9 @@ class Window;
 // it when clicked or reached with Tab/Shift+Tab, and then receives key presses
 // through handleKey() before anything else in the window.
 //
+// A disabled widget (setEnabled(false)) and everything inside it take no mouse
+// input and can't be focused, and draw greyed out: render() checks isEnabled().
+//
 // Setters that change what a widget shows (setText(), setChecked(),
 // addChild()...) call invalidate(), so its window lays out again or repaints
 // on its own. Public fields (width, margin, placeholder...) can't: after
@@ -199,6 +202,14 @@ public:
 
     // True while the widget has the focus of its window and that window is active
     bool isFocused() const { return focused_; }
+
+    // Disabling a widget disables everything inside it too. It lets go of what
+    // it was pressing or dragging at once, and the window moves the focus off it
+    // to the next tab stop. Enter and Esc skip a disabled default or cancel button.
+    void setEnabled(bool enabled);
+
+    // False if this widget or one around it is disabled
+    bool isEnabled() const;
 
     // A key press or release while focused. Returns true if the widget used it;
     // the window then repaints and passes the key on to nobody else. Leave keys
@@ -311,6 +322,7 @@ private:
     SDL_Point desired_    = {0, 0};
     float scale_          = 1.0f;
     bool focused_         = false;
+    bool enabled_         = true;  // Its own setting; isEnabled() also asks the widgets around it
     Widget* parent_       = nullptr;
     Widget* focusRequest_ = nullptr; // Set by passFocus(), taken by the window
 };

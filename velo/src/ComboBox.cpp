@@ -307,10 +307,11 @@ void ComboBox::render(RenderContext& ctx) {
     SDL_Renderer* renderer = ctx.renderer;
 
     // Styled like a text box, shaded like a menu item while hovered or open
-    SDL_Color bg = theme.inputBg;
+    const bool enabled = isEnabled();
+    SDL_Color bg       = enabled ? theme.inputBg : theme.controlDisabled;
     if (hovered_ || open_) bg = over(theme.menuHighlight, bg);
     const int radius = px(theme.cornerRadius);
-    fillRoundedRectWithBorder(renderer, bounds, radius, bg, theme.inputBorder, px(1));
+    fillRoundedRectWithBorder(renderer, bounds, radius, bg, enabled ? theme.inputBorder : theme.borderDisabled, px(1));
     if (isFocused() && ctx.focusVisible) {
         const int inset = px(3);
         strokeRoundedRect(renderer, {bounds.x + inset, bounds.y + inset, bounds.w - inset * 2, bounds.h - inset * 2},
@@ -319,9 +320,9 @@ void ComboBox::render(RenderContext& ctx) {
 
     const int cy = bounds.y + bounds.h / 2;
     if (selected_ >= 0) {
-        textCache_.update(ctx, items_[selected_], theme.textPrimary);
+        textCache_.update(ctx, items_[selected_], enabled ? theme.textPrimary : theme.textDisabled);
     } else {
-        textCache_.update(ctx, placeholder, theme.inputPlaceholder);
+        textCache_.update(ctx, placeholder, enabled ? theme.inputPlaceholder : theme.textDisabled);
     }
     const int arrowWidth    = px(kArrowWidth);
     const SDL_Rect textArea = {bounds.x + px(kPaddingX), bounds.y, std::max(bounds.w - px(kPaddingX) - arrowWidth, 0),
@@ -334,7 +335,8 @@ void ComboBox::render(RenderContext& ctx) {
 
     const int arrowSize = px(kArrowSize);
     const int arrowX    = bounds.x + bounds.w - arrowWidth + (arrowWidth - arrowSize) / 2;
-    drawGlyph(renderer, Glyph::ChevronDown, {arrowX, cy - arrowSize / 2, arrowSize, arrowSize}, theme.textSecondary);
+    drawGlyph(renderer, Glyph::ChevronDown, {arrowX, cy - arrowSize / 2, arrowSize, arrowSize},
+              enabled ? theme.textSecondary : theme.textDisabled);
 }
 
 void ComboBox::renderPopup(RenderContext& ctx, SDL_Point origin) {

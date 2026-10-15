@@ -51,6 +51,15 @@ struct Theme {
     SDL_Color toggleBgPressed = {226, 226, 226, 255}; // #E2E2E2
     SDL_Color toggleBorder    = {0, 0, 0, 114};       // Translucent over the fill
 
+    // Disabled widgets (Widget::setEnabled): their text, and the fill and border
+    // of buttons, text boxes, combo boxes and unchecked marks. The default button
+    // and checked marks are filled with accentDisabled, marked in accentTextDisabled.
+    SDL_Color textDisabled       = {160, 160, 160, 255}; // #A0A0A0
+    SDL_Color controlDisabled    = {245, 245, 245, 255}; // #F5F5F5
+    SDL_Color borderDisabled     = {0, 0, 0, 40};        // Translucent over the fill
+    SDL_Color accentDisabled     = {190, 190, 190, 255}; // #BEBEBE
+    SDL_Color accentTextDisabled = {255, 255, 255, 255}; // #FFFFFF
+
     // Custom window chrome (title bar)
     SDL_Color titleBarBg        = {0, 0, 0, 0};         // Transparent: inherits the window background
     SDL_Color titleText         = {26, 26, 26, 255};    // #1A1A1A

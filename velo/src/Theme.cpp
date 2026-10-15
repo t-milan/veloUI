@@ -47,6 +47,12 @@ Theme Theme::dark() {
     t.toggleBgPressed = rgb(0x272727);
     t.toggleBorder    = rgb(0xFFFFFF, 139);
 
+    t.textDisabled       = rgb(0x787878);
+    t.controlDisabled    = rgb(0x2A2A2A);
+    t.borderDisabled     = rgb(0xFFFFFF, 32);
+    t.accentDisabled     = rgb(0x434343);
+    t.accentTextDisabled = rgb(0xA7A7A7);
+
     t.titleText         = rgb(0xFFFFFF);
     t.titleTextInactive = rgb(0x8A8A8A);
     t.captionHover      = rgb(0xFFFFFF, 15);
@@ -97,6 +103,12 @@ Theme Theme::classic() {
     t.toggleBgPressed = rgb(0x333338);
     t.toggleBorder    = rgb(0x71717A); // Zinc 500
 
+    t.textDisabled       = rgb(0x71717A); // Zinc 500
+    t.controlDisabled    = rgb(0x27272A); // Zinc 800
+    t.borderDisabled     = rgb(0x3F3F46); // Zinc 700
+    t.accentDisabled     = rgb(0x3F3F46);
+    t.accentTextDisabled = rgb(0xA1A1AA); // Zinc 400
+
     t.titleText         = rgb(0xE4E4E7); // Zinc 200
     t.titleTextInactive = rgb(0x71717A);
     t.captionHover      = rgb(0xFFFFFF, 24);
@@ -145,6 +157,12 @@ Theme Theme::nord() {
     t.toggleBgHover   = rgb(0x434C5E);
     t.toggleBgPressed = rgb(0x353B49);
     t.toggleBorder    = rgb(0x7B88A1);
+
+    t.textDisabled       = rgb(0x616E88);
+    t.controlDisabled    = rgb(0x333A47);
+    t.borderDisabled     = rgb(0x434C5E);
+    t.accentDisabled     = rgb(0x434C5E);
+    t.accentTextDisabled = rgb(0x8F9AAE);
 
     t.titleText         = rgb(0xD8DEE9);
     t.titleTextInactive = rgb(0x616E88);
