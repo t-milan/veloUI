@@ -136,7 +136,6 @@ TEST_CASE(tab_control_is_built_from_markup) {
     auto doc = velo::UIFactory::loadFromMarkup(R"(
         <Window><TabControl id="tabs" placement="Left" allowreorder="true" allowrename="TRUE" selectedindex="1">
             <TabItem id="first" header="First"><Label id="inFirst" text="1" /></TabItem>
-            <Label id="stray" text="Not a tab" />
             <TabItem header="Second" />
         </TabControl></Window>)");
     auto* tabs = doc.getById<TabControl>("tabs");
@@ -150,7 +149,6 @@ TEST_CASE(tab_control_is_built_from_markup) {
     CHECK_EQ(tabs->selectedIndex(), 1);
     CHECK(doc.getById<TabItem>("first") == tabs->tab(0));
     CHECK(doc.getById<Widget>("inFirst") != nullptr);
-    CHECK(doc.getById<Widget>("stray") == nullptr);
     CHECK_EQ(tabs->indexOf(*doc.getById<TabItem>("first")), 0);
     CHECK_EQ(tabs->indexOf(*doc.getById<Widget>("inFirst")), -1);
 }

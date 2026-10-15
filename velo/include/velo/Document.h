@@ -47,7 +47,11 @@ struct UIDocument {
 class UIFactory {
 public:
     // Colors the markup leaves out (the window background, label colors) come
-    // from the theme of the window that shows the document, when drawing
+    // from the theme of the window that shows the document, when drawing.
+    // Throws MarkupError for malformed markup, an unknown element or
+    // attribute, an element where it can't go (a <TabItem> outside a
+    // <TabControl>, children of a <Label>) or an id used twice. Attribute
+    // values that don't parse keep their defaults.
     static UIDocument loadFromMarkup(std::string_view markup);
 
 private:

@@ -289,7 +289,8 @@ one `Menu` (see [Menus](#menus)), before or after the content.
 | `MenuItem`   | `header`, `shortcut`, `enabled` (`true`), `checkable` (`false`), `checked` (`false`) |
 | `Separator`  | Line between items of a dropdown                              |
 
-Every element (except `Window`) also accepts:
+Every widget element (all but `Window`, `Menu`, `MenuItem`, `Separator` and
+`Item`) also accepts:
 
 | Attribute            | Meaning                                                |
 | -------------------- | ------------------------------------------------------ |
@@ -318,9 +319,25 @@ Colors must be `#RRGGBB`. Leave them out where you can: a `Label`'s
 `primary` and `secondary` colors and the window background come from the
 theme, so they work in both light and dark mode.
 
-Attribute values must be in double quotes. Comments, character entities
-(`&amp;` etc.) and text content between tags are not supported. Unknown
-elements become plain containers.
+Attribute values must be in double quotes and are taken as written:
+character entities (`&amp;` etc.) are not supported. Comments
+(`<!-- ... -->`) may go anywhere between elements; text between tags is
+not supported.
+
+Mistakes in markup are errors: `UIFactory::loadFromMarkup()`, and so
+`createWindow()` and `openDialog()`, throw `velo::MarkupError` for malformed
+markup (an unclosed or mismatched tag, an unquoted value), an unknown element
+or attribute, an element in the wrong place (a `TabItem` outside a
+`TabControl`, children of a `Button`) or an `id` used twice. Its `what()` gives
+the place, counting lines from the start of the markup string:
+
+```
+line 4, column 13: unknown attribute 'minWidth' on <Label> (attribute names are lowercase: 'minwidth')
+```
+
+Attribute names and element names are case-sensitive. Attribute *values*
+that don't parse (`width="wide"`, `halign="middle"`) are not errors yet: they
+keep the default.
 
 ## Using the library
 
@@ -362,7 +379,8 @@ target_link_libraries(hello PRIVATE velo::velo)
 velo_copy_runtime_dlls(hello)
 ```
 
-`Application` initializes SDL and throws `std::runtime_error` if it can't.
+`Application` initializes SDL and throws `std::runtime_error` if it can't;
+`createWindow()` throws `velo::MarkupError` for markup with mistakes.
 Call `Window::markDirty()` whenever you change widget state yourself: it re-runs layout
 (a new label text may change its size) and repaints. Redraws caused by input
 (hover, press) are tracked automatically. For anything beyond a toy,
@@ -1012,7 +1030,8 @@ Window management is still left to the OS, so it behaves like a native window:
 - All windows of an application share one theme.
 - Changing a widget's text doesn't re-layout or repaint on its own; call
   `Window::markDirty()`.
-- The parser does no error reporting; malformed markup produces a partial tree.
+- Attribute values that don't parse keep their default instead of being
+  reported as errors.
 - Custom chrome has only been tested on Windows 11. The Windows 11 Snap
   Layouts flyout (hovering the maximize button) isn't supported.
 - Icons must be BMP files (no SDL_image dependency); an icon file is drawn

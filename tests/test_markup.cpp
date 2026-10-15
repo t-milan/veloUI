@@ -4,6 +4,7 @@
 #include <check.h>
 
 #include <string>
+#include <string_view>
 
 using velo::MarkupParser;
 
@@ -51,9 +52,96 @@ TEST_CASE(missing_attribute_returns_default) {
     CHECK_EQ(node.attr("text", "fallback"), std::string("fallback"));
 }
 
-TEST_CASE(empty_or_non_markup_input_yields_empty_node) {
-    CHECK_EQ(MarkupParser::parse("").tag, std::string());
-    CHECK_EQ(MarkupParser::parse("   just text").tag, std::string());
+namespace {
+
+// What parsing markup throws, as "line L, column C: message"; "none" if it parses
+std::string parseError(std::string_view markup) {
+    try {
+        MarkupParser::parse(markup);
+    } catch (const velo::MarkupError& error) {
+        return error.what();
+    }
+    return "none";
+}
+
+} // namespace
+
+TEST_CASE(elements_know_where_they_start) {
+    auto root = MarkupParser::parse("<Window>\n    <StackPanel>\n\t<Label />  <Button />\n    </StackPanel>\n</Window>");
+    CHECK_EQ(root.line, 1);
+    CHECK_EQ(root.column, 1);
+    const auto& panel = root.children[0];
+    CHECK_EQ(panel.line, 2);
+    CHECK_EQ(panel.column, 5);
+    CHECK_EQ(panel.children[0].line, 3);
+    CHECK_EQ(panel.children[0].column, 2); // A tab is one column
+    CHECK_EQ(panel.children[1].column, 13);
+}
+
+TEST_CASE(comments_are_skipped) {
+    auto root = MarkupParser::parse("<!-- a --> <Window><!-- <Label /> --><Label /> <!-- c --></Window><!-- d -->");
+    CHECK_EQ(root.tag, std::string("Window"));
+    CHECK_EQ(root.children.size(), size_t{1});
+    CHECK_EQ(parseError("<Window><!-- oops </Window>"), std::string("line 1, column 9: the comment is not closed with '-->'"));
+}
+
+TEST_CASE(markup_without_a_root_element_is_an_error) {
+    CHECK_EQ(parseError(""), std::string("line 1, column 1: the markup has no root element"));
+    CHECK_EQ(parseError("  \n  <!-- only -->"), std::string("line 2, column 16: the markup has no root element"));
+    CHECK_EQ(parseError("   just text"), std::string("line 1, column 4: expected '<' to start the root element, found 'j'"));
+    CHECK_EQ(parseError("< Label />"), std::string("line 1, column 2: expected an element name after '<', found ' '"));
+}
+
+TEST_CASE(content_after_the_root_element_is_an_error) {
+    CHECK_EQ(parseError("<Window /><Window />"), std::string("line 1, column 11: only one root element is allowed"));
+    CHECK_EQ(parseError("<Window /> x"), std::string("line 1, column 12: expected nothing after the root element, found 'x'"));
+}
+
+TEST_CASE(malformed_attributes_are_errors) {
+    // These used to loop forever
+    CHECK_EQ(parseError("<Label text='hi' />"),
+             std::string("line 1, column 13: the value of attribute 'text' must be in double quotes, found '''"));
+    CHECK_EQ(parseError(R"(<Label text="a" / >)"),
+             std::string("line 1, column 17: expected an attribute name, '>' or '/>' in <Label>, found '/'"));
+
+    CHECK_EQ(parseError("<Label width=40 />"),
+             std::string("line 1, column 14: the value of attribute 'width' must be in double quotes, found '4'"));
+    CHECK_EQ(parseError(R"(<Label text "hi" />)"), std::string("line 1, column 13: expected '=' after attribute 'text', found '\"'"));
+    CHECK_EQ(parseError(R"(<Label text="hi />)"), std::string("line 1, column 13: the value of attribute 'text' is not closed with '\"'"));
+    CHECK_EQ(parseError(R"(<Label text="a" text="b" />)"), std::string("line 1, column 17: attribute 'text' appears twice in <Label>"));
+    CHECK_EQ(parseError(R"(<Label text="a")"),
+             std::string("line 1, column 1: <Label> is not closed: the markup ends inside its start tag"));
+}
+
+TEST_CASE(columns_count_characters) {
+    CHECK_EQ(parseError("<Label text=\"\xC3\xA9\" / >"), // "é" is two bytes
+             std::string("line 1, column 17: expected an attribute name, '>' or '/>' in <Label>, found '/'"));
+    CHECK_EQ(parseError("<Label>\xC3\xA9</Label>"),
+             std::string("line 1, column 8: text between tags is not supported (inside <Label>); use an attribute such as text=\"...\""));
+}
+
+TEST_CASE(mismatched_and_missing_end_tags_are_errors) {
+    CHECK_EQ(parseError("<Window>\n    <StackPanel>\n    </Grid>\n</Window>"),
+             std::string("line 3, column 5: expected </StackPanel> to close the <StackPanel> at line 2, column 5, found </Grid>"));
+    CHECK_EQ(parseError("<Window>\n    <Label />"),
+             std::string("line 1, column 1: <Window> is not closed: the markup ends before </Window>"));
+    CHECK_EQ(parseError("<Window></Window"), std::string("line 1, column 17: expected '>' to end </Window>, found the end of the markup"));
+}
+
+TEST_CASE(text_between_tags_is_an_error) {
+    CHECK_EQ(parseError("<Window>\n  <Label>Hello</Label>\n</Window>"),
+             std::string("line 2, column 10: text between tags is not supported (inside <Label>); use an attribute such as text=\"...\""));
+}
+
+TEST_CASE(markup_error_has_location_and_message) {
+    try {
+        MarkupParser::parse("<Window>\n  <Label>");
+        CHECK(false);
+    } catch (const velo::MarkupError& error) {
+        CHECK_EQ(error.line(), 2);
+        CHECK_EQ(error.column(), 3);
+        CHECK_EQ(error.message(), std::string("<Label> is not closed: the markup ends before </Label>"));
+    }
 }
 
 TEST_CASE(parse_hex_color) {

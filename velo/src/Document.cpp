@@ -11,6 +11,10 @@
 #include <algorithm>
 #include <cctype>
 #include <charconv>
+#include <initializer_list>
+#include <iterator>
+#include <string_view>
+#include <vector>
 
 namespace velo {
 
@@ -81,10 +85,49 @@ bool parseBool(const std::string& value, bool fallback) {
     return fallback;
 }
 
+[[noreturn]] void fail(const MarkupNode& node, const std::string& message) {
+    throw MarkupError(node.line, node.column, message);
+}
+
+std::string element(const MarkupNode& node) { return "<" + node.tag + ">"; }
+
+// Attributes every widget element supports: see registerId() and applyCommonAttributes()
+constexpr std::string_view kCommonAttributes[] = {
+    "id", "width", "height", "minwidth", "minheight", "margin", "halign",
+    "valign", "row", "column", "rowspan", "columnspan", "tabstop",
+};
+
+// Throws for an attribute of node that is neither in allowed nor, for a
+// widget element, a common attribute
+void checkAttributes(const MarkupNode& node, std::initializer_list<std::string_view> allowed, bool widget = true) {
+    auto known = [&](std::string_view name) {
+        return std::find(allowed.begin(), allowed.end(), name) != allowed.end() ||
+               (widget && std::find(std::begin(kCommonAttributes), std::end(kCommonAttributes), name) !=
+                              std::end(kCommonAttributes));
+    };
+    std::vector<std::string> unknown;
+    for (const auto& [name, value] : node.attributes) {
+        if (!known(name)) unknown.push_back(name);
+    }
+    if (unknown.empty()) return;
+
+    std::sort(unknown.begin(), unknown.end()); // Report the same one every time
+    std::string message = "unknown attribute '" + unknown[0] + "' on " + element(node);
+    const std::string lower = toLower(unknown[0]);
+    if (lower != unknown[0] && known(lower)) message += " (attribute names are lowercase: '" + lower + "')";
+    fail(node, message);
+}
+
+void checkNoChildren(const MarkupNode& node) {
+    if (!node.children.empty()) {
+        fail(node.children[0], element(node) + " can't contain elements, found " + element(node.children[0]));
+    }
+}
+
 void registerId(Widget& widget, const MarkupNode& node, UIDocument& doc) {
     widget.id = node.attr("id");
-    if (!widget.id.empty()) {
-        doc.idRegistry[widget.id] = &widget;
+    if (!widget.id.empty() && !doc.idRegistry.emplace(widget.id, &widget).second) {
+        fail(node, "id '" + widget.id + "' is used more than once");
     }
 }
 
@@ -110,29 +153,34 @@ void applyCommonAttributes(Widget& widget, const MarkupNode& node) {
 UIDocument UIFactory::loadFromMarkup(std::string_view markup) {
     UIDocument doc;
     MarkupNode rootNode = MarkupParser::parse(markup);
+    if (rootNode.tag != "Window") fail(rootNode, "the root element must be <Window>, found " + element(rootNode));
+    checkAttributes(rootNode, {"title", "width", "height", "bg", "chrome", "resizable", "icon", "renderer"}, false);
 
-    if (rootNode.tag == "Window") {
-        doc.title   = rootNode.attr("title", doc.title);
-        doc.width   = parseSize(rootNode.attr("width"), doc.width);
-        doc.height  = parseSize(rootNode.attr("height"), doc.height);
-        const SDL_Color unset = {0, 0, 0, 0};
-        const SDL_Color bg    = parseHexColor(rootNode.attr("bg"), unset);
-        if (bg.a) doc.bgColor = bg;
-        doc.customChrome = rootNode.attr("chrome", "custom") != "system";
-        doc.resizable    = parseBool(rootNode.attr("resizable"), true);
-        doc.iconPath     = rootNode.attr("icon");
-        const std::string renderer = toLower(rootNode.attr("renderer"));
-        doc.renderer = renderer == "hardware"   ? RenderBackend::Hardware
-                       : renderer == "software" ? RenderBackend::Software
-                                                : RenderBackend::Default;
+    doc.title   = rootNode.attr("title", doc.title);
+    doc.width   = parseSize(rootNode.attr("width"), doc.width);
+    doc.height  = parseSize(rootNode.attr("height"), doc.height);
+    const SDL_Color unset = {0, 0, 0, 0};
+    const SDL_Color bg    = parseHexColor(rootNode.attr("bg"), unset);
+    if (bg.a) doc.bgColor = bg;
+    doc.customChrome = rootNode.attr("chrome", "custom") != "system";
+    doc.resizable    = parseBool(rootNode.attr("resizable"), true);
+    doc.iconPath     = rootNode.attr("icon");
+    const std::string renderer = toLower(rootNode.attr("renderer"));
+    doc.renderer = renderer == "hardware"   ? RenderBackend::Hardware
+                   : renderer == "software" ? RenderBackend::Software
+                                            : RenderBackend::Default;
 
-        // An optional <Menu> plus one content element, in either order
-        for (const auto& child : rootNode.children) {
-            if (child.tag == "Menu") {
-                if (!doc.menu) doc.menu = buildMenu(child, doc);
-            } else if (!doc.root) {
-                doc.root = buildWidget(child, doc);
+    // An optional <Menu> plus one content element, in either order
+    for (const auto& child : rootNode.children) {
+        if (child.tag == "Menu") {
+            if (doc.menu) fail(child, "a <Window> can have only one <Menu>");
+            doc.menu = buildMenu(child, doc);
+        } else {
+            if (doc.root) {
+                fail(child, "a <Window> can have only one content element; put them in a panel such as <StackPanel>");
             }
+            if (child.tag == "TabItem") fail(child, "<TabItem> must be inside a <TabControl>");
+            doc.root = buildWidget(child, doc);
         }
     }
     return doc;
@@ -142,6 +190,7 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
     std::unique_ptr<Widget> widget;
 
     if (node.tag == "StackPanel") {
+        checkAttributes(node, {"orientation", "padding", "spacing"});
         auto panel         = std::make_unique<StackPanel>();
         panel->orientation = toLower(node.attr("orientation")) == "horizontal"
                                  ? StackPanel::Orientation::Horizontal
@@ -150,6 +199,7 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
         panel->spacing     = parseInt(node.attr("spacing"), 14);
         widget             = std::move(panel);
     } else if (node.tag == "Grid") {
+        checkAttributes(node, {"rows", "columns", "padding", "spacing", "rowspacing", "columnspacing"});
         auto grid           = std::make_unique<Grid>();
         grid->rows          = parseGridLengths(node.attr("rows"));
         grid->columns       = parseGridLengths(node.attr("columns"));
@@ -159,11 +209,14 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
         grid->columnSpacing = parseInt(node.attr("columnspacing"), spacing);
         widget              = std::move(grid);
     } else if (node.tag == "ScrollViewer") {
+        checkAttributes(node, {"vscroll", "hscroll"});
         auto viewer        = std::make_unique<ScrollViewer>();
         viewer->vertical   = parseScrollBar(node.attr("vscroll"), viewer->vertical);
         viewer->horizontal = parseScrollBar(node.attr("hscroll"), viewer->horizontal);
         widget             = std::move(viewer);
     } else if (node.tag == "Label") {
+        checkAttributes(node, {"text", "color"});
+        checkNoChildren(node);
         // "primary" (default) or "secondary" follow the theme; #RRGGBB is fixed
         const std::string color = node.attr("color");
         const SDL_Color fixed   = parseHexColor(color, {0, 0, 0, 0});
@@ -175,35 +228,48 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
                                              secondary ? Label::Tone::Secondary : Label::Tone::Primary);
         }
     } else if (node.tag == "Button") {
+        checkAttributes(node, {"text", "default", "cancel"});
+        checkNoChildren(node);
         auto button       = std::make_unique<Button>(node.attr("text"), 150, 38); // Default size; attributes override
         button->isDefault = parseBool(node.attr("default"), false);
         button->isCancel  = parseBool(node.attr("cancel"), false);
         widget            = std::move(button);
     } else if (node.tag == "TextBox") {
+        checkAttributes(node, {"text", "placeholder"});
+        checkNoChildren(node);
         auto box         = std::make_unique<TextBox>(node.attr("text"));
         box->placeholder = node.attr("placeholder");
         widget           = std::move(box);
     } else if (node.tag == "CheckBox") {
+        checkAttributes(node, {"text", "checked"});
+        checkNoChildren(node);
         auto box = std::make_unique<CheckBox>(node.attr("text"));
         box->setChecked(parseBool(node.attr("checked"), false));
         widget = std::move(box);
     } else if (node.tag == "RadioButton") {
+        checkAttributes(node, {"text", "checked", "group"});
+        checkNoChildren(node);
         auto radio = std::make_unique<RadioButton>(node.attr("text"), node.attr("group"));
         radio->setChecked(parseBool(node.attr("checked"), false)); // Not in the tree yet: leaves the others alone
         widget = std::move(radio);
     } else if (node.tag == "ComboBox") {
         // Its children are the items, not widgets
+        checkAttributes(node, {"placeholder", "selectedindex"});
         auto combo         = std::make_unique<ComboBox>();
         combo->placeholder = node.attr("placeholder");
         for (const auto& child : node.children) {
-            if (child.tag == "Item") combo->addItem(child.attr("text"));
+            if (child.tag != "Item") fail(child, "<ComboBox> can contain only <Item>s, found " + element(child));
+            checkAttributes(child, {"text"}, false);
+            checkNoChildren(child);
+            combo->addItem(child.attr("text"));
         }
         combo->setSelectedIndex(parseInt(node.attr("selectedindex"), -1));
         applyCommonAttributes(*combo, node);
         registerId(*combo, node, doc);
         return combo;
     } else if (node.tag == "TabControl") {
-        // Its children are its tabs: other elements are left out
+        // Its children are its tabs
+        checkAttributes(node, {"placement", "selectedindex", "allowreorder", "allowrename"});
         auto tabs              = std::make_unique<TabControl>();
         const std::string side = toLower(node.attr("placement"));
         tabs->placement        = side == "bottom" ? TabControl::Placement::Bottom
@@ -213,37 +279,49 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
         tabs->allowReorder     = parseBool(node.attr("allowreorder"), false);
         tabs->allowRename      = parseBool(node.attr("allowrename"), false);
         for (const auto& child : node.children) {
-            if (child.tag == "TabItem") tabs->addChild(buildWidget(child, doc));
+            if (child.tag != "TabItem") fail(child, "<TabControl> can contain only <TabItem>s, found " + element(child));
+            tabs->addChild(buildWidget(child, doc));
         }
         tabs->setSelectedIndex(parseInt(node.attr("selectedindex"), 0));
         applyCommonAttributes(*tabs, node);
         registerId(*tabs, node, doc);
         return tabs;
     } else if (node.tag == "TabItem") {
+        checkAttributes(node, {"header"});
         widget = std::make_unique<TabItem>(node.attr("header"));
+    } else if (node.tag == "Item") {
+        fail(node, "<Item> must be inside a <ComboBox>");
+    } else if (node.tag == "MenuItem" || node.tag == "Separator") {
+        fail(node, element(node) + " must be inside a <Menu>");
+    } else if (node.tag == "Menu") {
+        fail(node, "<Menu> must be a child of <Window>");
     } else {
-        widget = std::make_unique<Widget>();
+        fail(node, "unknown element " + element(node));
     }
 
     applyCommonAttributes(*widget, node);
     registerId(*widget, node, doc);
 
     for (const auto& childNode : node.children) {
+        if (childNode.tag == "TabItem") fail(childNode, "<TabItem> must be inside a <TabControl>");
         widget->addChild(buildWidget(childNode, doc));
     }
     return widget;
 }
 
 std::unique_ptr<MenuBar> UIFactory::buildMenu(const MarkupNode& node, UIDocument& doc) {
+    checkAttributes(node, {"id"}, false);
     auto bar = std::make_unique<MenuBar>();
     registerId(*bar, node, doc);
     for (const auto& child : node.children) {
-        if (child.tag == "MenuItem") bar->addMenu(buildMenuItem(child, doc, true));
+        if (child.tag != "MenuItem") fail(child, "<Menu> can contain only <MenuItem>s, found " + element(child));
+        bar->addMenu(buildMenuItem(child, doc, true));
     }
     return bar;
 }
 
 std::unique_ptr<MenuItem> UIFactory::buildMenuItem(const MarkupNode& node, UIDocument& doc, bool topLevel) {
+    checkAttributes(node, {"id", "header", "shortcut", "enabled", "checkable", "checked"}, false);
     auto item       = std::make_unique<MenuItem>(node.attr("header"));
     item->enabled   = parseBool(node.attr("enabled"), true);
     item->checked   = parseBool(node.attr("checked"), false);
@@ -252,13 +330,18 @@ std::unique_ptr<MenuItem> UIFactory::buildMenuItem(const MarkupNode& node, UIDoc
     registerId(*item, node, doc);
 
     // Top-level menus hold commands and separators; deeper nesting is not supported
-    if (topLevel) {
-        for (const auto& child : node.children) {
-            if (child.tag == "MenuItem") {
-                item->addItem(buildMenuItem(child, doc, false));
-            } else if (child.tag == "Separator") {
-                item->addItem(MenuItem::separator());
-            }
+    if (!topLevel && !node.children.empty()) {
+        fail(node.children[0], "menus can't nest: a <MenuItem> inside a menu can't contain elements");
+    }
+    for (const auto& child : node.children) {
+        if (child.tag == "MenuItem") {
+            item->addItem(buildMenuItem(child, doc, false));
+        } else if (child.tag == "Separator") {
+            checkAttributes(child, {}, false);
+            checkNoChildren(child);
+            item->addItem(MenuItem::separator());
+        } else {
+            fail(child, "a menu can contain only <MenuItem>s and <Separator>s, found " + element(child));
         }
     }
     return item;

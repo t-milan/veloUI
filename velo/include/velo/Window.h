@@ -90,7 +90,7 @@ public:
     // Opens a modal dialog owned by this window and returns at once: this window
     // ignores input until the dialog closes. Results come back through the
     // dialog's onClosed or its widgets' callbacks. Dialogs are centered on their
-    // parent.
+    // parent. Throws MarkupError if the markup has mistakes.
     Window& openDialog(std::string_view markup);
     Window& openDialog(UIDocument document);
 

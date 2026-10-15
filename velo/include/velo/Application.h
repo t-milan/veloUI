@@ -35,7 +35,8 @@ public:
     ~Application();
 
     // Creates, paints and shows a top-level window. Throws std::runtime_error
-    // if the window can't be created.
+    // if the window can't be created, MarkupError if the markup has mistakes
+    // (see UIFactory::loadFromMarkup()).
     Window& createWindow(std::string_view markup);
     Window& createWindow(UIDocument document);
 

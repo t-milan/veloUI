@@ -4,6 +4,7 @@
 #include <check.h>
 
 #include <string>
+#include <string_view>
 
 using velo::Button;
 using velo::Label;
@@ -24,6 +25,16 @@ constexpr const char* kMarkup = R"xaml(
 
 bool sameRect(const SDL_Rect& r, int x, int y, int w, int h) {
     return r.x == x && r.y == y && r.w == w && r.h == h;
+}
+
+// What loading markup throws, as "line L, column C: message"; "none" if it loads
+std::string loadError(std::string_view markup) {
+    try {
+        UIFactory::loadFromMarkup(markup);
+    } catch (const velo::MarkupError& error) {
+        return error.what();
+    }
+    return "none";
 }
 
 } // namespace
@@ -97,10 +108,71 @@ TEST_CASE(window_size_auto_and_resizable_attributes) {
     CHECK(!fitted.resizable);
 }
 
-TEST_CASE(non_window_root_yields_empty_document) {
-    auto doc = UIFactory::loadFromMarkup(R"(<StackPanel><Label text="x" /></StackPanel>)");
+TEST_CASE(non_window_root_is_an_error) {
+    CHECK_EQ(loadError(R"(<StackPanel><Label text="x" /></StackPanel>)"),
+             std::string("line 1, column 1: the root element must be <Window>, found <StackPanel>"));
+}
+
+TEST_CASE(syntax_errors_come_through_the_factory) {
+    CHECK_EQ(loadError("<Window>\n  <Label text='x' />\n</Window>"),
+             std::string("line 2, column 15: the value of attribute 'text' must be in double quotes, found '''"));
+}
+
+TEST_CASE(unknown_elements_and_attributes_are_errors) {
+    CHECK_EQ(loadError(R"(<Window><StackPanel><Lable text="x" /></StackPanel></Window>)"),
+             std::string("line 1, column 21: unknown element <Lable>"));
+    CHECK_EQ(loadError(R"(<Window><Label colour="#FFFFFF" /></Window>)"),
+             std::string("line 1, column 9: unknown attribute 'colour' on <Label>"));
+    CHECK_EQ(loadError(R"(<Window><Label minWidth="40" /></Window>)"),
+             std::string("line 1, column 9: unknown attribute 'minWidth' on <Label> (attribute names are lowercase: 'minwidth')"));
+    CHECK_EQ(loadError(R"(<Window titel="x"><StackPanel /></Window>)"),
+             std::string("line 1, column 1: unknown attribute 'titel' on <Window>"));
+    CHECK_EQ(loadError(R"(<Window><Label zz="1" aa="2" /></Window>)"), // The same one every time
+             std::string("line 1, column 9: unknown attribute 'aa' on <Label>"));
+    CHECK_EQ(loadError(R"(<Window><Menu><MenuItem header="File" margin="4" /></Menu></Window>)"),
+             std::string("line 1, column 15: unknown attribute 'margin' on <MenuItem>"));
+    CHECK_EQ(loadError(R"(<Window><ComboBox><Item text="a" id="x" /></ComboBox></Window>)"),
+             std::string("line 1, column 19: unknown attribute 'id' on <Item>"));
+}
+
+TEST_CASE(misplaced_elements_are_errors) {
+    CHECK_EQ(loadError("<Window><Label /><Label /></Window>"),
+             std::string("line 1, column 18: a <Window> can have only one content element; put them in a panel such as <StackPanel>"));
+    CHECK_EQ(loadError("<Window><Menu /><Menu /></Window>"), std::string("line 1, column 17: a <Window> can have only one <Menu>"));
+    CHECK_EQ(loadError("<Window><Button><Label /></Button></Window>"),
+             std::string("line 1, column 17: <Button> can't contain elements, found <Label>"));
+    CHECK_EQ(loadError("<Window><TabItem /></Window>"), std::string("line 1, column 9: <TabItem> must be inside a <TabControl>"));
+    CHECK_EQ(loadError("<Window><StackPanel><TabItem /></StackPanel></Window>"),
+             std::string("line 1, column 21: <TabItem> must be inside a <TabControl>"));
+    CHECK_EQ(loadError("<Window><TabControl><TabItem /><Label /></TabControl></Window>"),
+             std::string("line 1, column 32: <TabControl> can contain only <TabItem>s, found <Label>"));
+    CHECK_EQ(loadError("<Window><StackPanel><Item /></StackPanel></Window>"),
+             std::string("line 1, column 21: <Item> must be inside a <ComboBox>"));
+    CHECK_EQ(loadError("<Window><ComboBox><Label /></ComboBox></Window>"),
+             std::string("line 1, column 19: <ComboBox> can contain only <Item>s, found <Label>"));
+    CHECK_EQ(loadError("<Window><StackPanel><Menu /></StackPanel></Window>"),
+             std::string("line 1, column 21: <Menu> must be a child of <Window>"));
+    CHECK_EQ(loadError("<Window><StackPanel><MenuItem /></StackPanel></Window>"),
+             std::string("line 1, column 21: <MenuItem> must be inside a <Menu>"));
+    CHECK_EQ(loadError("<Window><Menu><Separator /></Menu></Window>"),
+             std::string("line 1, column 15: <Menu> can contain only <MenuItem>s, found <Separator>"));
+    CHECK_EQ(loadError("<Window><Menu><MenuItem><Label /></MenuItem></Menu></Window>"),
+             std::string("line 1, column 25: a menu can contain only <MenuItem>s and <Separator>s, found <Label>"));
+    CHECK_EQ(loadError("<Window><Menu><MenuItem><MenuItem><MenuItem /></MenuItem></MenuItem></Menu></Window>"),
+             std::string("line 1, column 35: menus can't nest: a <MenuItem> inside a menu can't contain elements"));
+}
+
+TEST_CASE(duplicate_ids_are_errors) {
+    CHECK_EQ(loadError(R"(<Window><StackPanel><Label id="a" /><Label id="a" /></StackPanel></Window>)"),
+             std::string("line 1, column 37: id 'a' is used more than once"));
+    CHECK_EQ(loadError(R"(<Window><Menu><MenuItem id="a" /></Menu><Label id="a" /></Window>)"),
+             std::string("line 1, column 41: id 'a' is used more than once"));
+}
+
+TEST_CASE(window_without_content_is_allowed) {
+    auto doc = UIFactory::loadFromMarkup(R"(<Window title="Empty" />)");
     CHECK(doc.root == nullptr);
-    CHECK(doc.idRegistry.empty());
+    CHECK_EQ(doc.title, std::string("Empty"));
 }
 
 TEST_CASE(button_defaults_when_size_omitted) {
