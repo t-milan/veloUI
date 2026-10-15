@@ -10,6 +10,7 @@
 #include <velo/Grid.h>
 #include <velo/Icon.h>
 #include <velo/Markup.h>
+#include <velo/TabControl.h>
 #include <velo/Widgets.h>
 
 #include <algorithm>
@@ -62,6 +63,36 @@ const char* kDemoMarkup = R"xaml(
     </Window>
 )xaml";
 
+// Three tabs of a few widgets each, like the layout demo's
+const char* kTabsMarkup = R"xaml(
+    <Window title="VeloUI - Tabs" width="520" height="360">
+        <TabControl id="tabs" allowreorder="true" allowrename="true">
+            <TabItem header="System Summary">
+                <Grid columns="auto,*" rows="auto,auto,auto,auto" columnspacing="24" rowspacing="6" margin="0,12,0,0">
+                    <Label text="Processor" color="secondary" />
+                    <Label text="Core 2 Duo E8400" column="1" halign="right" />
+                    <Label text="Memory" color="secondary" row="1" />
+                    <Label text="4 GB DDR2" row="1" column="1" halign="right" />
+                    <Label text="Graphics" color="secondary" row="2" />
+                    <Label text="GeForce 9600 GT" row="2" column="1" halign="right" />
+                    <Label text="Storage" color="secondary" row="3" />
+                    <Label text="250 GB SATA" row="3" column="1" halign="right" />
+                </Grid>
+            </TabItem>
+            <TabItem header="Notes">
+                <StackPanel padding="0" spacing="8" margin="0,12,0,0">
+                    <Label text="Drag a tab to move it." color="secondary" />
+                    <TextBox placeholder="Type a note" />
+                    <Button text="Save" />
+                </StackPanel>
+            </TabItem>
+            <TabItem header="About">
+                <Label text="Ctrl+Tab switches tabs." color="secondary" valign="top" />
+            </TabItem>
+        </TabControl>
+    </Window>
+)xaml";
+
 // A grid of n rows: a caption label, a right-aligned value label and a button per row
 std::string largeMarkup(int rows) {
     std::string m = R"(<Window title="Large" width="800" height="600"><Grid columns="auto,*,120" rows=")";
@@ -97,6 +128,9 @@ void benchParsing() {
     report("parse + build demo document", measureNs(20000, [] {
         g_sink += velo::UIFactory::loadFromMarkup(kDemoMarkup).idRegistry.size();
     }));
+    report("parse + build tabs demo", measureNs(5000, [] {
+        g_sink += velo::UIFactory::loadFromMarkup(kTabsMarkup).idRegistry.size();
+    }));
     for (int rows : {100, 1000, 10000}) {
         std::string markup = largeMarkup(rows);
         int iterations     = std::max(2, 200000 / (rows * 3));
@@ -115,6 +149,9 @@ void benchLayout(TTF_Font* font) {
     auto demo = velo::UIFactory::loadFromMarkup(kDemoMarkup);
     report("demo layout, fake text metrics", measureNs(100000, [&] { velo::layoutTree(*demo.root, {0, 32, 440, 230}, fakeText()); }));
     report("demo layout, TTF text metrics", measureNs(20000, [&] { velo::layoutTree(*demo.root, {0, 32, 440, 230}, ttf); }));
+    auto tabs = velo::UIFactory::loadFromMarkup(kTabsMarkup);
+    report("tabs demo layout, fake text metrics", measureNs(20000, [&] { velo::layoutTree(*tabs.root, {0, 32, 520, 360}, fakeText()); }));
+    report("tabs demo layout, TTF text metrics", measureNs(20000, [&] { velo::layoutTree(*tabs.root, {0, 32, 520, 360}, ttf); }));
     report("TTF_GetStringSize, 33-char string", measureNs(50000, [&] {
         int w, h;
         TTF_GetStringSize(font, "Status: Idle (0 cycles completed)", 0, &w, &h);
@@ -149,6 +186,24 @@ void benchEvents() {
     auto doc = velo::UIFactory::loadFromMarkup(largeMarkup(1000));
     velo::layoutTree(*doc.root, {0, 0, 800, 600}, fakeText());
     report("3000 widgets, no hover change", measureNs(2000, [&] { g_sink += doc.root->handleEvent(still); }));
+
+    // The tab strip is at the top (0,32 520x36), the page below it
+    auto tabsDoc = velo::UIFactory::loadFromMarkup(kTabsMarkup);
+    velo::layoutTree(*tabsDoc.root, {0, 32, 520, 360}, fakeText());
+    auto* tabs = tabsDoc.getById<velo::TabControl>("tabs");
+    SDL_Event onPage = motionAt(300, 300);
+    report("tabs demo, over the page", measureNs(200000, [&] { g_sink += tabsDoc.root->handleEvent(onPage); }));
+    bool first = false;
+    report("tabs demo, hover moves between tabs", measureNs(200000, [&] {
+        first = !first;
+        g_sink += tabsDoc.root->handleEvent(first ? motionAt(20, 50) : motionAt(150, 50));
+    }));
+    int next = 0;
+    report("switch tab (lays out the new page)", measureNs(100000, [&] {
+        next = (next + 1) % tabs->tabCount();
+        tabs->setSelectedIndex(next);
+        g_sink += tabs->selectedIndex();
+    }));
 }
 
 void benchRendering(SDL_Renderer* renderer, TTF_Font* font, TTF_Font* captionFont, bool vsync) {
@@ -189,6 +244,14 @@ void benchRendering(SDL_Renderer* renderer, TTF_Font* font, TTF_Font* captionFon
     report("frame after label text change", measureNs(500, [&] {
         status->setText("Status: Healthy (" + std::to_string(++counter) + " cycles completed)");
         drawFrame();
+    }));
+
+    auto tabs = velo::UIFactory::loadFromMarkup(kTabsMarkup);
+    velo::layoutTree(*tabs.root, {0, 32, 520, 360}, ttf);
+    tabs.root->render(ctx); // Fill caches
+    report("tabs demo, cached text, no present", measureNs(2000, [&] {
+        SDL_RenderClear(renderer);
+        tabs.root->render(ctx);
     }));
 
     auto doc = velo::UIFactory::loadFromMarkup(largeMarkup(100));

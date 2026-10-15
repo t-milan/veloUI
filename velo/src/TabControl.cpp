@@ -1,0 +1,529 @@
+#include "velo/TabControl.h"
+
+#include <algorithm>
+#include <cstdlib>
+
+namespace velo {
+
+namespace {
+
+constexpr int kInset              = 2;  // Between a tab's slot and its shading
+constexpr int kIndicatorThickness = 2;  // The selected tab's accent bar
+constexpr int kIndicatorMinInset  = 4;  // Between the ends of the bar and the ends of the tab's shading
+
+// Far outside any content: where a hidden page is told the pointer is
+constexpr float kFarAway = -1.0e9f;
+
+SDL_Event pointerFarAway() {
+    SDL_Event e{};
+    e.type     = SDL_EVENT_MOUSE_MOTION;
+    e.motion.x = e.motion.y = kFarAway;
+    return e;
+}
+
+void setDrawColor(SDL_Renderer* renderer, const SDL_Color& c) {
+    SDL_SetRenderDrawColor(renderer, c.r, c.g, c.b, c.a);
+}
+
+} // namespace
+
+// --- Tabs ---
+TabItem& TabControl::addTab(std::string header, std::unique_ptr<Widget> content) {
+    auto tab = std::make_unique<TabItem>(std::move(header));
+    if (content) tab->addChild(std::move(content));
+    TabItem& added = *tab;
+    addChild(std::move(tab));
+    if (selected_ < 0) selected_ = 0;
+    return added;
+}
+
+TabItem* TabControl::tab(int index) const {
+    return index >= 0 && index < tabCount() ? &item(index) : nullptr;
+}
+
+int TabControl::indexOf(const Widget& item) const {
+    for (int i = 0; i < tabCount(); ++i) {
+        if (children[i].get() == &item) return i;
+    }
+    return -1;
+}
+
+void TabControl::setSelectedIndex(int index) {
+    if (tabCount() == 0) return;
+    select(std::clamp(index, 0, tabCount() - 1), false);
+}
+
+void TabControl::select(int index, bool byUser) {
+    if (index == selected_ || !tab(index)) return;
+    endRename(true);
+    if (TabItem* old = tab(selected_)) old->handleEvent(pointerFarAway()); // Nothing on it stays hovered or pressed
+    selected_ = index;
+    if (laidOut_) {
+        arrangePages();
+        scrollToTab(index);
+    }
+    if (byUser && onSelectionChanged) onSelectionChanged();
+}
+
+void TabControl::moveTab(int from, int to) {
+    const int count = tabCount();
+    if (count == 0) return;
+    endDrag(true);
+    endRename(true);
+    movePage(std::clamp(from, 0, count - 1), std::clamp(to, 0, count - 1));
+    if (laidOut_) scrollToTab(selected_);
+}
+
+void TabControl::movePage(int from, int to) {
+    if (from == to) return;
+    const auto first = children.begin();
+    if (from < to) {
+        std::rotate(first + from, first + from + 1, first + to + 1);
+    } else {
+        std::rotate(first + to, first + from, first + from + 1);
+    }
+    // The selection stays on the same tab
+    if (selected_ == from) {
+        selected_ = to;
+    } else if (from < selected_ && selected_ <= to) {
+        --selected_;
+    } else if (to <= selected_ && selected_ < from) {
+        ++selected_;
+    }
+    hot_ = -1;
+    placeTabs();
+}
+
+// --- Measuring and layout ---
+void TabControl::measureHeader(TabItem& tab) {
+    tab.textWidth_ = tab.measured_.measure(metrics_, tab.header_).x;
+    tab.size_      = vertical() ? kTabHeight : std::max(tab.textWidth_ + kPaddingX * 2, kMinTabWidth);
+}
+
+SDL_Point TabControl::measureContent(const LayoutContext& ctx) {
+    metrics_ = ctx;
+    editor_.measure(ctx);
+    const int count = tabCount();
+    if (selected_ >= count) selected_ = count - 1;
+    if (selected_ < 0 && count > 0) selected_ = 0; // Tabs added with addChild()
+
+    // Every page is measured: the control is as large as the largest one
+    SDL_Point page = {0, 0};
+    int length = 0, widest = 0;
+    for (int i = 0; i < count; ++i) {
+        TabItem& tab         = item(i);
+        const SDL_Point size = tab.measure(ctx);
+        page                 = {std::max(page.x, size.x), std::max(page.y, size.y)};
+        measureHeader(tab);
+        length += tab.size_;
+        widest = std::max(widest, tab.textWidth_);
+    }
+
+    const int lineH = ctx.textSize("Ag").y;
+    if (vertical()) {
+        thickness_ = std::max(widest + kVerticalInset * 2, kMinStripWidth);
+        return {thickness_ + 1 + page.x, std::max(length, page.y)}; // 1: the line between strip and page
+    }
+    thickness_ = std::max(lineH + 12, kTabHeight);
+    return {std::max(length, page.x), thickness_ + 1 + page.y};
+}
+
+void TabControl::layout(const SDL_Rect& rect) {
+    bounds   = rect;
+    laidOut_ = true;
+    const int t = thickness_;
+    const int x = rect.x, y = rect.y, w = rect.w, h = rect.h;
+    switch (placement) {
+    case Placement::Top:
+        strip_   = {x, y, w, std::min(t, h)};
+        content_ = {x, y + t + 1, w, h - t - 1};
+        break;
+    case Placement::Bottom:
+        strip_   = {x, std::max(y + h - t, y), w, std::min(t, h)};
+        content_ = {x, y, w, h - t - 1};
+        break;
+    case Placement::Left:
+        strip_   = {x, y, std::min(t, w), h};
+        content_ = {x + t + 1, y, w - t - 1, h};
+        break;
+    case Placement::Right:
+        strip_   = {std::max(x + w - t, x), y, std::min(t, w), h};
+        content_ = {x, y, w - t - 1, h};
+        break;
+    }
+    content_.w = std::max(content_.w, 0);
+    content_.h = std::max(content_.h, 0);
+
+    placeTabs();
+    scrollStrip(offset_); // Clamped: the strip may have grown, or its tabs shrunk
+    scrollToTab(selected_);
+    arrangePages();
+}
+
+void TabControl::placeTabs() {
+    int pos = 0;
+    for (int i = 0; i < tabCount(); ++i) {
+        item(i).pos_ = pos;
+        pos += item(i).size_;
+    }
+    placeEditor();
+}
+
+void TabControl::arrangePages() {
+    for (int i = 0; i < tabCount(); ++i) {
+        item(i).arrange(i == selected_ ? content_ : SDL_Rect{content_.x, content_.y, 0, 0});
+    }
+}
+
+int TabControl::stripLength() const {
+    const int count = tabCount();
+    return count > 0 ? item(count - 1).pos_ + item(count - 1).size_ : 0;
+}
+
+int TabControl::stripView() const {
+    return vertical() ? strip_.h : strip_.w;
+}
+
+bool TabControl::scrollStrip(int to) {
+    to = std::clamp(to, 0, std::max(stripLength() - stripView(), 0));
+    if (to == offset_) return false;
+    offset_ = to;
+    placeEditor();
+    return true;
+}
+
+void TabControl::scrollToTab(int index) {
+    const TabItem* tab = this->tab(index);
+    if (!tab) return;
+    // The least movement that shows the tab; its start if it is longer than the strip
+    const int past = tab->pos_ + tab->size_ - (offset_ + stripView());
+    if (tab->pos_ < offset_) {
+        scrollStrip(tab->pos_);
+    } else if (past > 0) {
+        scrollStrip(offset_ + std::min(past, tab->pos_ - offset_));
+    }
+}
+
+SDL_Rect TabControl::tabRect(int index) const {
+    const TabItem* tab = this->tab(index);
+    if (!tab) return {0, 0, 0, 0};
+    const int pos   = dragging_ && index == selected_ ? dragStart_ : tab->pos_;
+    const int start = stripStart() + pos - offset_;
+    return vertical() ? SDL_Rect{strip_.x, start, strip_.w, tab->size_} : SDL_Rect{start, strip_.y, tab->size_, strip_.h};
+}
+
+int TabControl::tabAt(int x, int y) const {
+    if (!contains(strip_, x, y)) return -1;
+    if (dragging_ && contains(tabRect(selected_), x, y)) return selected_; // Drawn on top
+    for (int i = 0; i < tabCount(); ++i) {
+        if (contains(tabRect(i), x, y)) return i;
+    }
+    return -1;
+}
+
+// --- Renaming ---
+bool TabControl::startRename(int index) {
+    if (!allowRename || !isFocused() || !tab(index) || dragging_) return false;
+    if (index == renaming_) return true;
+    endRename(true);
+    select(index, false);
+    pressed_  = -1;
+    renaming_ = index;
+    editor_.setText(item(index).header_);
+    editor_.selectAll();
+    setFocusOf(editor_, true);
+    placeEditor();
+    return true;
+}
+
+void TabControl::endRename(bool keep) {
+    if (renaming_ < 0) return;
+    const int index = std::exchange(renaming_, -1);
+    setFocusOf(editor_, false);
+    editor_.handleEvent(pointerFarAway()); // Gives back the I-beam pointer
+
+    TabItem& tab            = item(index);
+    const std::string& name = editor_.getText();
+    if (!keep || name.empty() || name == tab.header_) return;
+    tab.header_ = name;
+    measureHeader(tab);
+    placeTabs();
+    if (laidOut_) scrollToTab(index);
+    if (onTabRenamed) onTabRenamed(index);
+}
+
+void TabControl::placeEditor() {
+    if (renaming_ < 0) return;
+    const SDL_Rect tab = tabRect(renaming_);
+    const int h        = std::min(std::max(editor_.desiredSize().y, 1), std::max(tab.h - kInset * 2, 1));
+    SDL_Rect box       = {tab.x + kInset, tab.y + (tab.h - h) / 2, std::max(tab.w - kInset * 2, 1), h};
+    if (!vertical() && box.w < kMinRenameWidth) {
+        // Wider than a short tab, over its neighbours, but inside the strip where it can be
+        box.w = std::min(kMinRenameWidth, std::max(strip_.w - kInset * 2, 1));
+        box.x = std::max(std::min(box.x, strip_.x + strip_.w - kInset - box.w), strip_.x + kInset);
+    }
+    editor_.arrange(box);
+}
+
+// --- Dragging ---
+void TabControl::beginDrag() {
+    dragging_  = true;
+    dragFrom_  = selected_;
+    dragStart_ = item(selected_).pos_;
+    hot_       = -1;
+}
+
+void TabControl::dragTo(int pointer) {
+    const TabItem& tab = item(selected_);
+    dragStart_ = std::clamp(pointer - stripStart() + offset_ - grab_, 0, std::max(stripLength() - tab.size_, 0));
+
+    // Past the middle of a neighbour, the dragged tab takes its place
+    while (selected_ + 1 < tabCount()) {
+        const TabItem& next = item(selected_ + 1);
+        if (dragStart_ + tab.size_ <= next.pos_ + next.size_ / 2) break;
+        movePage(selected_, selected_ + 1);
+    }
+    while (selected_ > 0) {
+        const TabItem& prev = item(selected_ - 1);
+        if (dragStart_ >= prev.pos_ + prev.size_ / 2) break;
+        movePage(selected_, selected_ - 1);
+    }
+}
+
+void TabControl::endDrag(bool keep) {
+    if (!dragging_) return;
+    dragging_ = false;
+    pressed_  = -1;
+    const int at = selected_;
+    if (!keep) {
+        movePage(at, dragFrom_);
+        scrollToTab(selected_);
+    } else if (at != dragFrom_ && onTabMoved) {
+        onTabMoved(dragFrom_, at);
+    }
+}
+
+// --- Input ---
+void TabControl::focusChanged(bool focused) {
+    if (focused) return;
+    endDrag(false); // Moving the focus away (e.g. to another window) cancels a drag
+    pressed_ = -1;
+    endRename(true);
+}
+
+bool TabControl::handleEvent(const SDL_Event& e) {
+    bool dirty = false;
+    switch (e.type) {
+    case SDL_EVENT_MOUSE_MOTION: {
+        const int x = toPixel(e.motion.x), y = toPixel(e.motion.y);
+        if (isRenaming()) dirty |= editor_.handleEvent(e);
+        if (pressed_ >= 0 && allowReorder) {
+            const int at = along(x, y);
+            if (!dragging_ && std::abs(at - pressAt_) >= kDragThreshold) beginDrag();
+            if (dragging_) {
+                dragTo(at);
+                return true;
+            }
+        }
+        const int hot = tabAt(x, y);
+        if (hot != hot_) {
+            hot_  = hot;
+            dirty = true;
+        }
+        break;
+    }
+    case SDL_EVENT_MOUSE_BUTTON_DOWN: {
+        const int x = toPixel(e.button.x), y = toPixel(e.button.y);
+        if (isRenaming()) {
+            if (contains(editor_.bounds, x, y)) return editor_.handleEvent(e);
+            endRename(true); // A press anywhere else keeps the new name
+            dirty = true;
+        }
+        const int index = e.button.button == SDL_BUTTON_LEFT ? tabAt(x, y) : -1;
+        if (index >= 0) {
+            if (e.button.clicks >= 2 && index == selected_ && startRename(index)) return true;
+            select(index, true);
+            pressed_ = index;
+            pressAt_ = along(x, y);
+            grab_    = pressAt_ - (stripStart() + item(index).pos_ - offset_);
+            return true;
+        }
+        break;
+    }
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+        if (isRenaming()) dirty |= editor_.handleEvent(e);
+        if (e.button.button == SDL_BUTTON_LEFT && pressed_ >= 0) {
+            endDrag(true);
+            pressed_ = -1;
+            hot_     = tabAt(toPixel(e.button.x), toPixel(e.button.y));
+            dirty    = true;
+        }
+        break;
+    case SDL_EVENT_MOUSE_WHEEL: {
+        const int x = toPixel(e.wheel.mouse_x), y = toPixel(e.wheel.mouse_y);
+        if (!contains(strip_, x, y)) break;
+        // Down or right scrolls towards the last tab
+        const float flip = e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.0f : 1.0f;
+        wheelRest_ += (e.wheel.y != 0.0f ? -e.wheel.y : e.wheel.x) * flip * kWheelStep;
+        const int by = static_cast<int>(wheelRest_);
+        wheelRest_ -= static_cast<float>(by);
+        if (!scrollStrip(offset_ + by)) {
+            if (by) wheelRest_ = 0; // At the end: don't save up movement past it
+            return false;
+        }
+        hot_ = tabAt(x, y);
+        return true;
+    }
+    default:
+        break;
+    }
+    if (TabItem* page = selectedTab()) dirty |= page->handleEvent(e);
+    return dirty;
+}
+
+bool TabControl::handleKey(const SDL_KeyboardEvent& key) {
+    if (dragging_) {
+        if (key.down && key.key == SDLK_ESCAPE) {
+            endDrag(false);
+            return true;
+        }
+        return false;
+    }
+
+    if (isRenaming()) {
+        if (!key.down) return editor_.handleKey(key);
+        if (!(key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI))) {
+            switch (key.key) {
+            case SDLK_RETURN:
+            case SDLK_KP_ENTER: endRename(true); return true;
+            case SDLK_ESCAPE:   endRename(false); return true;
+            case SDLK_UP:
+            case SDLK_DOWN:     return true;
+            default:            break;
+            }
+        }
+        if (editor_.handleKey(key)) return true;
+        endRename(true); // Keys the box doesn't use (Tab, Ctrl+Tab, menu keys) end the edit and work as usual
+    }
+
+    if (!key.down) return false;
+    if (handleTabKey(key)) return true;
+    if (key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI)) return false;
+    const int count = tabCount();
+    if (count == 0) return false;
+    if (key.key == (vertical() ? SDLK_UP : SDLK_LEFT)) {
+        select(std::max(selected_ - 1, 0), true);
+        return true;
+    }
+    if (key.key == (vertical() ? SDLK_DOWN : SDLK_RIGHT)) {
+        select(std::min(selected_ + 1, count - 1), true);
+        return true;
+    }
+    switch (key.key) {
+    case SDLK_HOME: select(0, true); return true;
+    case SDLK_END:  select(count - 1, true); return true;
+    case SDLK_F2:   return startRename(selected_);
+    default:        return false;
+    }
+}
+
+bool TabControl::handleTabKey(const SDL_KeyboardEvent& key) {
+    const int count = tabCount();
+    if (!key.down || count == 0 || !(key.mod & SDL_KMOD_CTRL) || (key.mod & (SDL_KMOD_ALT | SDL_KMOD_GUI))) {
+        return false;
+    }
+    const bool shift = (key.mod & SDL_KMOD_SHIFT) != 0;
+    int step         = 0;
+    bool move        = false;
+    switch (key.key) {
+    case SDLK_TAB:      step = shift ? -1 : 1; break;
+    case SDLK_PAGEDOWN: step = 1; move = shift; break;
+    case SDLK_PAGEUP:   step = -1; move = shift; break;
+    default:            return false;
+    }
+    if (dragging_) return true;
+
+    if (move) {
+        if (!allowReorder) return false;
+        const int from = selected_, to = selected_ + step;
+        if (to < 0 || to >= count) return true; // Already at that end
+        moveTab(from, to);
+        if (onTabMoved) onTabMoved(from, to);
+        return true;
+    }
+    select(((selected_ + step) % count + count) % count, true);
+    return true;
+}
+
+bool TabControl::handleTextInput(std::string_view input) {
+    return isRenaming() && editor_.handleTextInput(input);
+}
+
+// --- Rendering ---
+void TabControl::render(RenderContext& ctx) {
+    if (TabItem* page = selectedTab()) page->render(ctx);
+
+    // A line between the strip and the page
+    SDL_Renderer* renderer = ctx.renderer;
+    setDrawColor(renderer, ctx.theme.menuSeparator);
+    switch (placement) {
+    case Placement::Top:    fillRect(renderer, {bounds.x, strip_.y + strip_.h, bounds.w, 1}); break;
+    case Placement::Bottom: fillRect(renderer, {bounds.x, strip_.y - 1, bounds.w, 1}); break;
+    case Placement::Left:   fillRect(renderer, {strip_.x + strip_.w, bounds.y, 1, bounds.h}); break;
+    case Placement::Right:  fillRect(renderer, {strip_.x - 1, bounds.y, 1, bounds.h}); break;
+    }
+
+    ClipScope clip(renderer, strip_);
+    if (clip.empty()) return;
+    for (int i = 0; i < tabCount(); ++i) {
+        if (!(dragging_ && i == selected_)) renderTab(ctx, i);
+    }
+    if (dragging_) renderTab(ctx, selected_); // Over the others
+    if (isRenaming()) editor_.render(ctx);
+}
+
+void TabControl::renderTab(RenderContext& ctx, int index) {
+    const Theme& theme     = ctx.theme;
+    SDL_Renderer* renderer = ctx.renderer;
+    TabItem& tab           = item(index);
+    const SDL_Rect slot    = tabRect(index);
+    const SDL_Rect shade   = {slot.x + kInset, slot.y + kInset, slot.w - kInset * 2, slot.h - kInset * 2};
+    const bool selected    = index == selected_;
+    const int radius       = theme.cornerRadius;
+
+    // Like the items of a combo box list: the selected tab is shaded and marked
+    // with an accent bar, the hovered one shaded. A dragged tab is lifted.
+    if (dragging_ && selected) fillRoundedRectWithBorder(renderer, shade, radius, theme.menuBg, theme.menuBorder);
+    if (selected) fillRoundedRect(renderer, shade, radius, theme.menuHighlight);
+    if (index == hot_ && !dragging_) fillRoundedRect(renderer, shade, radius, theme.menuHighlight);
+    if (selected) {
+        // On the page's side of horizontal tabs, the outer side of vertical ones, along
+        // the whole tab but clear of the shading's rounded corners
+        const int ends = std::max(radius, kIndicatorMinInset);
+        const int x = shade.x + ends, w = std::max(shade.w - ends * 2, 1);
+        const int y = shade.y + ends, h = std::max(shade.h - ends * 2, 1);
+        SDL_Rect bar;
+        switch (placement) {
+        case Placement::Top:    bar = {x, shade.y + shade.h - kIndicatorThickness, w, kIndicatorThickness}; break;
+        case Placement::Bottom: bar = {x, shade.y, w, kIndicatorThickness}; break;
+        case Placement::Left:   bar = {shade.x, y, kIndicatorThickness, h}; break;
+        case Placement::Right:  bar = {shade.x + shade.w - kIndicatorThickness, y, kIndicatorThickness, h}; break;
+        }
+        fillRoundedRect(renderer, bar, 1, theme.accentNormal);
+    }
+    if (selected && isFocused() && ctx.focusVisible && !isRenaming()) {
+        strokeRoundedRect(renderer, shade, radius, theme.focusRing);
+    }
+
+    if (index == renaming_) return; // The rename box covers the header
+    tab.cache_.update(ctx, tab.header_, selected ? theme.textPrimary : theme.textSecondary);
+    if (!tab.cache_.texture) return;
+    const int textX = vertical() ? slot.x + kVerticalInset : slot.x + (slot.w - tab.cache_.width) / 2;
+    const SDL_Rect text = {textX, slot.y + (slot.h - tab.cache_.height) / 2, tab.cache_.width, tab.cache_.height};
+    const SDL_Rect room = vertical() ? SDL_Rect{slot.x + kVerticalInset, slot.y, slot.w - kVerticalInset * 2, slot.h}
+                                     : slot;
+    ClipScope scope(renderer, room);
+    if (!scope.empty()) drawTexture(renderer, tab.cache_.texture, text);
+}
+
+} // namespace velo

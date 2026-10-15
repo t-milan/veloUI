@@ -50,6 +50,9 @@ without a window.
   `ScrollViewer` scrolls its content with Windows 11 style scroll bars, the
   wheel and the keyboard, and follows the keyboard focus; see
   [Margins](#margins) and [Scrolling](#scrolling).
+- **Tabs.** A `TabControl` with horizontal or vertical tabs on any side,
+  optionally reordered by dragging and renamed by double-clicking; see
+  [Tabs](#tabs).
 
 ## Project layout
 
@@ -65,6 +68,7 @@ velo/                      the library (CMake target velo::velo)
     Menu.h                 MenuBar, MenuItem and keyboard Shortcut parsing
     MessageBox.h           showMessageBox(): modal message box with buttons
     ScrollViewer.h         scrolling container with scroll bars
+    TabControl.h           TabControl and TabItem: pages behind horizontal or vertical tabs
     TextBox.h              single-line text entry
     Theme.h                themes (light, dark, classic, nord, system), parseHexColor, parseInt
     TitleBar.h             custom title bar, caption buttons, window hit testing
@@ -79,11 +83,11 @@ velo/                      the library (CMake target velo::velo)
     Theme.cpp              the built-in themes and Theme::system()
 examples/
   diagnostics/             demo app: Model, IView, View, Presenter + Presenter tests
-  layout/                  layout showcase: Grid, horizontal StackPanel, alignment, margins, a scrolling
-                           summary (make the window smaller), menu bar, message boxes,
-                           focus, a rename dialog with a text box (File > Rename Window..., F2),
-                           an options dialog with a combo box, check box and radio buttons
-                           (View > Options..., F9)
+  layout/                  layout showcase: Grid, horizontal StackPanel, alignment, margins, tabs
+                           that can be dragged and renamed, a scrolling summary (make the window
+                           smaller), menu bar, message boxes, focus, a rename dialog with a text box
+                           (File > Rename Window..., F2), an options dialog with vertical tabs, a
+                           combo box, check box and radio buttons (View > Options..., F9)
 bench/                     velo_bench micro-benchmarks (opt-in)
 tests/                     headless library tests
   support/check.h          tiny test harness (shared with example tests)
@@ -180,6 +184,10 @@ ctest --test-dir build --output-on-failure
     order and arrow keys
   - combo boxes: markup, keys while closed and open, mouse, list placement
     and scrolling, how the open list takes the input in a window
+  - tab controls: markup, strip and page layout on every side, strip
+    scrolling; in windows selecting with the mouse and keys, Ctrl+Tab from
+    inside a page and nested tab controls, the focus leaving hidden pages,
+    dragging tabs, renaming them
   - themes: the presets, theme colors from markup, switching themes
 
   It uses synthetic `SDL_Event`s; the window tests run SDL's offscreen
@@ -198,7 +206,8 @@ build/bin/velo_bench --startup       # startup phases only
 
 `velo_bench` times markup parsing, layout (with fake and real text metrics),
 input dispatch, rendering (Direct3D with and without vsync, and software) and
-the startup phases, including scaling up to 30,000 widgets. Run
+the startup phases, including scaling up to 30,000 widgets, and a three-tab
+`TabControl` (building, layout, input, switching tabs, repainting). Run
 `--startup` with different `SDL_RENDER_DRIVER` values to compare renderers.
 
 Reference numbers from a Release build on a modern desktop (Windows 11):
@@ -264,6 +273,8 @@ one `Menu` (see [Menus](#menus)), before or after the content.
 | `RadioButton` | `text`, `checked` (`false`), `group` (none: the radio buttons of the same parent) |
 | `ComboBox`   | `placeholder`, `selectedindex` (-1: none); contains `Item`s. As wide as its widest item; at least 32 px tall. |
 | `Item`       | `text`: an entry of a `ComboBox`                             |
+| `TabControl` | `placement` (`top`, `bottom`, `left` or `right`), `selectedindex` (0), `allowreorder` (`false`), `allowrename` (`false`); contains `TabItem`s |
+| `TabItem`    | `header`; contains the page's content                         |
 | `Menu`       | Menu bar; contains top-level `MenuItem`s                      |
 | `MenuItem`   | `header`, `shortcut`, `enabled` (`true`), `checkable` (`false`), `checked` (`false`) |
 | `Separator`  | Line between items of a dropdown                              |
@@ -648,11 +659,13 @@ A key press goes to the first of these that uses it:
    keys it uses (a text box keeps `Del` even if an Edit menu declares it).
    Left Alt always goes to the menu bar.
 3. Menu shortcuts, Alt and F10
-4. Tab and Shift+Tab
-5. Enter and Esc for the default and cancel buttons
-6. Scroll keys for the scroll viewers around the focused widget (see
+4. Ctrl+Tab, Ctrl+PgUp/PgDn and the like for the tab controls around the
+   focused widget, innermost first (see [Tabs](#tabs))
+5. Tab and Shift+Tab
+6. Enter and Esc for the default and cancel buttons
+7. Scroll keys for the scroll viewers around the focused widget (see
    [Scrolling](#scrolling))
-7. `Window::onKeyDown`
+8. `Window::onKeyDown`
 
 From code, `focusedWidget()` returns the focused widget, `setFocus(widget)`
 focuses one (or clears the focus with `nullptr`), and `moveFocus()` does what
@@ -665,6 +678,13 @@ state (like the caret) overrides `nextTick()` and `tick()`: the event loop
 sleeps until the focused widget's next tick is due. `inTabOrder()` takes a
 widget out of the Tab order for the moment (radio buttons use it), and
 `passFocus()` hands the focus to another widget from `handleKey()`.
+`takesFocusAt()` limits where a click focuses the widget (a tab control only
+takes focus from its tabs), and `textInputArea()` says where input method
+windows should appear, the bounds by default. A widget that draws and drives a
+widget of its own outside the tree, as the tab control does with its rename
+box, gives it the focus state with `setFocusOf()`. A container that hides some
+of its children, as a tab control hides its other pages, returns false from
+`showsChild()` for them, and the window then moves the focus off them.
 
 A focused widget can also show a popup, as the combo box does with its list:
 `popup()` returns its rect while it is open, and `renderPopup()` draws it.
@@ -784,6 +804,73 @@ while nothing is selected, and is as wide as its widest item unless given a
 - `onSelectionChanged` runs after the user picked another item, once the
   list has closed, not after `setSelectedIndex()` or `setItems()`.
 
+## Tabs
+
+```xml
+<TabControl id="tabs" allowreorder="true" allowrename="true">
+    <TabItem header="General">
+        <StackPanel padding="0" margin="0,12,0,0"> ... </StackPanel>
+    </TabItem>
+    <TabItem id="tabAdvanced" header="Advanced"> ... </TabItem>
+</TabControl>
+<TabControl placement="left" selectedindex="1"> ... </TabControl>
+```
+
+```cpp
+auto* tabs = window.getById<velo::TabControl>("tabs");
+tabs->onSelectionChanged = [&] { std::cout << tabs->selectedTab()->header() << "\n"; };
+tabs->onTabMoved   = [&](int from, int to) { std::cout << from << " -> " << to << "\n"; };
+tabs->onTabRenamed = [&](int index) { std::cout << tabs->tab(index)->header() << "\n"; };
+
+tabs->addTab("Log", std::make_unique<velo::Label>("Nothing yet")); // Call window.markDirty() afterwards
+tabs->setSelectedIndex(2);  // From code: no callbacks
+tabs->moveTab(2, 0);
+window.getById<velo::TabItem>("tabAdvanced")->setHeader("Expert");
+```
+
+A `TabControl` shows one of its `TabItem`s at a time, picked with a strip of
+tabs. `placement` puts the strip at the `top` (the default) or `bottom`, with
+horizontal tabs as wide as their headers, or on the `left` or `right`, with
+vertical tabs stacked in a strip as wide as the widest header. As on Windows
+11, the selected tab is shaded and marked with an accent bar (on the page's
+side of horizontal tabs, on the outer side of vertical ones), and a line
+separates the strip from the page. The pages get no padding of their own: give
+their content a `margin`.
+
+- **Mouse**: pressing a tab selects it. The wheel scrolls a strip whose tabs
+  don't fit; selecting a tab scrolls it into view.
+- **Keys** while the tab control is focused: Left/Right (Up/Down for vertical
+  tabs) select the previous or next tab, Home/End the first or last.
+  Anywhere inside it, also on a widget in a page: Ctrl+Tab and Ctrl+PgDn select
+  the next tab, Ctrl+Shift+Tab and Ctrl+PgUp the previous one, wrapping around.
+- **Reordering** (`allowreorder="true"`, `allowReorder`): dragging a tab along
+  the strip moves it; the other tabs make room as it passes the middle of each.
+  Esc cancels the drag, as does the focus moving away. Ctrl+Shift+PgUp/PgDn
+  move the selected tab back or forward.
+- **Renaming** (`allowrename="true"`, `allowRename`): double-clicking the
+  selected tab, or F2 while the tab control is focused, edits its header in a
+  text box over the tab, with all the text selected. Enter, or moving the focus
+  away (clicking elsewhere, Tab, switching windows), keeps the new name; Esc
+  keeps the old one, and an empty name is ignored. Keys the box doesn't use
+  end the edit and then work as usual, apart from Up/Down, which do nothing.
+  `startRename(index)` starts it from code once the tab control is focused.
+- The tab control takes focus from clicks on its tabs, not on its pages, and
+  is a tab stop before the widgets of the shown page. Widgets on hidden pages
+  are laid out with no size, so they take no clicks and Tab skips them. If the
+  focused widget's page is hidden, the tab control gets the focus; focusing a
+  widget on a hidden page with `setFocus()` shows its page.
+- It is as large as its strip plus its largest page, so switching tabs never
+  resizes it.
+- `onSelectionChanged`, `onTabMoved` and `onTabRenamed` run after the user's
+  changes (a drag is reported once, on release), not after
+  `setSelectedIndex()`, `moveTab()` or `setHeader()`. A renamed tab is resized
+  at once; call `markDirty()` in `onTabRenamed` if a vertical strip or the
+  window should grow to fit it.
+
+Tabs use the menu colors: `menuHighlight` shades the selected and hovered
+tabs, `menuSeparator` draws the line, and a dragged tab is lifted in `menuBg`
+with a `menuBorder`.
+
 ## Themes
 
 By default an application follows the OS: `Theme::dark()` while Windows is in
@@ -808,7 +895,7 @@ app.followSystemTheme();                              // Back to following dark 
 For your own theme, start from one of these and change its fields, e.g.
 `accentNormal`, `windowBg` or `cornerRadius` (a radius above half a widget's
 height makes pills). Combo boxes use the text box colors (`input...`) and
-their lists the menu colors (`menu...`); unchecked check boxes and radio
+their lists, like tabs, the menu colors (`menu...`); unchecked check boxes and radio
 buttons use `toggleBg`, `toggleBgHover`, `toggleBgPressed` and `toggleBorder`. `isDark` asks Windows for a matching window frame: the
 border of custom-chrome windows and the title bar with `chrome="system"`.
 The built-in window icon is drawn in `accentNormal`.
@@ -848,7 +935,7 @@ Window management is still left to the OS, so it behaves like a native window:
 ## Current limitations
 
 - Widgets: `StackPanel`, `Grid`, `ScrollViewer`, `Label`, `Button`, `TextBox`,
-  `CheckBox`, `RadioButton` and `ComboBox`. No text wrapping yet, and
+  `CheckBox`, `RadioButton`, `ComboBox` and `TabControl`. No text wrapping yet, and
   `padding` is the same on every side (use a child's `margin` otherwise).
 - Scroll viewers jump rather than animate, and scroll bars have no arrow
   buttons; holding a press on the track pages once, not repeatedly. Dragging
@@ -868,6 +955,12 @@ Window management is still left to the OS, so it behaves like a native window:
   with the keys and the wheel, but the scroll thumb can't be dragged. Typing
   a letter matches only the first character of items, and only ASCII. Check
   boxes have no third (indeterminate) state.
+- Tabs have no close buttons, icons or disabled tabs, and can't be dragged
+  to another tab control or out into a window. A strip whose tabs don't fit
+  scrolls with the wheel and to the selected tab, but has no scroll buttons,
+  and doesn't scroll by itself while a tab is dragged past its end. Vertical
+  tabs show their headers on one line, clipped if too long. A rename box is
+  at least 120 px wide, so it can cover the neighbours of a short tab.
 - Message box lines don't wrap; break long messages with `\n`.
 - Menus can't nest (no submenus), and top-level menus must contain items.
   A dropdown taller than the screen doesn't scroll.

@@ -116,7 +116,8 @@ private:
     void dispatchKey(const SDL_Event& event); // Menu, focused widget, Tab, then onKeyDown
     void focusAt(int x, int y);               // Focuses the widget clicked at x, y, if it accepts focus
     bool focusOn(Widget* widget);             // setFocus() without scrolling the widget into view
-    void reveal(Widget& widget);              // Scrolls the scroll viewers around widget to show it
+    void reveal(Widget& widget);              // Shows its tab pages and scrolls the scroll viewers around it to it
+    void leaveHiddenPages();                  // Focuses the tab control that hides the focused widget, if one does (showsChild())
     bool scrollByKey(const SDL_KeyboardEvent& key); // Scroll keys for the scroll viewers around the focus
     void refreshHover();                      // Content moved under the pointer: hover what is now there
     Widget* nextTabStop(bool backward) const;

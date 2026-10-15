@@ -3,6 +3,7 @@
 #include "velo/ComboBox.h"
 #include "velo/Grid.h"
 #include "velo/ScrollViewer.h"
+#include "velo/TabControl.h"
 #include "velo/TextBox.h"
 #include "velo/ToggleButton.h"
 #include "velo/Widgets.h"
@@ -201,6 +202,25 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
         applyCommonAttributes(*combo, node);
         registerId(*combo, node, doc);
         return combo;
+    } else if (node.tag == "TabControl") {
+        // Its children are its tabs: other elements are left out
+        auto tabs              = std::make_unique<TabControl>();
+        const std::string side = toLower(node.attr("placement"));
+        tabs->placement        = side == "bottom" ? TabControl::Placement::Bottom
+                                 : side == "left" ? TabControl::Placement::Left
+                                 : side == "right" ? TabControl::Placement::Right
+                                                   : TabControl::Placement::Top;
+        tabs->allowReorder     = parseBool(node.attr("allowreorder"), false);
+        tabs->allowRename      = parseBool(node.attr("allowrename"), false);
+        for (const auto& child : node.children) {
+            if (child.tag == "TabItem") tabs->addChild(buildWidget(child, doc));
+        }
+        tabs->setSelectedIndex(parseInt(node.attr("selectedindex"), 0));
+        applyCommonAttributes(*tabs, node);
+        registerId(*tabs, node, doc);
+        return tabs;
+    } else if (node.tag == "TabItem") {
+        widget = std::make_unique<TabItem>(node.attr("header"));
     } else {
         widget = std::make_unique<Widget>();
     }

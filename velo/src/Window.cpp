@@ -4,6 +4,7 @@
 #include "velo/Application.h"
 #include "velo/Icon.h"
 #include "velo/ScrollViewer.h"
+#include "velo/TabControl.h"
 #include "velo/Widgets.h"
 
 #include <algorithm>
@@ -48,7 +49,18 @@ Widget* focusableAt(Widget& widget, int x, int y) {
             if (Widget* hit = focusableAt(**it, x, y)) return hit;
         }
     }
-    return widget.acceptsFocus() ? &widget : nullptr;
+    return widget.acceptsFocus() && widget.takesFocusAt(x, y) ? &widget : nullptr;
+}
+
+// The outermost widget that hides widget (a tab control with widget on a page
+// that isn't shown); null if nothing does. Runs after every input event, so it
+// asks showsChild() rather than looking for tab controls with dynamic_cast.
+Widget* hiddenBy(Widget& widget) {
+    Widget* hiding = nullptr;
+    for (Widget *child = &widget, *parent = widget.parent(); parent; child = parent, parent = parent->parent()) {
+        if (!parent->showsChild(*child)) hiding = parent;
+    }
+    return hiding;
 }
 
 // The first scroll viewer in markup order
@@ -318,6 +330,7 @@ void Window::handleEvent(const SDL_Event& event) {
         handleWindowEvent(event);
     } else if (!hasDialog()) { // Modal: while a dialog is open, input belongs to it
         dispatch(event);
+        leaveHiddenPages(); // The input may have switched tabs
     }
 }
 
@@ -509,6 +522,17 @@ void Window::dispatchKey(const SDL_Event& event) {
     }
     if (!key.down) return;
 
+    // Ctrl+Tab and the like for the tab controls around the focused widget, innermost first
+    if (focus_ && (key.mod & SDL_KMOD_CTRL)) {
+        for (Widget* widget = focus_->parent(); widget; widget = widget->parent()) {
+            auto* tabs = dynamic_cast<TabControl*>(widget);
+            if (tabs && tabs->handleTabKey(key)) {
+                dirty_ = true;
+                return;
+            }
+        }
+    }
+
     const bool plainOrShift = !(key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI));
     if (key.key == SDLK_TAB && plainOrShift && moveFocus((key.mod & SDL_KMOD_SHIFT) != 0)) return;
 
@@ -546,6 +570,17 @@ bool Window::scrollByKey(const SDL_KeyboardEvent& key) {
 
 void Window::reveal(Widget& widget) {
     if (layoutDirty_) layoutWindow(laidOutSize_.x, laidOutSize_.y);
+    // On a hidden page, its tabs first, innermost first: selecting an outer tab
+    // lays out the inner tab controls again
+    for (Widget *child = &widget, *parent = widget.parent(); parent; child = parent, parent = parent->parent()) {
+        auto* tabs = dynamic_cast<TabControl*>(parent);
+        if (!tabs || tabs->selectedTab() == child) continue;
+        if (const int index = tabs->indexOf(*child); index >= 0) {
+            tabs->setSelectedIndex(index);
+            dirty_ = true;
+        }
+    }
+
     // A little room around it for focus rings drawn past the bounds; each outer
     // scroll viewer shows the part an inner one shows
     constexpr int kRoom = 4;
@@ -605,6 +640,14 @@ bool Window::focusOn(Widget* widget) {
     return true;
 }
 
+void Window::leaveHiddenPages() {
+    if (!focus_) return;
+    Widget* hiding = hiddenBy(*focus_);
+    if (!hiding) return;
+    while (hiding && !hiding->acceptsFocus()) hiding = hiding->parent(); // A tab control does
+    focusOn(hiding);
+}
+
 bool Window::moveFocus(bool backward) {
     Widget* next = nextTabStop(backward);
     if (!next) return false;
@@ -646,11 +689,14 @@ void Window::setActive(bool active) {
 
 void Window::updateTextInput() {
     const bool wanted = open_ && active_ && focus_ && focus_->wantsTextInput();
-    if (wanted && (!textInput_ || !SDL_RectsEqual(&focus_->bounds, &textInputArea_))) {
+    if (wanted) {
         // Where input method windows (e.g. for Chinese or Japanese) appear;
         // also kept up to date when the box moves (paint())
-        textInputArea_ = focus_->bounds;
-        SDL_SetTextInputArea(window_, &textInputArea_, 0);
+        const SDL_Rect area = focus_->textInputArea();
+        if (!textInput_ || !SDL_RectsEqual(&area, &textInputArea_)) {
+            textInputArea_ = area;
+            SDL_SetTextInputArea(window_, &textInputArea_, 0);
+        }
     }
     if (wanted == textInput_) return;
     textInput_ = wanted;
@@ -786,7 +832,8 @@ void Window::relayout() {
 void Window::paint() {
     if (!dirty_) return;
     if (layoutDirty_) layoutWindow(laidOutSize_.x, laidOutSize_.y);
-    if (textInput_) updateTextInput(); // The text box may have moved, e.g. scrolled
+    leaveHiddenPages(); // Code may have switched tabs
+    updateTextInput();  // The text box may have moved (e.g. scrolled), or the focus started or stopped wanting text
     renderFrame();
     dirty_ = false;
 }

@@ -9,6 +9,7 @@ add_library(velo STATIC
     src/MessageBox.cpp
     src/PlatformChrome.cpp
     src/ScrollViewer.cpp
+    src/TabControl.cpp
     src/TextBox.cpp
     src/Theme.cpp
     src/TitleBar.cpp

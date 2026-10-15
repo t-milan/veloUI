@@ -162,6 +162,10 @@ public:
 
     virtual bool acceptsFocus() const { return false; }
 
+    // Whether a click at x, y (inside the bounds) focuses the widget, if it
+    // accepts focus at all: a tab control only takes focus from its tabs
+    virtual bool takesFocusAt(int /*x*/, int /*y*/) const { return true; }
+
     // False leaves the widget out of the Tab order for now, on top of tabStop:
     // a group of radio buttons is one tab stop, its checked button
     virtual bool inTabOrder() const { return true; }
@@ -179,6 +183,10 @@ public:
     // returns true if the widget used it
     virtual bool wantsTextInput() const { return false; }
     virtual bool handleTextInput(std::string_view) { return false; }
+
+    // Where input method windows should appear while it wants text input, in
+    // window coordinates. The window re-reads it whenever it repaints.
+    virtual SDL_Rect textInputArea() const { return bounds; }
 
     // Timed state of the focused widget, such as a blinking caret. nextTick() is
     // when tick() should next run, in SDL_GetTicks() milliseconds, or 0 for
@@ -210,6 +218,10 @@ public:
     // ScrollViewer's viewport
     virtual SDL_Rect childClip() const { return bounds; }
 
+    // False for a child that is hidden, like a tab control's pages other than
+    // the selected one. The window moves the focus off hidden widgets.
+    virtual bool showsChild(const Widget& /*child*/) const { return true; }
+
     // Pass 1: computes and caches the desired size (explicit size wins over
     // content), including the margin
     SDL_Point measure(const LayoutContext& ctx);
@@ -236,6 +248,10 @@ protected:
     // From handleKey(): asks the window to focus another of its widgets, as the
     // arrow keys move between radio buttons. Focus rings then show.
     void passFocus(Widget& to) { focusRequest_ = &to; }
+
+    // For a widget built from a widget that isn't in the tree (a tab control's
+    // rename box): gives part the focus state, so it draws and acts focused
+    static void setFocusOf(Widget& part, bool focused) { part.setFocused(focused); }
 
     std::vector<std::unique_ptr<Widget>> children;
 

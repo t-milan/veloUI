@@ -1,0 +1,191 @@
+#pragma once
+
+#include "velo/TextBox.h"
+#include "velo/Widget.h"
+
+#include <functional>
+#include <memory>
+#include <string>
+#include <utility>
+
+namespace velo {
+
+// --- TabItem ---
+// One page of a TabControl: a header, shown on its tab, and the page's content,
+// its children (stacked like in a plain container).
+class TabItem : public Widget {
+public:
+    explicit TabItem(std::string header = "") : header_(std::move(header)) {}
+
+    // Call Window::markDirty() afterwards: a new header can change the tab's size
+    void setHeader(const std::string& header) { header_ = header; }
+    const std::string& header() const { return header_; }
+
+private:
+    friend class TabControl;
+
+    std::string header_;
+    TextMeasureCache measured_;
+    CachedText cache_;
+    int textWidth_ = 0; // From the last measure
+    int pos_       = 0; // The tab's start along the strip, in strip coordinates
+    int size_      = 0; // The tab's length along the strip
+};
+
+// ============================================================================
+// TAB CONTROL (Pages Behind a Strip of Tabs)
+// ============================================================================
+// Shows one TabItem at a time, picked with a strip of tabs along one side:
+// horizontal tabs at the top or bottom, vertical tabs on the left or right.
+// The selected tab is shaded and marked with an accent bar, like Windows 11's
+// selector bars. The other pages are laid out with no size, so their widgets
+// take no clicks and are no tab stops, and are not drawn.
+//  - Mouse: pressing a tab selects it. With allowReorder, dragging a tab along
+//    the strip moves it, Esc cancels the drag. With allowRename, double-clicking
+//    the selected tab edits its header in place. The wheel scrolls a strip whose
+//    tabs don't fit.
+//  - Keys while focused: Left/Right (Up/Down for vertical tabs) select the
+//    previous or next tab, Home/End the first or last; F2 renames the selected
+//    tab with allowRename.
+//  - Keys anywhere inside (also on a widget in a page; see Window): Ctrl+Tab and
+//    Ctrl+PgDn select the next tab, Ctrl+Shift+Tab and Ctrl+PgUp the previous one,
+//    wrapping around. With allowReorder, Ctrl+Shift+PgUp/PgDn move the selected
+//    tab back or forward.
+//  - Renaming: a text box over the tab edits the header. Enter or moving the
+//    focus away (a click elsewhere, Tab, another window) keeps the new name, Esc
+//    keeps the old one; an empty name is ignored. Keys the box doesn't use end
+//    the edit and then work as usual, except Up/Down, which do nothing.
+// A page's widget that is focused when its tab is hidden loses the focus to the
+// tab control, and focusing a widget on a hidden page from code shows its page.
+// The tab control only takes focus from clicks on its tabs, not on the page.
+//
+// Its children are its TabItems, in tab order: add them with addTab() or in
+// markup, not with addChild(). It is as large as its strip and its largest
+// page, so switching tabs doesn't resize it.
+class TabControl : public Widget {
+public:
+    enum class Placement { Top, Bottom, Left, Right }; // Side of the tab strip
+
+    static constexpr int kTabHeight      = 36;  // Horizontal strip, and each vertical tab
+    static constexpr int kPaddingX       = 12;  // Either side of a horizontal tab's header
+    static constexpr int kMinTabWidth    = 48;
+    static constexpr int kVerticalInset  = 16;  // Either side of a vertical tab's header, room for the accent bar
+    static constexpr int kMinStripWidth  = 96;  // Vertical strip
+    static constexpr int kDragThreshold  = 4;   // Pointer movement that turns a press on a tab into a drag
+    static constexpr int kWheelStep      = 48;  // Strip scrolled per wheel notch
+    static constexpr int kMinRenameWidth = 120; // Rename box over a narrower horizontal tab
+
+    Placement placement = Placement::Top;
+    bool allowReorder   = false; // Tabs can be dragged to another place
+    bool allowRename    = false; // Double-click or F2 edits a tab's header
+
+    // After the user changed them, not after setSelectedIndex(), moveTab() or setHeader()
+    std::function<void()> onSelectionChanged;
+    std::function<void(int from, int to)> onTabMoved; // A tab moved from index from to index to
+    std::function<void(int index)> onTabRenamed;      // The tab at index has a new header
+
+    TabControl() = default;
+
+    // Adds a page with content (may be null) as the last tab. The first tab added
+    // is selected. Call Window::markDirty() afterwards.
+    TabItem& addTab(std::string header, std::unique_ptr<Widget> content = nullptr);
+
+    int tabCount() const { return static_cast<int>(children.size()); }
+    TabItem* tab(int index) const; // Null if index is out of range
+    int indexOf(const Widget& item) const; // -1 if item isn't one of its tabs
+
+    int selectedIndex() const { return selected_; } // -1 without tabs
+    TabItem* selectedTab() const { return tab(selected_); }
+    void setSelectedIndex(int index); // Clamped to the tabs; call Window::markDirty() afterwards
+
+    // Moves the tab at from to index to (both clamped), keeping the selection on
+    // the same tab. Call Window::markDirty() afterwards.
+    void moveTab(int from, int to);
+
+    // Edits the header of the tab at index in place, as a double-click does.
+    // Needs allowRename; the window only sends keys to its focused widget, so
+    // focus the tab control first. Returns false if it can't start.
+    bool startRename(int index);
+    void endRename(bool keep); // Keeps or drops the new name; does nothing unless renaming
+    bool isRenaming() const { return renaming_ >= 0; }
+    int renamingIndex() const { return renaming_; } // -1 unless renaming
+    TextBox& renameBox() { return editor_; }        // The box that edits the header
+
+    bool isDragging() const { return dragging_; } // A tab is being dragged
+
+    // The tab strip, the page area and a tab's rect, in window coordinates, from
+    // the last layout. A tab can be partly or wholly outside the strip while the
+    // strip scrolls; a dragged tab's rect is where it is drawn, following the pointer.
+    const SDL_Rect& stripRect() const { return strip_; }
+    const SDL_Rect& pageRect() const { return content_; }
+    SDL_Rect tabRect(int index) const;
+    int tabAt(int x, int y) const; // The tab at x, y; -1 if none
+    int stripOffset() const { return offset_; } // How far the strip is scrolled
+
+    // Ctrl+Tab and the other keys that work anywhere inside it. Returns true if used.
+    bool handleTabKey(const SDL_KeyboardEvent& key);
+
+    bool showsChild(const Widget& child) const override { return &child == selectedTab(); }
+    bool acceptsFocus() const override { return true; }
+    bool takesFocusAt(int x, int y) const override { return tabAt(x, y) >= 0; }
+    bool handleEvent(const SDL_Event& e) override;
+    bool handleKey(const SDL_KeyboardEvent& key) override;
+    bool wantsTextInput() const override { return isRenaming(); }
+    bool handleTextInput(std::string_view input) override;
+    SDL_Rect textInputArea() const override { return isRenaming() ? editor_.bounds : bounds; }
+    Uint64 nextTick() const override { return isRenaming() ? editor_.nextTick() : 0; }
+    bool tick(Uint64 now) override { return isRenaming() && editor_.tick(now); }
+    void layout(const SDL_Rect& rect) override;
+    void render(RenderContext& ctx) override;
+
+protected:
+    SDL_Point measureContent(const LayoutContext& ctx) override;
+    void focusChanged(bool focused) override;
+
+private:
+    bool vertical() const { return placement == Placement::Left || placement == Placement::Right; }
+    TabItem& item(int index) const { return static_cast<TabItem&>(*children[index]); }
+
+    void select(int index, bool byUser);
+    void arrangePages();   // The selected page in the content area, the others with no size
+    void placeTabs();      // Tab positions along the strip, from their sizes
+    int stripLength() const;
+    int stripView() const; // The strip's visible length
+    bool scrollStrip(int to);
+    void scrollToTab(int index);
+    void placeEditor();
+    void measureHeader(TabItem& tab); // With the metrics of the last measure pass
+    void renderTab(RenderContext& ctx, int index);
+    int along(int x, int y) const { return vertical() ? y : x; }
+    int stripStart() const { return vertical() ? strip_.y : strip_.x; }
+
+    void beginDrag();
+    void dragTo(int pointer);
+    void endDrag(bool keep);
+    void movePage(int from, int to); // Reorders the children; no callbacks
+
+    int selected_ = -1;
+    int hot_      = -1; // The tab under the pointer
+    int offset_   = 0;  // How far the strip is scrolled along
+    SDL_Rect strip_   = {0, 0, 0, 0};
+    SDL_Rect content_ = {0, 0, 0, 0}; // The shown page
+    int thickness_    = kTabHeight;   // Of the strip, across it, from the last measure
+    bool laidOut_     = false;
+    float wheelRest_  = 0; // Fractions of a pixel left from smooth (touchpad) scrolling
+
+    // A press on a tab, and dragging it
+    int pressed_   = -1; // The pressed tab, until release
+    int pressAt_   = 0;  // Pointer along the strip at the press
+    int grab_      = 0;  // Pointer's distance from the tab's start at the press
+    bool dragging_ = false;
+    int dragFrom_  = 0;  // The dragged tab's index when the drag started
+    int dragStart_ = 0;  // Where the dragged tab is drawn, in strip coordinates
+
+    // Renaming
+    TextBox editor_;
+    int renaming_ = -1;
+
+    LayoutContext metrics_; // From the last measure pass, to re-measure a renamed header
+};
+
+} // namespace velo

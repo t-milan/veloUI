@@ -1,12 +1,14 @@
-// Layout showcase: Grid, horizontal StackPanel, alignment, margins and a
-// ScrollViewer (the system summary scrolls in a small window), plus a menu bar,
-// message boxes, keyboard focus (Tab, and Enter for the default button), a
-// dialog with a text box (File > Rename Window...) and one with a combo box,
+// Layout showcase: Grid, horizontal StackPanel, alignment, margins, tabs that
+// can be dragged and renamed (double-click), and a ScrollViewer (the system
+// summary scrolls in a small window), plus a menu bar, message boxes, keyboard
+// focus (Tab, and Enter for the default button), a dialog with a text box
+// (File > Rename Window...) and one with vertical tabs holding a combo box,
 // check box and radio buttons (View > Options...)
 #include <velo/Application.h>
 #include <velo/ComboBox.h>
 #include <velo/Menu.h>
 #include <velo/MessageBox.h>
+#include <velo/TabControl.h>
 #include <velo/TextBox.h>
 #include <velo/ToggleButton.h>
 #include <velo/Widgets.h>
@@ -18,7 +20,7 @@
 
 int main(int argc, char* argv[]) {
     constexpr std::string_view kMarkup = R"xaml(
-        <Window title="VeloUI - Layout" width="480" height="300">
+        <Window title="VeloUI - Layout" width="520" height="360">
             <Menu>
                 <MenuItem header="_File">
                     <MenuItem id="mnuRefresh" header="_Refresh" shortcut="F5" />
@@ -36,34 +38,46 @@ int main(int argc, char* argv[]) {
                     <MenuItem id="mnuAbout" header="_About VeloUI" shortcut="F1" />
                 </MenuItem>
             </Menu>
-            <Grid rows="auto,*,auto,auto" padding="24" spacing="16">
-                <Label text="System Summary" halign="center" />
+            <Grid rows="*,auto,auto" padding="16" spacing="12">
+                <TabControl id="tabs" allowreorder="true" allowrename="true">
+                    <TabItem header="System Summary">
+                        <ScrollViewer margin="0,12,0,0">
+                            <Grid columns="auto,*" rows="auto,auto,auto,auto,auto,auto,auto,auto" columnspacing="24"
+                                  rowspacing="6" margin="0,0,8,0">
+                                <Label text="Processor" color="secondary" />
+                                <Label text="Core 2 Duo E8400" column="1" halign="right" />
+                                <Label text="Memory" color="secondary" row="1" />
+                                <Label text="4 GB DDR2" row="1" column="1" halign="right" />
+                                <Label text="Graphics" color="secondary" row="2" />
+                                <Label text="GeForce 9600 GT" row="2" column="1" halign="right" />
+                                <Label text="Storage" color="secondary" row="3" />
+                                <Label text="250 GB SATA" row="3" column="1" halign="right" />
+                                <Label text="Display" color="secondary" row="4" />
+                                <Label text="1680 x 1050" row="4" column="1" halign="right" />
+                                <Label text="Network" color="secondary" row="5" />
+                                <Label text="Gigabit Ethernet" row="5" column="1" halign="right" />
+                                <Label text="Audio" color="secondary" row="6" />
+                                <Label text="Realtek HD Audio" row="6" column="1" halign="right" />
+                                <Label text="System" color="secondary" row="7" />
+                                <Label text="Windows XP SP3" row="7" column="1" halign="right" />
+                            </Grid>
+                        </ScrollViewer>
+                    </TabItem>
+                    <TabItem header="Notes">
+                        <StackPanel padding="0" spacing="8" margin="0,12,0,0">
+                            <Label text="Drag a tab to move it." color="secondary" />
+                            <Label text="Double-click a tab to rename it." color="secondary" />
+                            <TextBox placeholder="Type a note" />
+                        </StackPanel>
+                    </TabItem>
+                    <TabItem header="About">
+                        <Label text="Ctrl+Tab and Ctrl+PgUp/PgDn switch tabs." color="secondary" margin="0,12,0,0" valign="top" />
+                    </TabItem>
+                </TabControl>
 
-                <ScrollViewer row="1">
-                    <Grid columns="auto,*" rows="auto,auto,auto,auto,auto,auto,auto,auto" columnspacing="24"
-                          rowspacing="6" margin="0,0,8,0">
-                        <Label text="Processor" color="secondary" />
-                        <Label text="Core 2 Duo E8400" column="1" halign="right" />
-                        <Label text="Memory" color="secondary" row="1" />
-                        <Label text="4 GB DDR2" row="1" column="1" halign="right" />
-                        <Label text="Graphics" color="secondary" row="2" />
-                        <Label text="GeForce 9600 GT" row="2" column="1" halign="right" />
-                        <Label text="Storage" color="secondary" row="3" />
-                        <Label text="250 GB SATA" row="3" column="1" halign="right" />
-                        <Label text="Display" color="secondary" row="4" />
-                        <Label text="1680 x 1050" row="4" column="1" halign="right" />
-                        <Label text="Network" color="secondary" row="5" />
-                        <Label text="Gigabit Ethernet" row="5" column="1" halign="right" />
-                        <Label text="Audio" color="secondary" row="6" />
-                        <Label text="Realtek HD Audio" row="6" column="1" halign="right" />
-                        <Label text="System" color="secondary" row="7" />
-                        <Label text="Windows XP SP3" row="7" column="1" halign="right" />
-                    </Grid>
-                </ScrollViewer>
+                <Label id="lblStatus" row="1" text="Not refreshed yet" color="secondary" halign="center" />
 
-                <Label id="lblStatus" row="2" text="Not refreshed yet" color="secondary" halign="center" />
-
-                <StackPanel row="3" orientation="horizontal" padding="0" spacing="12" halign="center">
+                <StackPanel row="2" orientation="horizontal" padding="0" spacing="12" halign="center">
                     <Button id="btnRefresh" text="Refresh" width="120" height="36" default="true" />
                     <Button id="btnClose" text="Close" width="120" height="36" />
                 </StackPanel>
@@ -85,6 +99,17 @@ int main(int argc, char* argv[]) {
         window.markDirty(); // Re-runs layout, so the longer text stays centered
     };
     window.getById<velo::Button>("btnRefresh")->onClick   = refresh;
+
+    // The tabs can be dragged and renamed: report it on the status line
+    auto* tabs         = window.getById<velo::TabControl>("tabs");
+    tabs->onTabRenamed = [&, tabs](int index) {
+        status->setText("Renamed a tab to \"" + tabs->tab(index)->header() + "\"");
+        window.markDirty();
+    };
+    tabs->onTabMoved = [&, tabs](int, int to) {
+        status->setText("Moved \"" + tabs->tab(to)->header() + "\" to position " + std::to_string(to + 1));
+        window.markDirty();
+    };
     window.getById<velo::MenuItem>("mnuRefresh")->onClick = refresh;
 
     // Closing the last window ends app.run()
@@ -140,24 +165,35 @@ int main(int argc, char* argv[]) {
         window.markDirty();
     };
 
-    // A dialog with a combo box, a check box and radio buttons; OK applies them
+    // A dialog with vertical tabs: a combo box and a check box on one, radio
+    // buttons on the other; OK applies them
     int theme = 0; // Index into the combo box's items
     window.getById<velo::MenuItem>("mnuOptions")->onClick = [&]() {
         velo::Window& dialog = window.openDialog(R"xaml(
             <Window title="Options" width="auto" height="auto" resizable="false">
-                <StackPanel padding="20" spacing="8" minwidth="320">
-                    <Label text="Theme" color="secondary" />
-                    <ComboBox id="cmbTheme">
-                        <Item text="Follow the system" />
-                        <Item text="Light" />
-                        <Item text="Dark" />
-                        <Item text="Classic" />
-                        <Item text="Nord" />
-                    </ComboBox>
-                    <CheckBox id="chkStatus" text="Show the status line" />
-                    <Label text="Count refreshes" color="secondary" />
-                    <RadioButton id="optOnes" text="By ones" />
-                    <RadioButton id="optTens" text="By tens" />
+                <StackPanel padding="20" spacing="16" minwidth="420">
+                    <TabControl placement="left">
+                        <TabItem header="Appearance">
+                            <StackPanel padding="0" spacing="8" margin="16,0,0,0">
+                                <Label text="Theme" color="secondary" />
+                                <ComboBox id="cmbTheme">
+                                    <Item text="Follow the system" />
+                                    <Item text="Light" />
+                                    <Item text="Dark" />
+                                    <Item text="Classic" />
+                                    <Item text="Nord" />
+                                </ComboBox>
+                                <CheckBox id="chkStatus" text="Show the status line" />
+                            </StackPanel>
+                        </TabItem>
+                        <TabItem header="Counter">
+                            <StackPanel padding="0" spacing="8" margin="16,0,0,0">
+                                <Label text="Count refreshes" color="secondary" />
+                                <RadioButton id="optOnes" text="By ones" />
+                                <RadioButton id="optTens" text="By tens" />
+                            </StackPanel>
+                        </TabItem>
+                    </TabControl>
                     <StackPanel orientation="horizontal" padding="0" spacing="8" halign="right">
                         <Button id="btnOk" text="OK" width="96" height="32" default="true" />
                         <Button id="btnCancel" text="Cancel" width="96" height="32" cancel="true" />
