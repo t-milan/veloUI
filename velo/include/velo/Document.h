@@ -16,11 +16,11 @@ namespace velo {
 // ============================================================================
 // UI DOCUMENT & FACTORY (Builds Widget Tree + ID Registry from Markup)
 // ============================================================================
-// Hardware: GPU renderer (Direct3D on Windows) with vsync, falling back to
-// software if unavailable. Software: SDL's CPU renderer; starts faster and uses
-// far less memory, but repaints cost more as the window grows. Default is
-// Hardware for top-level windows and Software for dialogs, which are small and
-// should open instantly.
+// Software (the default): SDL's CPU renderer; starts in a fraction of a
+// millisecond and uses far less memory, but repaints cost more as the window
+// grows. Hardware: GPU renderer (Direct3D on Windows) with vsync, falling back
+// to software if unavailable; worth its ~155 ms start and ~35 MB for windows
+// that are large or maximized.
 enum class RenderBackend { Default, Hardware, Software };
 
 struct UIDocument {
@@ -31,7 +31,7 @@ struct UIDocument {
     bool customChrome = true; // chrome="custom" (default) or "system"
     bool resizable    = true; // resizable="false": fixed size, no maximize button
     std::string iconPath;     // icon="file.bmp"; empty uses the built-in icon
-    RenderBackend renderer = RenderBackend::Default; // renderer="hardware" or "software"
+    RenderBackend renderer = RenderBackend::Default; // renderer="software" (default) or "hardware"
 
     std::unique_ptr<Widget> root;
     std::unique_ptr<MenuBar> menu; // From a <Menu> element; null if the window has none

@@ -22,9 +22,10 @@ without a window.
   and only re-runs `TTF_RenderText_Blended` when the text or color changes.
 - **Zero-dependency markup parser.** A single-pass `std::string_view` parser,
   no XML library.
-- **Renderer choice.** Uses the hardware renderer with vsync and falls back
-  to the software renderer when acceleration is unavailable;
-  `renderer="software"` opts into the much lighter CPU renderer.
+- **Renderer choice.** Uses SDL's software renderer, which opens a window in
+  well under a millisecond and a few MB; `renderer="hardware"` opts into the
+  GPU renderer with vsync for large or maximized windows, falling back to
+  software when acceleration is unavailable.
 - **MVP.** Models and Presenters have no SDL dependency; only the concrete View
   touches widgets.
 - **Custom window chrome.** Windows are borderless with a title bar drawn by
@@ -240,9 +241,10 @@ uses SDL's default GPU renderer. Private memory is that of the idle
 diagnostics demo. Repaint is the median time to clear, draw the demo and title
 bar, and present a visible window without vsync.
 
-`software` suits small tool windows, especially on old hardware with little
-memory or slow GPU drivers. `hardware` stays the default because it scales
-better to large or maximized windows.
+`software` is the default: it suits the small tool windows VeloUI is made for,
+especially on old hardware with little memory or slow GPU drivers.
+`hardware` scales better to large or maximized windows, where a software
+repaint takes a few milliseconds.
 
 ## Markup reference
 
@@ -262,7 +264,7 @@ one `Menu` (see [Menus](#menus)), before or after the content.
 
 | Element      | Attributes (default)                                          |
 | ------------ | ------------------------------------------------------------- |
-| `Window`     | `title` ("VeloUI Application"), `width` (420), `height` (250), `bg` (the theme's `windowBg`), `chrome` (`custom`), `resizable` (`true`), `icon` (built-in), `renderer` (`hardware` for windows, `software` for dialogs) |
+| `Window`     | `title` ("VeloUI Application"), `width` (420), `height` (250), `bg` (the theme's `windowBg`), `chrome` (`custom`), `resizable` (`true`), `icon` (built-in), `renderer` (`software`) |
 | `StackPanel` | `orientation` (`vertical` or `horizontal`), `padding` (24), `spacing` (14) |
 | `Grid`       | `rows` (`*`), `columns` (`*`), `padding` (0), `spacing` (0), `rowspacing`, `columnspacing` (both default to `spacing`) |
 | `ScrollViewer` | `vscroll` (`auto`), `hscroll` (`disabled`): `auto`, `visible`, `hidden` or `disabled`; contains the content |
@@ -301,7 +303,7 @@ but never narrower than the title bar and menu bar need. `resizable="false"`
 gives a fixed-size window without a maximize button. `chrome="system"` uses the operating
 system's title bar instead. `icon` takes a path to a `.bmp` file, used for the
 title bar, taskbar and Alt+Tab; without it VeloUI draws a default icon.
-`renderer="software"` uses SDL's CPU renderer instead of the GPU (see
+`renderer="hardware"` uses the GPU instead of SDL's CPU renderer (see
 [Benchmarks](#benchmarks) for when that's the better choice).
 
 Colors must be `#RRGGBB`. Leave them out where you can: a `Label`'s
@@ -589,8 +591,8 @@ return app.run(); // Until the last top-level window has closed, or app.quit()
 `openDialog()` opens a modal dialog over a window and returns at once. The
 parent ignores input until the dialog closes (on Windows the system also
 disables it), and dialogs are centered on their parent, have no minimize
-button, and use the software renderer unless the markup asks otherwise, so
-they open instantly. Results come back through callbacks rather than a nested
+button, and open instantly, as windows do with the default software
+renderer. Results come back through callbacks rather than a nested
 event loop, which keeps one predictable loop and works with SDL3's callback
 main loop on platforms that need it:
 

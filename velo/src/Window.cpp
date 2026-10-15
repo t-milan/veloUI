@@ -180,12 +180,10 @@ Window::Window(Application& app, UIDocument document, Window* parent)
         if (!titleBar_) SDL_DestroySurface(icon);
     }
 
-    // A GPU renderer with vsync, falling back to software for very old PCs. Dialogs
-    // default to software: small windows that should open instantly (a GPU renderer
-    // takes ~155 ms). SDL_RENDER_DRIVER, if set, overrides the choice.
-    RenderBackend backend = doc_.renderer;
-    if (backend == RenderBackend::Default) backend = dialog ? RenderBackend::Software : RenderBackend::Hardware;
-    if (SDL_GetHint(SDL_HINT_RENDER_DRIVER) || backend == RenderBackend::Hardware) {
+    // The software renderer unless the markup asks for the GPU: it opens the window
+    // at once, where a GPU renderer takes ~155 ms and ~35 MB. Hardware has vsync and
+    // falls back to software. SDL_RENDER_DRIVER, if set, overrides the choice.
+    if (SDL_GetHint(SDL_HINT_RENDER_DRIVER) || doc_.renderer == RenderBackend::Hardware) {
         renderer_ = Application::createGpuRenderer(window_);
         if (renderer_) SDL_SetRenderVSync(renderer_, 1);
     }
