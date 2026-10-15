@@ -380,7 +380,23 @@ velo_copy_runtime_dlls(hello)
 ```
 
 `Application` initializes SDL and throws `std::runtime_error` if it can't;
-`createWindow()` throws `velo::MarkupError` for markup with mistakes.
+`createWindow()` throws `velo::MarkupError` for markup with mistakes. A
+`WIN32` program has no console to print an uncaught exception to, so it
+would just end without a word. The examples catch exceptions in `main` and
+show them with SDL's native message box, which needs no window or font and
+adds well under 1 KB:
+
+```cpp
+int main(int argc, char* argv[]) try {
+    velo::Application app;
+    // ...
+    return app.run();
+} catch (const std::exception& e) {
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Hello", e.what(), nullptr);
+    return 1;
+}
+```
+
 Call `Window::markDirty()` whenever you change widget state yourself: it re-runs layout
 (a new label text may change its size) and repaints. Redraws caused by input
 (hover, press) are tracked automatically. For anything beyond a toy,

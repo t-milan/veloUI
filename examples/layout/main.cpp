@@ -14,11 +14,13 @@
 #include <velo/Widgets.h>
 
 #include <SDL3/SDL_main.h> // Entry point: WinMain on Windows
+#include <SDL3/SDL_messagebox.h>
 
+#include <exception>
 #include <string>
 #include <string_view>
 
-int main(int argc, char* argv[]) {
+int main(int argc, char* argv[]) try {
     constexpr std::string_view kMarkup = R"xaml(
         <Window title="VeloUI - Layout" width="520" height="360">
             <Menu>
@@ -227,4 +229,10 @@ int main(int argc, char* argv[]) {
     };
 
     return app.run();
+} catch (const std::exception& e) {
+    // A GUI app has no console for the message: a mistake in the markup, or
+    // SDL failing to start, would otherwise just end the program. SDL's own
+    // box needs no window or font, so it works even then.
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "VeloUI - Layout", e.what(), nullptr);
+    return 1;
 }
