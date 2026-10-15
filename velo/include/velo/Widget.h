@@ -16,12 +16,27 @@ namespace velo {
 // ============================================================================
 // RETAINED WIDGET HIERARCHY & TEXTURE CACHING
 // ============================================================================
+
+// Sizes in markup, themes and widget properties (width, margin, padding,
+// cornerRadius...) are logical pixels. Layout and drawing work in window
+// pixels: on a display scaled to 150%, a logical pixel is 1.5 window pixels,
+// so bounds, scroll offsets and mouse coordinates are all window pixels.
+//
+// A logical size in window pixels at scale, rounded to the nearest pixel; a
+// positive size stays at least 1 pixel
+inline int scaled(int logical, float scale) {
+    if (logical == 0 || scale == 1.0f) return logical;
+    const int pixels = static_cast<int>(SDL_lroundf(static_cast<float>(logical) * scale));
+    return logical > 0 ? SDL_max(pixels, 1) : pixels;
+}
+
 struct RenderContext {
     SDL_Renderer* renderer = nullptr;
     TTF_Font* font         = nullptr;
     Theme theme;
     TTF_Font* captionFont  = nullptr; // Smaller font for window chrome; falls back to font
     bool focusVisible      = false;   // Draw focus rings: the keyboard was used to move focus
+    float scale            = 1.0f;    // Window pixels per logical pixel; the fonts are sized for it
 };
 
 // SDL3 draws and reports the mouse in float coordinates; widgets lay out on
@@ -47,6 +62,7 @@ void strokeRoundedRect(SDL_Renderer* renderer, const SDL_Rect& rect, int radius,
 enum class Glyph {
     CheckMark,   // Check box mark
     ChevronDown, // Combo box arrow
+    Cross,       // Close button, corner to corner
 };
 void drawGlyph(SDL_Renderer* renderer, Glyph glyph, const SDL_Rect& rect, SDL_Color color);
 
@@ -82,6 +98,7 @@ struct LayoutContext {
     TTF_Font* font        = nullptr;
     TTF_Font* captionFont = nullptr; // Smaller font for window chrome and menus; falls back to font
     std::function<SDL_Point(const std::string&)> measureText;
+    float scale = 1.0f; // Window pixels per logical pixel; the fonts are sized for it
 
     // A null withFont uses font
     SDL_Point textSize(const std::string& text, TTF_Font* withFont = nullptr) const;
@@ -135,14 +152,19 @@ class Window;
 // A margin is space around the widget inside its slot: the desired size
 // includes it, bounds don't.
 //
+// measure() takes the scale from the LayoutContext and keeps it for arrange(),
+// layout() and render(): widgets turn their logical sizes into window pixels
+// with px(). A scale change (another monitor) re-runs the whole layout.
+//
 // Keyboard focus is kept by Window: a widget whose acceptsFocus() is true gets
 // it when clicked or reached with Tab/Shift+Tab, and then receives key presses
 // through handleKey() before anything else in the window.
 class Widget {
 public:
     std::string id;
-    SDL_Rect bounds = {0, 0, 0, 0}; // Final rect from the last layout
+    SDL_Rect bounds = {0, 0, 0, 0}; // Final rect from the last layout, in window pixels
 
+    // In logical pixels, like all sizes set in markup
     int width     = 0; // Explicit size; 0 sizes the widget to its content
     int height    = 0;
     int minWidth  = 0; // Lower bound for the desired size, explicit or content
@@ -223,9 +245,12 @@ public:
     virtual bool showsChild(const Widget& /*child*/) const { return true; }
 
     // Pass 1: computes and caches the desired size (explicit size wins over
-    // content), including the margin
+    // content), including the margin, in window pixels
     SDL_Point measure(const LayoutContext& ctx);
     const SDL_Point& desiredSize() const { return desired_; }
+
+    // Window pixels per logical pixel, from the last measure()
+    float scale() const { return scale_; }
 
     // Pass 2: sizes and positions the widget within slot, less its margin,
     // according to its alignment
@@ -241,6 +266,9 @@ protected:
     // Desired size of the content. Containers must measure all their children
     // here. The default is the largest child.
     virtual SDL_Point measureContent(const LayoutContext& ctx);
+
+    // A logical size in window pixels at the widget's scale()
+    int px(int logical) const { return scaled(logical, scale_); }
 
     // Called when isFocused() changes, e.g. to cancel a key press in progress
     virtual void focusChanged(bool) {}
@@ -261,6 +289,7 @@ private:
     void setFocused(bool focused);
 
     SDL_Point desired_    = {0, 0};
+    float scale_          = 1.0f;
     bool focused_         = false;
     Widget* parent_       = nullptr;
     Widget* focusRequest_ = nullptr; // Set by passFocus(), taken by the window

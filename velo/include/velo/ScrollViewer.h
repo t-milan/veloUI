@@ -30,13 +30,14 @@ public:
         Disabled, // Doesn't scroll: the content fits the viewport
     };
 
-    static constexpr int kBarSize = 12; // Thickness of a scroll bar
-    static constexpr int kStep    = 48; // Scrolled per wheel notch or arrow key
+    static constexpr int kBarSize = 12; // Thickness of a scroll bar, in logical pixels
+    static constexpr int kStep    = 48; // Logical pixels scrolled per wheel notch or arrow key
 
     ScrollBar vertical   = ScrollBar::Auto;
     ScrollBar horizontal = ScrollBar::Disabled;
 
-    // Scroll position: how far the content is scrolled right and down
+    // Scroll position: how far the content is scrolled right and down, in
+    // window pixels like all positions (it scales with the window's scale)
     SDL_Point offset() const { return offset_; }
 
     // The largest offset: how much of the content doesn't fit
@@ -91,6 +92,7 @@ private:
     bool barV_          = false;
     bool barH_          = false;
     bool laidOut_       = false;
+    float offsetScale_  = 1.0f;   // The scale offset_ is for
     SDL_FPoint wheelRest_ = {0, 0}; // Fractions of a pixel left from smooth (touchpad) scrolling
 
     Part hot_            = Part::None; // The bar under the pointer

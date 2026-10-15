@@ -9,7 +9,7 @@ namespace velo {
 
 // Size of one grid row or column:
 //   auto - fits the largest child placed only in this track
-//   120  - fixed size in pixels
+//   120  - fixed size in (logical) pixels
 //   *    - shares the space left over after fixed and auto tracks, in
 //          proportion to its weight ("2*" gets twice as much as "*")
 struct GridLength {

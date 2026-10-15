@@ -36,7 +36,7 @@ protected:
     // The mark and its text, at least kMinHeight tall
     SDL_Point measureContent(const LayoutContext& ctx) override;
 
-    // Draws the box or circle in rect, kMarkSize square
+    // Draws the box or circle in rect, kMarkSize square (scaled)
     virtual void renderMark(RenderContext& ctx, const SDL_Rect& rect) = 0;
 
     // The mark's fill for the current state: the accent color while checked

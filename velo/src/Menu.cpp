@@ -460,17 +460,17 @@ SDL_Point MenuBar::measureContent(const LayoutContext& ctx) {
         }
     };
 
-    int barWidth = kBarPadding;
+    int barWidth = px(kBarPadding);
     for (auto& menu : menus_) {
         measureLabel(*menu);
-        barWidth += menu->textSize_.x + kHeaderPadding * 2;
+        barWidth += menu->textSize_.x + px(kHeaderPadding) * 2;
 
         // Dropdown size: widest text and widest shortcut, plus a 1 px border all round
         int textW = 0, shortcutW = 0;
-        int dropdownH = kDropdownPadding * 2 + 2;
+        int dropdownH = px(kDropdownPadding) * 2 + px(1) * 2;
         for (auto& item : menu->items_) {
             if (item->separator_) {
-                dropdownH += kSeparatorHeight;
+                dropdownH += px(kSeparatorHeight);
                 continue;
             }
             measureLabel(*item);
@@ -479,20 +479,21 @@ SDL_Point MenuBar::measureContent(const LayoutContext& ctx) {
                                       : item->measuredShortcut_.measure(ctx, item->shortcutText_, font);
             textW     = std::max(textW, item->textSize_.x);
             shortcutW = std::max(shortcutW, item->shortcutSize_.x);
-            dropdownH += kItemHeight;
+            dropdownH += px(kItemHeight);
         }
-        const int dropdownW = kGutter + textW + (shortcutW > 0 ? kShortcutGap + shortcutW : 0) + kRightPadding + 2;
-        menu->dropdown_.w   = std::max(dropdownW, kMinDropdownWidth);
+        const int dropdownW = px(kGutter) + textW + (shortcutW > 0 ? px(kShortcutGap) + shortcutW : 0) +
+                              px(kRightPadding) + px(1) * 2;
+        menu->dropdown_.w   = std::max(dropdownW, px(kMinDropdownWidth));
         menu->dropdown_.h   = dropdownH;
     }
-    return {barWidth, kHeight};
+    return {barWidth, px(kHeight)};
 }
 
 void MenuBar::layout(const SDL_Rect& rect) {
     bounds = rect;
-    int x  = rect.x + kBarPadding;
+    int x  = rect.x + px(kBarPadding);
     for (auto& menu : menus_) {
-        const int w  = menu->textSize_.x + kHeaderPadding * 2;
+        const int w  = menu->textSize_.x + px(kHeaderPadding) * 2;
         menu->bounds = {x, rect.y, w, rect.h};
         x += w;
     }
@@ -519,10 +520,11 @@ void MenuBar::placeDropdowns() {
                                                          : std::max(area.y, area.y + area.h - dropdown.h);
         }
 
-        int y = dropdown.y + 1 + kDropdownPadding;
+        const int border = px(1);
+        int y            = dropdown.y + border + px(kDropdownPadding);
         for (auto& item : menu->items_) {
-            const int h  = item->separator_ ? kSeparatorHeight : kItemHeight;
-            item->bounds = {dropdown.x + 1, y, dropdown.w - 2, h};
+            const int h  = px(item->separator_ ? kSeparatorHeight : kItemHeight);
+            item->bounds = {dropdown.x + border, y, dropdown.w - border * 2, h};
             y += h;
         }
     }
@@ -538,9 +540,10 @@ void MenuBar::render(RenderContext& ctx) {
         MenuItem& menu      = *menus_[i];
         const SDL_Rect& box = menu.bounds;
         if (static_cast<int>(i) == hotIndex_) {
-            fillRect(ctx.renderer, {box.x, box.y + kHeaderInset, box.w, box.h - kHeaderInset * 2}, theme.menuHighlight);
+            const int inset = px(kHeaderInset);
+            fillRect(ctx.renderer, {box.x, box.y + inset, box.w, box.h - inset * 2}, theme.menuHighlight);
         }
-        renderText(ctx, menu, box.x + kHeaderPadding, box.y + box.h / 2,
+        renderText(ctx, menu, box.x + px(kHeaderPadding), box.y + box.h / 2,
                    menu.enabled ? theme.menuText : theme.menuTextDisabled, font);
     }
 
@@ -565,14 +568,14 @@ void MenuBar::renderDropdown(RenderContext& ctx, SDL_Point origin) {
 
     // Soft shadow: overlapping translucent rects, darkest next to the dropdown.
     // A popup window can't draw outside itself; the system gives it a shadow.
+    const int line = px(1);
     if (dropdownInWindow) {
         for (int offset = 3; offset >= 1; --offset) {
-            fillRect(renderer, {box.x + offset, box.y + offset, box.w, box.h}, {0, 0, 0, 30});
+            fillRect(renderer, {box.x + px(offset), box.y + px(offset), box.w, box.h}, {0, 0, 0, 30});
         }
     }
     fillRect(renderer, box, theme.menuBg);
-    SDL_SetRenderDrawColor(renderer, theme.menuBorder.r, theme.menuBorder.g, theme.menuBorder.b, theme.menuBorder.a);
-    drawRect(renderer, box);
+    strokeRoundedRect(renderer, box, 0, theme.menuBorder, line);
 
     for (size_t i = 0; i < menu.items_.size(); ++i) {
         MenuItem& item      = *menu.items_[i];
@@ -580,35 +583,40 @@ void MenuBar::renderDropdown(RenderContext& ctx, SDL_Point origin) {
         const int cy        = slot.y + slot.h / 2;
 
         if (item.separator_) {
-            const SDL_Color& line = theme.menuSeparator;
-            SDL_SetRenderDrawColor(renderer, line.r, line.g, line.b, line.a);
-            drawLine(renderer, slot.x + 8, cy, slot.x + slot.w - 9, cy);
+            const int inset = px(8);
+            fillRect(renderer, {slot.x + inset, cy, slot.w - inset * 2, line}, theme.menuSeparator);
             continue;
         }
 
         if (static_cast<int>(i) == itemIndex_) {
-            fillRect(renderer, {slot.x + 3, slot.y + 1, slot.w - 6, slot.h - 2}, theme.menuHighlight);
+            fillRect(renderer, {slot.x + px(3), slot.y + line, slot.w - px(6), slot.h - line * 2}, theme.menuHighlight);
         }
 
         const SDL_Color color = item.enabled ? theme.menuText : theme.menuTextDisabled;
         if (item.checked) {
-            // Check mark centered in the gutter, drawn twice for a 2 px stroke
-            const int cx = box.x + kGutter / 2;
-            SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a);
-            for (int dy = 0; dy <= 1; ++dy) {
-                drawLine(renderer, cx - 5, cy + dy - 1, cx - 2, cy + dy + 2);
-                drawLine(renderer, cx - 2, cy + dy + 2, cx + 4, cy + dy - 4);
+            // Check mark centered in the gutter
+            const int cx = box.x + px(kGutter) / 2;
+            if (line == 1) {
+                // Drawn twice for a crisp 2 px stroke
+                SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a);
+                for (int dy = 0; dy <= 1; ++dy) {
+                    drawLine(renderer, cx - 5, cy + dy - 1, cx - 2, cy + dy + 2);
+                    drawLine(renderer, cx - 2, cy + dy + 2, cx + 4, cy + dy - 4);
+                }
+            } else {
+                const int size = px(14);
+                drawGlyph(renderer, Glyph::CheckMark, {cx - size / 2, cy - size / 2, size, size}, color);
             }
         }
 
-        renderText(ctx, item, box.x + kGutter, cy, color, font);
+        renderText(ctx, item, box.x + px(kGutter), cy, color, font);
 
         if (!item.shortcutText_.empty()) {
             item.shortcutCache_.update(ctx, item.shortcutText_, item.enabled ? theme.menuShortcutText : theme.menuTextDisabled, font);
             const CachedText& text = item.shortcutCache_;
             if (text.texture) {
-                drawTexture(renderer, text.texture,
-                            {box.x + box.w - 1 - kRightPadding - text.width, cy - text.height / 2, text.width, text.height});
+                drawTexture(renderer, text.texture, {box.x + box.w - line - px(kRightPadding) - text.width,
+                                                     cy - text.height / 2, text.width, text.height});
             }
         }
     }
@@ -624,9 +632,8 @@ void MenuBar::renderText(RenderContext& ctx, MenuItem& item, int x, int cy, SDL_
     drawTexture(ctx.renderer, text.texture, {x, top, text.width, text.height});
 
     if (accessKeysVisible() && item.accessIndex_ >= 0 && font) {
-        const int underlineY = top + TTF_GetFontAscent(font) + 2;
-        SDL_SetRenderDrawColor(ctx.renderer, color.r, color.g, color.b, color.a);
-        drawLine(ctx.renderer, x + item.accessX_, underlineY, x + item.accessX_ + item.accessW_ - 1, underlineY);
+        const int underlineY = top + TTF_GetFontAscent(font) + px(2);
+        fillRect(ctx.renderer, {x + item.accessX_, underlineY, item.accessW_, px(1)}, color);
     }
 }
 

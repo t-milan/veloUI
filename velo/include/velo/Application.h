@@ -5,6 +5,7 @@
 
 #include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -62,6 +63,14 @@ public:
     void followSystemTheme();
     bool followsSystemTheme() const { return followSystemTheme_; }
 
+    // High DPI: every window scales its UI by its display's scale (the Windows
+    // "Scale" setting, e.g. 150%), times this factor, which defaults to the
+    // VELO_SCALE environment variable or 1. A factor of 2 doubles the UI on every
+    // display, or previews a 200% display on a 100% one. Clamped to 0.5 to 4;
+    // windows resize to keep their size in logical pixels.
+    void setScaleFactor(float factor);
+    float scaleFactor() const { return scaleFactor_; }
+
     // A system TTF font that exists on a stock install of the current platform
     static const char* defaultFontPath();
 
@@ -75,6 +84,15 @@ public:
 private:
     friend class Window;
 
+    // The fonts for a window scale, opened on first use and kept until the
+    // application ends; a few at most, one per scale in use
+    struct Fonts {
+        float scale           = 1.0f;
+        TTF_Font* font        = nullptr;
+        TTF_Font* captionFont = nullptr; // Smaller font for window chrome and menus
+    };
+    const Fonts& fontsFor(float scale);
+
     Window& addWindow(UIDocument document, Window* parent);
     Window* findWindow(SDL_WindowID id) const; // Also finds a window by its dropdown popup
     Uint64 nextTick() const;                   // The earliest tick due in any window; 0 if none
@@ -86,9 +104,11 @@ private:
     static bool SDLCALL liveResizeWatch(void* data, SDL_Event* event);
 
     Theme theme_;
-    bool followSystemTheme_ = true;    // Theme::system(), switching along with the OS
-    TTF_Font* font_         = nullptr;
-    TTF_Font* captionFont_  = nullptr; // Smaller font for window chrome and menus
+    bool followSystemTheme_ = true; // Theme::system(), switching along with the OS
+    std::string fontPath_;
+    bool fontFailed_        = false; // The font can't be loaded: no text at any scale
+    std::vector<Fonts> fonts_;
+    float scaleFactor_      = 1.0f;
     std::vector<std::unique_ptr<Window>> windows_;
     bool quitting_ = false;
 };

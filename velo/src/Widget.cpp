@@ -175,20 +175,31 @@ void strokeRoundedRect(SDL_Renderer* renderer, const SDL_Rect& rect, int radius,
 void drawGlyph(SDL_Renderer* renderer, Glyph glyph, const SDL_Rect& rect, SDL_Color color) {
     if (rect.w <= 0 || rect.h <= 0) return;
 
-    // Polylines in units of the rect, and their stroke width relative to its smaller side
-    static constexpr SDL_FPoint kCheckMark[]   = {{0.12f, 0.54f}, {0.38f, 0.78f}, {0.88f, 0.24f}};
-    static constexpr SDL_FPoint kChevronDown[] = {{0.12f, 0.32f}, {0.5f, 0.7f}, {0.88f, 0.32f}};
-    const bool check         = glyph == Glyph::CheckMark;
-    const SDL_FPoint* points = check ? kCheckMark : kChevronDown;
-    const int count          = check ? SDL_arraysize(kCheckMark) : SDL_arraysize(kChevronDown);
-    const float halfStroke   = std::max(std::min(rect.w, rect.h) * (check ? 0.14f : 0.11f), 1.0f) / 2;
+    // Line segments (pairs of points) in units of the rect, and their stroke
+    // width relative to its smaller side
+    static constexpr SDL_FPoint kCheckMark[]   = {{0.12f, 0.54f}, {0.38f, 0.78f}, {0.38f, 0.78f}, {0.88f, 0.24f}};
+    static constexpr SDL_FPoint kChevronDown[] = {{0.12f, 0.32f}, {0.5f, 0.7f}, {0.5f, 0.7f}, {0.88f, 0.32f}};
+    static constexpr SDL_FPoint kCross[]       = {{0.05f, 0.05f}, {0.95f, 0.95f}, {0.95f, 0.05f}, {0.05f, 0.95f}};
+    const SDL_FPoint* points = kCheckMark;
+    int count                = SDL_arraysize(kCheckMark);
+    float stroke             = 0.14f;
+    if (glyph == Glyph::ChevronDown) {
+        points = kChevronDown;
+        count  = SDL_arraysize(kChevronDown);
+        stroke = 0.11f;
+    } else if (glyph == Glyph::Cross) {
+        points = kCross;
+        count  = SDL_arraysize(kCross);
+        stroke = 0.1f;
+    }
+    const float halfStroke = std::max(std::min(rect.w, rect.h) * stroke, 1.0f) / 2;
 
     char name[48];
     SDL_snprintf(name, sizeof name, "velo.glyph.%d.%dx%d", static_cast<int>(glyph), rect.w, rect.h);
     const float w = static_cast<float>(rect.w), h = static_cast<float>(rect.h);
     SDL_Texture* texture = maskTexture(renderer, name, rect.w, rect.h, [&](float x, float y) {
-        for (int i = 1; i < count; ++i) {
-            const SDL_FPoint a = {points[i - 1].x * w, points[i - 1].y * h}, b = {points[i].x * w, points[i].y * h};
+        for (int i = 0; i + 1 < count; i += 2) {
+            const SDL_FPoint a = {points[i].x * w, points[i].y * h}, b = {points[i + 1].x * w, points[i + 1].y * h};
             if (segmentDistance(x, y, a, b) <= halfStroke) return true;
         }
         return false;
@@ -228,10 +239,12 @@ bool Widget::handleEvent(const SDL_Event& e) {
 }
 
 SDL_Point Widget::measure(const LayoutContext& ctx) {
+    scale_            = ctx.scale;
     SDL_Point content = measureContent(ctx);
-    const int w       = std::max(width > 0 ? width : content.x, minWidth);
-    const int h       = std::max(height > 0 ? height : content.y, minHeight);
-    desired_          = {std::max(w + margin.left + margin.right, 0), std::max(h + margin.top + margin.bottom, 0)};
+    const int w       = std::max(width > 0 ? px(width) : content.x, px(minWidth));
+    const int h       = std::max(height > 0 ? px(height) : content.y, px(minHeight));
+    desired_          = {std::max(w + px(margin.left) + px(margin.right), 0),
+                         std::max(h + px(margin.top) + px(margin.bottom), 0)};
     return desired_;
 }
 
@@ -263,9 +276,10 @@ std::pair<int, int> alignAxis(Align align, int explicitSize, int desired, int st
 } // namespace
 
 void Widget::arrange(const SDL_Rect& slot) {
-    const int marginX = margin.left + margin.right, marginY = margin.top + margin.bottom;
-    auto [x, w] = alignAxis(hAlign, width, desired_.x - marginX, slot.x + margin.left, slot.w - marginX);
-    auto [y, h] = alignAxis(vAlign, height, desired_.y - marginY, slot.y + margin.top, slot.h - marginY);
+    const int left = px(margin.left), top = px(margin.top);
+    const int marginX = left + px(margin.right), marginY = top + px(margin.bottom);
+    auto [x, w] = alignAxis(hAlign, width, desired_.x - marginX, slot.x + left, slot.w - marginX);
+    auto [y, h] = alignAxis(vAlign, height, desired_.y - marginY, slot.y + top, slot.h - marginY);
     layout({x, y, w, h});
 }
 
@@ -284,13 +298,13 @@ void layoutTree(Widget& root, const SDL_Rect& area, const LayoutContext& ctx) {
 void Widget::render(RenderContext& ctx) {
     // Inside a ScrollViewer, children that are scrolled out of view are skipped.
     // Some widgets draw a little past their bounds (focus rings), hence the slack.
-    constexpr int kOverdraw = 8;
+    const int overdraw = px(8);
     SDL_Rect clip;
     const bool clipped = SDL_RenderClipEnabled(ctx.renderer) && SDL_GetRenderClipRect(ctx.renderer, &clip);
     for (auto& child : children) {
         if (clipped) {
             const SDL_Rect& b    = child->bounds;
-            const SDL_Rect area = {b.x - kOverdraw, b.y - kOverdraw, b.w + kOverdraw * 2, b.h + kOverdraw * 2};
+            const SDL_Rect area = {b.x - overdraw, b.y - overdraw, b.w + overdraw * 2, b.h + overdraw * 2};
             if (!SDL_HasRectIntersection(&area, &clip)) continue;
         }
         child->render(ctx);

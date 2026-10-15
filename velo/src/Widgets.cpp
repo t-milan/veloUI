@@ -13,27 +13,28 @@ SDL_Point StackPanel::measureContent(const LayoutContext& ctx) {
         along += vertical ? size.y : size.x;
         across = std::max(across, vertical ? size.x : size.y);
     }
-    if (children.size() > 1) along += spacing * static_cast<int>(children.size() - 1);
+    if (children.size() > 1) along += px(spacing) * static_cast<int>(children.size() - 1);
 
-    return vertical ? SDL_Point{across + padding * 2, along + padding * 2}
-                    : SDL_Point{along + padding * 2, across + padding * 2};
+    const int pad = px(padding);
+    return vertical ? SDL_Point{across + pad * 2, along + pad * 2} : SDL_Point{along + pad * 2, across + pad * 2};
 }
 
 void StackPanel::layout(const SDL_Rect& rect) {
     bounds = rect;
-    const int contentW = std::max(rect.w - padding * 2, 0);
-    const int contentH = std::max(rect.h - padding * 2, 0);
-    int x = rect.x + padding;
-    int y = rect.y + padding;
+    const int pad = px(padding), gap = px(spacing);
+    const int contentW = std::max(rect.w - pad * 2, 0);
+    const int contentH = std::max(rect.h - pad * 2, 0);
+    int x = rect.x + pad;
+    int y = rect.y + pad;
 
     for (auto& child : children) {
         const SDL_Point& size = child->desiredSize();
         if (orientation == Orientation::Vertical) {
-            child->arrange({rect.x + padding, y, contentW, size.y});
-            y += size.y + spacing;
+            child->arrange({rect.x + pad, y, contentW, size.y});
+            y += size.y + gap;
         } else {
-            child->arrange({x, rect.y + padding, size.x, contentH});
-            x += size.x + spacing;
+            child->arrange({x, rect.y + pad, size.x, contentH});
+            x += size.x + gap;
         }
     }
 }
@@ -50,7 +51,7 @@ SDL_Color Label::colorIn(const Theme& theme) const {
 
 SDL_Point Label::measureContent(const LayoutContext& ctx) {
     SDL_Point size = measured.measure(ctx, text);
-    return {size.x, std::max(size.y, kMinHeight)};
+    return {size.x, std::max(size.y, px(kMinHeight))};
 }
 
 void Label::render(RenderContext& ctx) {
@@ -117,7 +118,7 @@ Button::Button(std::string txt, int w, int h) : text(std::move(txt)) {
 
 SDL_Point Button::measureContent(const LayoutContext& ctx) {
     SDL_Point size = measured.measure(ctx, text);
-    return {size.x + kPaddingX * 2, std::max(size.y, kMinHeight)};
+    return {size.x + px(kPaddingX) * 2, std::max(size.y, px(kMinHeight))};
 }
 
 void Button::click() {
@@ -145,18 +146,19 @@ void Button::render(RenderContext& ctx) {
     }
 
     // Subtle 1px press offset for snappy tactile feedback
-    int yOffset = down ? 1 : 0;
+    int yOffset = down ? px(1) : 0;
     SDL_Rect body = {bounds.x, bounds.y + yOffset, bounds.w, bounds.h};
-    const int radius = theme.cornerRadius;
+    const int radius = px(theme.cornerRadius);
 
     // Body with a crisp 1px border highlight; 2px and stronger on the default button
     const SDL_Color& border = isDefault ? theme.defaultBorder : theme.btnBorder;
-    fillRoundedRectWithBorder(ctx.renderer, body, radius, bg, border, isDefault ? 2 : 1);
+    fillRoundedRectWithBorder(ctx.renderer, body, radius, bg, border, px(isDefault ? 2 : 1));
 
     // Focus ring inside the body, clear of the default border and of neighbouring widgets
     if (isFocused() && ctx.focusVisible) {
-        fillRoundedRectWithBorder(ctx.renderer, {body.x + 3, body.y + 3, body.w - 6, body.h - 6},
-                                  std::max(radius - 3, 0), bg, theme.focusRing);
+        const int inset = px(3);
+        fillRoundedRectWithBorder(ctx.renderer, {body.x + inset, body.y + inset, body.w - inset * 2, body.h - inset * 2},
+                                  std::max(radius - inset, 0), bg, theme.focusRing, px(1));
     }
 
     // Centered cached label

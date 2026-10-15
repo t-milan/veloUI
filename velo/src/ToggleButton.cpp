@@ -26,7 +26,7 @@ ToggleButton::ToggleButton(std::string txt) : text(std::move(txt)) {
 
 SDL_Point ToggleButton::measureContent(const LayoutContext& ctx) {
     const SDL_Point size = text.empty() ? SDL_Point{0, 0} : measured.measure(ctx, text);
-    return {kMarkSize + (text.empty() ? 0 : kTextGap + size.x), std::max(size.y, kMinHeight)};
+    return {px(kMarkSize) + (text.empty() ? 0 : px(kTextGap) + size.x), std::max(size.y, px(kMinHeight))};
 }
 
 SDL_Color ToggleButton::markFill(const Theme& theme) const {
@@ -36,14 +36,15 @@ SDL_Color ToggleButton::markFill(const Theme& theme) const {
 
 void ToggleButton::render(RenderContext& ctx) {
     const int cy        = bounds.y + bounds.h / 2;
-    const SDL_Rect mark = {bounds.x, cy - kMarkSize / 2, kMarkSize, kMarkSize};
+    const int size      = px(kMarkSize);
+    const SDL_Rect mark = {bounds.x, cy - size / 2, size, size};
     renderMark(ctx, mark);
 
     int right = mark.x + mark.w;
     int top = mark.y, bottom = mark.y + mark.h;
     cache.update(ctx, text, ctx.theme.textPrimary);
     if (cache.texture) {
-        const SDL_Rect dst = {mark.x + mark.w + kTextGap, cy - cache.height / 2, cache.width, cache.height};
+        const SDL_Rect dst = {mark.x + mark.w + px(kTextGap), cy - cache.height / 2, cache.width, cache.height};
         drawTexture(ctx.renderer, cache.texture, dst);
         right  = dst.x + dst.w;
         top    = std::min(top, dst.y);
@@ -53,9 +54,9 @@ void ToggleButton::render(RenderContext& ctx) {
     // Around the mark and the text, like Windows 11's focus visuals, even if
     // that reaches a little past the bounds
     if (isFocused() && ctx.focusVisible) {
-        const SDL_Rect ring = {bounds.x - kFocusMargin, top - kFocusMargin / 2, right - bounds.x + kFocusMargin * 2,
-                               bottom - top + kFocusMargin};
-        strokeRoundedRect(ctx.renderer, ring, ctx.theme.cornerRadius, ctx.theme.focusRing);
+        const int margin    = px(kFocusMargin);
+        const SDL_Rect ring = {bounds.x - margin, top - margin / 2, right - bounds.x + margin * 2, bottom - top + margin};
+        strokeRoundedRect(ctx.renderer, ring, px(ctx.theme.cornerRadius), ctx.theme.focusRing, px(1));
     }
 }
 
@@ -69,14 +70,14 @@ void CheckBox::click() {
 
 void CheckBox::renderMark(RenderContext& ctx, const SDL_Rect& rect) {
     const Theme& theme   = ctx.theme;
-    const int radius     = std::min(theme.cornerRadius, kMarkSize / 4);
+    const int radius     = std::min(px(theme.cornerRadius), rect.w / 4);
     const SDL_Color fill = markFill(theme);
     if (!checked) {
-        fillRoundedRectWithBorder(ctx.renderer, rect, radius, fill, theme.toggleBorder);
+        fillRoundedRectWithBorder(ctx.renderer, rect, radius, fill, theme.toggleBorder, px(1));
         return;
     }
     fillRoundedRect(ctx.renderer, rect, radius, fill);
-    const int inset = kMarkSize / 5;
+    const int inset = rect.w / 5;
     drawGlyph(ctx.renderer, Glyph::CheckMark, {rect.x + inset, rect.y + inset, rect.w - inset * 2, rect.h - inset * 2},
               theme.accentText);
 }
@@ -147,12 +148,12 @@ void RadioButton::renderMark(RenderContext& ctx, const SDL_Rect& rect) {
     const Theme& theme   = ctx.theme;
     const SDL_Color fill = markFill(theme);
     if (!checked) {
-        fillRoundedRectWithBorder(ctx.renderer, rect, kMarkSize / 2, fill, theme.toggleBorder);
+        fillRoundedRectWithBorder(ctx.renderer, rect, rect.w / 2, fill, theme.toggleBorder, px(1));
         return;
     }
     // The dot grows under the pointer and shrinks while pressed, as on Windows 11
-    fillRoundedRect(ctx.renderer, rect, kMarkSize / 2, fill);
-    const int dot = isPressed() ? 8 : (isHovered() ? 12 : 10);
+    fillRoundedRect(ctx.renderer, rect, rect.w / 2, fill);
+    const int dot = px(isPressed() ? 8 : (isHovered() ? 12 : 10));
     fillRoundedRect(ctx.renderer, {rect.x + (rect.w - dot) / 2, rect.y + (rect.h - dot) / 2, dot, dot}, dot / 2,
                     theme.accentText);
 }

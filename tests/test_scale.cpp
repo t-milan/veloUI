@@ -1,0 +1,227 @@
+// High DPI: logical sizes scaled to window pixels, in layout, widget parts,
+// the title bar's hit testing and real windows (Application::setScaleFactor()
+// stands in for a scaled display: the dummy video driver's scale is 1).
+// Layout tests measure text with a fake font (8 px per character, 20 px
+// tall), as a font sized for the scale would.
+#include <velo/Application.h>
+#include <velo/ComboBox.h>
+#include <velo/Document.h>
+#include <velo/Grid.h>
+#include <velo/ScrollViewer.h>
+#include <velo/TabControl.h>
+#include <velo/TextBox.h>
+#include <velo/TitleBar.h>
+#include <velo/Widgets.h>
+
+#include <check.h>
+#include <sdl_events.h>
+
+#include <cstdlib>
+#include <string>
+
+using velo::Window;
+using namespace sdltest;
+
+namespace {
+
+velo::LayoutContext fakeText(float scale) {
+    velo::LayoutContext ctx;
+    ctx.measureText = [](const std::string& text) { return SDL_Point{static_cast<int>(text.size()) * 8, 20}; };
+    ctx.scale       = scale;
+    return ctx;
+}
+
+velo::UIDocument load(const char* markup) { return velo::UIFactory::loadFromMarkup(markup); }
+
+std::string str(const SDL_Rect& r) {
+    return std::to_string(r.x) + "," + std::to_string(r.y) + " " + std::to_string(r.w) + "x" + std::to_string(r.h);
+}
+
+std::string rectOf(const velo::UIDocument& doc, const std::string& id) {
+    auto* widget = doc.getById<velo::Widget>(id);
+    return widget ? str(widget->bounds) : "missing";
+}
+
+std::string windowSize(Window& window) {
+    int w, h;
+    SDL_GetWindowSize(window.sdlWindow(), &w, &h);
+    return std::to_string(w) + "x" + std::to_string(h);
+}
+
+// A 100x40 button below the 32 px title bar, in a 300x200 content area
+constexpr const char* kMarkup = R"(
+    <Window title="Main" width="300" height="200">
+        <StackPanel padding="0" spacing="0">
+            <Button id="btn" text="Go" width="100" height="40" />
+            <Button id="auto" text="A caption to measure" width="auto" height="auto" halign="left" />
+        </StackPanel>
+    </Window>)";
+
+} // namespace
+
+TEST_CASE(scaled_rounds_to_whole_pixels) {
+    CHECK_EQ(velo::scaled(10, 1.0f), 10);
+    CHECK_EQ(velo::scaled(10, 1.5f), 15);
+    CHECK_EQ(velo::scaled(10, 1.25f), 13); // 12.5 rounds up
+    CHECK_EQ(velo::scaled(1, 1.25f), 1);
+    CHECK_EQ(velo::scaled(1, 1.5f), 2);
+    CHECK_EQ(velo::scaled(1, 0.3f), 1); // A line never disappears
+    CHECK_EQ(velo::scaled(0, 2.0f), 0);
+    CHECK_EQ(velo::scaled(-4, 1.5f), -6);
+}
+
+TEST_CASE(layout_scales_logical_sizes) {
+    auto doc = load(R"(
+        <Window><StackPanel padding="10" spacing="4">
+            <Button id="btn" text="OK" width="100" height="40" margin="2" />
+            <Label id="lbl" text="Hello" />
+        </StackPanel></Window>)");
+    velo::layoutTree(*doc.root, {0, 0, 400, 300}, fakeText(1.5f));
+    CHECK_EQ(doc.root->scale(), 1.5f);
+    CHECK_EQ(rectOf(doc, "btn"), std::string("18,18 150x60")); // Padding 15, margin 3
+    CHECK_EQ(rectOf(doc, "lbl"), std::string("15,87 370x39")); // Spacing 6; Label::kMinHeight 26 * 1.5
+}
+
+TEST_CASE(grid_scales_pixel_tracks_padding_and_spacing) {
+    auto doc = load(R"(
+        <Window><Grid id="grid" columns="50,*" rows="auto" padding="8" spacing="10">
+            <Label id="a" text="A" />
+            <Label id="b" text="B" column="1" />
+        </Grid></Window>)");
+    velo::layoutTree(*doc.root, {0, 0, 400, 300}, fakeText(2.0f));
+    CHECK_EQ(rectOf(doc, "a"), std::string("16,16 100x52"));
+    CHECK_EQ(rectOf(doc, "b"), std::string("136,16 248x52")); // 16 + 100 + 20
+}
+
+TEST_CASE(widget_parts_scale) {
+    // Scroll bars take their scaled thickness
+    auto doc = load(R"(
+        <Window><ScrollViewer id="sv" vscroll="visible"><StackPanel padding="0" /></ScrollViewer></Window>)");
+    velo::layoutTree(*doc.root, {0, 0, 300, 200}, fakeText(2.0f));
+    CHECK_EQ(doc.getById<velo::ScrollViewer>("sv")->viewport().w, 300 - 2 * velo::ScrollViewer::kBarSize);
+
+    // Text boxes and combo boxes are at least their scaled minimum height
+    velo::TextBox box;
+    CHECK_EQ(box.measure(fakeText(1.5f)).y, 48);
+    CHECK_EQ(box.measure(fakeText(1.5f)).x, 240); // kDefaultWidth 160
+
+    velo::ComboBox combo;
+    combo.addItem("One");
+    combo.addItem("Two");
+    velo::layoutTree(combo, {0, 0, 200, 48}, fakeText(1.5f));
+    combo.open();
+    CHECK_EQ(combo.itemRect(1).h, 48);
+    CHECK_EQ(combo.itemRect(1).y - combo.itemRect(0).y, 48);
+    CHECK_EQ(combo.popup()->y, 48 + 3); // kListGap 2 * 1.5
+
+    // A tab strip is as tall as its scaled tab height
+    velo::TabControl tabs;
+    tabs.addTab("First");
+    velo::layoutTree(tabs, {0, 0, 300, 200}, fakeText(1.5f));
+    CHECK_EQ(tabs.stripRect().h, 54); // kTabHeight 36
+    CHECK_EQ(tabs.pageRect().y, 56);  // Below a 2 px line
+}
+
+TEST_CASE(title_bar_and_resize_edges_scale) {
+    velo::TitleBar bar("Title");
+    bar.measure(fakeText(1.5f));
+    bar.layout({0, 0, 600, 10});
+    CHECK_EQ(bar.bounds.h, 48);
+    const int buttonsLeft = 600 - 3 * 69; // kButtonWidth 46 * 1.5
+    CHECK(bar.isDragArea(buttonsLeft - 1, 20));
+    CHECK(!bar.isDragArea(buttonsLeft, 20));
+    CHECK(bar.getChildren()[0]->bounds.w == 69);
+
+    // The 5 px resize border is 8 px wide at 150%
+    CHECK_EQ(velo::chromeHitTest(bar, 7, 100, 600, 400, true), SDL_HITTEST_RESIZE_LEFT);
+    CHECK_EQ(velo::chromeHitTest(bar, 8, 100, 600, 400, true), SDL_HITTEST_NORMAL);
+    CHECK_EQ(velo::chromeHitTest(bar, 100, 20, 600, 400, true), SDL_HITTEST_DRAGGABLE);
+}
+
+TEST_CASE(windows_open_at_the_scale) {
+    AppFixture f;
+    f.app.setScaleFactor(1.5f);
+    Window& window = f.app.createWindow(kMarkup);
+    CHECK_EQ(window.scale(), 1.5f);
+    CHECK_EQ(windowSize(window), std::string("450x348")); // (200 + 32) * 1.5
+    CHECK_EQ(str(window.getById<velo::Button>("btn")->bounds), std::string("0,48 150x60"));
+
+    // Input is in window pixels
+    int clicks = 0;
+    window.getById<velo::Button>("btn")->onClick = [&clicks]() { ++clicks; };
+    click(window, 140, 100);
+    f.app.processEvents();
+    CHECK_EQ(clicks, 1);
+
+    // Dialogs open at their parent's scale
+    Window& dialog = window.openDialog(R"(
+        <Window title="D" width="200" height="100" resizable="false"><StackPanel /></Window>)");
+    CHECK_EQ(dialog.scale(), 1.5f);
+    CHECK_EQ(windowSize(dialog), std::string("300x198"));
+}
+
+TEST_CASE(changing_the_scale_resizes_open_windows) {
+    AppFixture f;
+    Window& window = f.app.createWindow(kMarkup);
+    CHECK_EQ(windowSize(window), std::string("300x232"));
+
+    f.app.setScaleFactor(2.0f);
+    f.app.processEvents();
+    CHECK_EQ(window.scale(), 2.0f);
+    CHECK_EQ(windowSize(window), std::string("600x464"));
+    CHECK_EQ(str(window.getById<velo::Button>("btn")->bounds), std::string("0,64 200x80"));
+
+    f.app.setScaleFactor(1.0f);
+    f.app.processEvents();
+    CHECK_EQ(windowSize(window), std::string("300x232"));
+    CHECK_EQ(str(window.getById<velo::Button>("btn")->bounds), std::string("0,32 100x40"));
+
+    // The display's scale is checked when SDL reports a change; the same scale changes nothing
+    windowEvent(window, SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED);
+    f.app.processEvents();
+    CHECK_EQ(window.scale(), 1.0f);
+    CHECK_EQ(windowSize(window), std::string("300x232"));
+}
+
+TEST_CASE(scroll_position_keeps_its_place_across_scales) {
+    AppFixture f;
+    Window& window = f.app.createWindow(R"(
+        <Window title="S" width="200" height="100">
+            <ScrollViewer id="sv"><StackPanel padding="0"><Button width="100" height="400" /></StackPanel></ScrollViewer>
+        </Window>)");
+    auto* viewer = window.getById<velo::ScrollViewer>("sv");
+    viewer->scrollTo(0, 50);
+    f.app.setScaleFactor(2.0f);
+    f.app.processEvents();
+    CHECK_EQ(viewer->offset().y, 100);
+}
+
+TEST_CASE(fonts_are_sized_for_the_scale) {
+    // Text is rendered at the scaled size rather than stretched: an auto-sized
+    // button (text plus padding) is about twice as wide at 200%, give or take
+    // the hinting of each size. Without the font (another platform) the text
+    // is empty and this still holds.
+    AppFixture f;
+    Window& small = f.app.createWindow(kMarkup);
+    const int w1  = small.getById<velo::Button>("auto")->bounds.w;
+    f.app.setScaleFactor(2.0f);
+    f.app.processEvents();
+    const int w2 = small.getById<velo::Button>("auto")->bounds.w;
+    CHECK(std::abs(w2 - 2 * w1) <= w1 / 10);
+}
+
+TEST_CASE(scale_factor_comes_from_the_environment) {
+    SDL_setenv_unsafe("VELO_SCALE", "2", 1);
+    {
+        AppFixture f;
+        CHECK_EQ(f.app.scaleFactor(), 2.0f);
+        f.app.setScaleFactor(10.0f);
+        CHECK_EQ(f.app.scaleFactor(), 4.0f); // Clamped
+    }
+    SDL_setenv_unsafe("VELO_SCALE", "not a number", 1);
+    {
+        AppFixture f;
+        CHECK_EQ(f.app.scaleFactor(), 1.0f);
+    }
+    SDL_unsetenv_unsafe("VELO_SCALE");
+}

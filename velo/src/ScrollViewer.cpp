@@ -33,8 +33,8 @@ bool innerScrolls(const Widget& widget, int x, int y, float dx, float dy) {
 
 SDL_Point ScrollViewer::measureContent(const LayoutContext& ctx) {
     SDL_Point size = Widget::measureContent(ctx);
-    if (vertical == ScrollBar::Visible) size.x += kBarSize;
-    if (horizontal == ScrollBar::Visible) size.y += kBarSize;
+    if (vertical == ScrollBar::Visible) size.x += px(kBarSize);
+    if (horizontal == ScrollBar::Visible) size.y += px(kBarSize);
     return size;
 }
 
@@ -47,13 +47,21 @@ void ScrollViewer::layout(const SDL_Rect& rect) {
     }
 
     // A horizontal bar takes height, which can make a vertical one necessary
+    const int barSize = px(kBarSize);
     barV_ = vertical == ScrollBar::Visible || (vertical == ScrollBar::Auto && wants.y > rect.h);
     barH_ = horizontal == ScrollBar::Visible ||
-            (horizontal == ScrollBar::Auto && wants.x > rect.w - (barV_ ? kBarSize : 0));
-    if (barH_ && !barV_ && vertical == ScrollBar::Auto && wants.y > rect.h - kBarSize) barV_ = true;
+            (horizontal == ScrollBar::Auto && wants.x > rect.w - (barV_ ? barSize : 0));
+    if (barH_ && !barV_ && vertical == ScrollBar::Auto && wants.y > rect.h - barSize) barV_ = true;
 
-    viewport_ = {rect.x, rect.y, std::max(rect.w - (barV_ ? kBarSize : 0), 0),
-                 std::max(rect.h - (barH_ ? kBarSize : 0), 0)};
+    viewport_ = {rect.x, rect.y, std::max(rect.w - (barV_ ? barSize : 0), 0),
+                 std::max(rect.h - (barH_ ? barSize : 0), 0)};
+
+    // At another scale, the same content is scrolled the same part of the way
+    if (scale() != offsetScale_) {
+        const float ratio = scale() / offsetScale_;
+        offset_      = {static_cast<int>(SDL_lroundf(offset_.x * ratio)), static_cast<int>(SDL_lroundf(offset_.y * ratio))};
+        offsetScale_ = scale();
+    }
     extent_   = {scrolls(horizontal) ? std::max(wants.x, viewport_.w) : viewport_.w,
                  scrolls(vertical) ? std::max(wants.y, viewport_.h) : viewport_.h};
 
@@ -106,16 +114,17 @@ bool ScrollViewer::bringIntoView(const SDL_Rect& rect) {
 int ScrollViewer::page(bool vertical) const {
     // A page less a step, so a little of what was in view stays in view
     const int view = vertical ? viewport_.h : viewport_.w;
-    return std::max(view - kStep, view / 2);
+    return std::max(view - px(kStep), view / 2);
 }
 
 bool ScrollViewer::scrollByKey(const SDL_KeyboardEvent& key) {
     if (!key.down || (key.mod & (SDL_KMOD_ALT | SDL_KMOD_GUI))) return false;
+    const int step = px(kStep);
     switch (key.key) {
-    case SDLK_UP:       return scrollBy(0, -kStep);
-    case SDLK_DOWN:     return scrollBy(0, kStep);
-    case SDLK_LEFT:     return scrollBy(-kStep, 0);
-    case SDLK_RIGHT:    return scrollBy(kStep, 0);
+    case SDLK_UP:       return scrollBy(0, -step);
+    case SDLK_DOWN:     return scrollBy(0, step);
+    case SDLK_LEFT:     return scrollBy(-step, 0);
+    case SDLK_RIGHT:    return scrollBy(step, 0);
     case SDLK_PAGEUP:   return scrollBy(0, -page(true));
     case SDLK_PAGEDOWN: return scrollBy(0, page(true));
     case SDLK_HOME:     return scrollTo(offset_.x, 0);
@@ -191,8 +200,8 @@ bool ScrollViewer::wheel(const SDL_Event& event) {
     if (contains(viewport_, x, y) && innerScrolls(*this, x, y, dx, dy)) return Widget::handleEvent(event);
 
     // Touchpads scroll by fractions of a notch: keep what is less than a pixel
-    wheelRest_.x += dx * kStep;
-    wheelRest_.y += dy * kStep;
+    wheelRest_.x += dx * px(kStep);
+    wheelRest_.y += dy * px(kStep);
     const int byX = static_cast<int>(wheelRest_.x), byY = static_cast<int>(wheelRest_.y);
     wheelRest_.x -= static_cast<float>(byX);
     wheelRest_.y -= static_cast<float>(byY);
@@ -214,8 +223,8 @@ bool ScrollViewer::wheel(const SDL_Event& event) {
 // --- Scroll bars ---
 
 SDL_Rect ScrollViewer::barRect(Part part) const {
-    if (part == Part::Vertical && barV_) return {viewport_.x + viewport_.w, bounds.y, kBarSize, viewport_.h};
-    if (part == Part::Horizontal && barH_) return {bounds.x, viewport_.y + viewport_.h, viewport_.w, kBarSize};
+    if (part == Part::Vertical && barV_) return {viewport_.x + viewport_.w, bounds.y, px(kBarSize), viewport_.h};
+    if (part == Part::Horizontal && barH_) return {bounds.x, viewport_.y + viewport_.h, viewport_.w, px(kBarSize)};
     return {0, 0, 0, 0};
 }
 
@@ -223,15 +232,16 @@ SDL_Rect ScrollViewer::thumbRect(Part part) const {
     const SDL_Rect bar    = barRect(part);
     const bool vertical   = part == Part::Vertical;
     const int most        = vertical ? maxOffset().y : maxOffset().x;
-    const int track       = (vertical ? bar.h : bar.w) - kTrackInset * 2;
+    const int inset       = px(kTrackInset);
+    const int track       = (vertical ? bar.h : bar.w) - inset * 2;
     if (bar.w <= 0 || bar.h <= 0 || most <= 0 || track <= 0) return {0, 0, 0, 0};
 
     const int view   = vertical ? viewport_.h : viewport_.w;
     const int extent = vertical ? extent_.y : extent_.x;
-    const int length = std::min(std::max(static_cast<int>(static_cast<long long>(track) * view / extent), kMinThumb),
+    const int length = std::min(std::max(static_cast<int>(static_cast<long long>(track) * view / extent), px(kMinThumb)),
                                 track);
     const int offset = vertical ? offset_.y : offset_.x;
-    const int start  = kTrackInset + static_cast<int>(static_cast<long long>(track - length) * offset / most);
+    const int start  = inset + static_cast<int>(static_cast<long long>(track - length) * offset / most);
     return vertical ? SDL_Rect{bar.x, bar.y + start, bar.w, length} : SDL_Rect{bar.x + start, bar.y, length, bar.h};
 }
 
@@ -264,7 +274,7 @@ bool ScrollViewer::dragTo(int x, int y) {
     const bool vertical  = dragging_ == Part::Vertical;
     const SDL_Rect bar   = barRect(dragging_);
     const SDL_Rect thumb = thumbRect(dragging_);
-    const int travel     = (vertical ? bar.h - thumb.h : bar.w - thumb.w) - kTrackInset * 2;
+    const int travel     = (vertical ? bar.h - thumb.h : bar.w - thumb.w) - px(kTrackInset) * 2;
     if (thumb.w <= 0 || travel <= 0) return false;
 
     // The thumb follows the pointer: its travel spans the whole offset range
@@ -295,7 +305,7 @@ void ScrollViewer::render(RenderContext& ctx) {
         }
         const SDL_Rect thumb = thumbRect(part);
         if (thumb.w <= 0) continue; // A bar that is always visible shows no thumb while the content fits
-        const int thickness = active ? kThickThumb : kThinThumb;
+        const int thickness = px(active ? kThickThumb : kThinThumb);
         const SDL_Rect shape = part == Part::Vertical
                                    ? SDL_Rect{thumb.x + (thumb.w - thickness) / 2, thumb.y, thickness, thumb.h}
                                    : SDL_Rect{thumb.x, thumb.y + (thumb.h - thickness) / 2, thumb.w, thickness};

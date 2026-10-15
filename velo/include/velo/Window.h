@@ -56,6 +56,12 @@ public:
     const Theme& theme() const { return ctx_.theme; } // The application's, see Application::setTheme()
     SDL_Window* sdlWindow() const { return window_; }
 
+    // Window pixels per logical pixel: the display's scale (1.5 at 150%) times
+    // Application::scaleFactor(). When it changes, e.g. as the window moves to
+    // a monitor with another scale, the window resizes to keep its logical size
+    // and lays out again.
+    float scale() const { return scale_; }
+
     // Re-runs layout and repaints before the next frame
     void markDirty() { dirty_ = layoutDirty_ = true; }
 
@@ -104,6 +110,10 @@ private:
     Window(Application& app, UIDocument document, Window* parent);
 
     void createTitleBar(SDL_Surface* icon);
+    void useScale(float scale);         // Its fonts and contexts, no layout
+    bool updateScale(bool resizeWindow); // Follows the display's scale; true if it changed
+    void updateMinimumSize();
+    void updateDefaultIcon();           // Drawn for the scale in the theme's accent color
     bool createPopup();                // The popup window; false if it can't be created
     void updatePopupArea();            // Where dropdowns and popups may go, in window coordinates
     const SDL_Rect* openPopup() const; // The open menu dropdown, else the focused widget's popup
@@ -147,6 +157,7 @@ private:
     SDL_Renderer* renderer_ = nullptr;
     RenderContext ctx_;
     LayoutContext layoutCtx_;
+    float scale_           = 1.0f;
     bool open_             = true;
     bool dirty_            = true;    // Repaint needed
     bool layoutDirty_      = true;    // Layout needed before the next repaint
@@ -157,7 +168,7 @@ private:
     bool active_       = true;    // SDL activates windows when it shows them
     bool textInput_    = false;   // SDL text input is on for this window
     SDL_Rect textInputArea_ = {0, 0, 0, 0}; // Last given to SDL_SetTextInputArea
-    bool defaultIcon_  = false;   // Drawn by VeloUI in the theme's accent color
+    bool defaultIcon_  = false;   // Drawn by VeloUI in the theme's accent color, for the scale
     bool dropText_     = false;   // The last key press went to the menu: its text must not be typed
 
     // Popup window for menu dropdowns and widget popups, created along with the

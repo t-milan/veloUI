@@ -68,13 +68,17 @@ int sum(const std::vector<int>& sizes, int start, int count) {
 
 int gaps(int trackCount, int spacing) { return trackCount > 1 ? spacing * (trackCount - 1) : 0; }
 
-// Track sizes the content needs: fixed tracks keep their size, auto and star
-// tracks fit their largest single-track child. A spanning child that doesn't
-// fit in its tracks grows the last auto track it spans, if any.
-std::vector<int> naturalSizes(const std::vector<GridLength>& tracks, const std::vector<AxisItem>& items, int spacing) {
+// Track sizes the content needs: fixed tracks keep their size (logical pixels,
+// scaled), auto and star tracks fit their largest single-track child. A
+// spanning child that doesn't fit in its tracks grows the last auto track it
+// spans, if any.
+std::vector<int> naturalSizes(const std::vector<GridLength>& tracks, const std::vector<AxisItem>& items, int spacing,
+                              float scale) {
     std::vector<int> sizes(tracks.size(), 0);
     for (size_t i = 0; i < tracks.size(); ++i) {
-        if (tracks[i].unit == GridLength::Unit::Pixel) sizes[i] = static_cast<int>(std::lround(tracks[i].value));
+        if (tracks[i].unit == GridLength::Unit::Pixel) {
+            sizes[i] = scaled(static_cast<int>(std::lround(tracks[i].value)), scale);
+        }
     }
     for (const AxisItem& item : items) {
         int track = item.span.start;
@@ -161,11 +165,12 @@ SDL_Point Grid::measureContent(const LayoutContext& ctx) {
         rowItems.push_back({clampSpan(child->cell.row, child->cell.rowSpan, rowCount), size.y});
         columnItems.push_back({clampSpan(child->cell.column, child->cell.columnSpan, columnCount), size.x});
     }
-    naturalRows_    = naturalSizes(rowTracks, rowItems, rowSpacing);
-    naturalColumns_ = naturalSizes(columnTracks, columnItems, columnSpacing);
+    const int rowGap = px(rowSpacing), columnGap = px(columnSpacing);
+    naturalRows_    = naturalSizes(rowTracks, rowItems, rowGap, scale());
+    naturalColumns_ = naturalSizes(columnTracks, columnItems, columnGap, scale());
 
-    return {sum(naturalColumns_, 0, columnCount) + gaps(columnCount, columnSpacing) + padding * 2,
-            sum(naturalRows_, 0, rowCount) + gaps(rowCount, rowSpacing) + padding * 2};
+    return {sum(naturalColumns_, 0, columnCount) + gaps(columnCount, columnGap) + px(padding) * 2,
+            sum(naturalRows_, 0, rowCount) + gaps(rowCount, rowGap) + px(padding) * 2};
 }
 
 void Grid::layout(const SDL_Rect& rect) {
@@ -179,18 +184,19 @@ void Grid::layout(const SDL_Rect& rect) {
     naturalRows_.resize(rowCount, 0);
     naturalColumns_.resize(columnCount, 0);
 
-    columnSizes_ = finalSizes(columnTracks, naturalColumns_, rect.w - padding * 2 - gaps(columnCount, columnSpacing));
-    rowSizes_    = finalSizes(rowTracks, naturalRows_, rect.h - padding * 2 - gaps(rowCount, rowSpacing));
+    const int pad = px(padding), rowGap = px(rowSpacing), columnGap = px(columnSpacing);
+    columnSizes_ = finalSizes(columnTracks, naturalColumns_, rect.w - pad * 2 - gaps(columnCount, columnGap));
+    rowSizes_    = finalSizes(rowTracks, naturalRows_, rect.h - pad * 2 - gaps(rowCount, rowGap));
 
-    const std::vector<int> columnX = trackOffsets(columnSizes_, rect.x + padding, columnSpacing);
-    const std::vector<int> rowY    = trackOffsets(rowSizes_, rect.y + padding, rowSpacing);
+    const std::vector<int> columnX = trackOffsets(columnSizes_, rect.x + pad, columnGap);
+    const std::vector<int> rowY    = trackOffsets(rowSizes_, rect.y + pad, rowGap);
 
     for (auto& child : children) {
         Span r = clampSpan(child->cell.row, child->cell.rowSpan, rowCount);
         Span c = clampSpan(child->cell.column, child->cell.columnSpan, columnCount);
         child->arrange({columnX[c.start], rowY[r.start],
-                        sum(columnSizes_, c.start, c.count) + gaps(c.count, columnSpacing),
-                        sum(rowSizes_, r.start, r.count) + gaps(r.count, rowSpacing)});
+                        sum(columnSizes_, c.start, c.count) + gaps(c.count, columnGap),
+                        sum(rowSizes_, r.start, r.count) + gaps(r.count, rowGap)});
     }
 }
 

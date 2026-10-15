@@ -28,6 +28,10 @@ without a window.
   software when acceleration is unavailable.
 - **MVP.** Models and Presenters have no SDL dependency; only the concrete View
   touches widgets.
+- **High DPI.** Every window draws its UI at its monitor's scale (125%,
+  150%, ...): text is rendered at the larger size and borders, corners and
+  glyphs are drawn for it, so nothing is stretched or blurry. Sizes in markup
+  are logical pixels; see [High DPI](#high-dpi).
 - **Custom window chrome.** Windows are borderless with a title bar drawn by
   VeloUI (icon, title, minimize/maximize/close) that still behaves natively;
   see [Window chrome](#window-chrome).
@@ -74,8 +78,9 @@ velo/                      the library (CMake target velo::velo)
     Theme.h                themes (light, dark, classic, nord, system), parseHexColor, parseInt
     TitleBar.h             custom title bar, caption buttons, window hit testing
     ToggleButton.h         CheckBox and RadioButton
-    Widget.h               Widget base class, two-pass layout and margins, focus/text input/tick/popup
-                           hooks, drawing helpers (incl. rounded rectangles, glyphs and ClipScope),
+    Widget.h               Widget base class, two-pass layout and margins, scaling (scaled(), px()),
+                           focus/text input/tick/popup hooks, drawing helpers (incl. rounded
+                           rectangles, glyphs and ClipScope),
                            CachedText
     Widgets.h              StackPanel, Label, ButtonBase, Button
     Window.h               a window or dialog: getById<T>(), markDirty(), openDialog(), close(), focus, theme()
@@ -190,6 +195,9 @@ ctest --test-dir build --output-on-failure
     inside a page and nested tab controls, the focus leaving hidden pages,
     dragging tabs, renaming them
   - themes: the presets, theme colors from markup, switching themes
+  - scaling: rounding, layout, widget parts and title bar hit testing at
+    150% and 200%; windows opening at a scale factor, rescaling open windows,
+    the scroll position, fonts sized for the scale, `VELO_SCALE`
 
   It uses synthetic `SDL_Event`s; the window tests run SDL's offscreen
   "dummy" video driver, so nothing appears on screen.
@@ -286,7 +294,7 @@ Every element (except `Window`) also accepts:
 | Attribute            | Meaning                                                |
 | -------------------- | ------------------------------------------------------ |
 | `id`                 | Registers the widget for lookup with `getById<T>()`    |
-| `width`, `height`    | Explicit size in pixels; `auto` sizes to content       |
+| `width`, `height`    | Explicit size in (logical) pixels; `auto` sizes to content |
 | `minwidth`, `minheight` | Lower bound for the size, explicit or content       |
 | `margin`             | Space around the widget: `8`, `8,4` (left and right, top and bottom) or `8,4,8,0` (left, top, right, bottom) |
 | `halign`             | `left`, `center` (or `centre`), `right`, `stretch` (default) |
@@ -912,6 +920,40 @@ antialiased disc texture per radius and renderer, made on first use: a rounded
 rectangle is three rectangle fills and four corner blits, a few microseconds
 per frame for a typical window.
 
+## High DPI
+
+Sizes in markup, themes and widget properties are logical pixels, as are the
+sizes in this README. Each window has a scale, `Window::scale()`: the scale of
+its monitor (the "Scale" setting in Windows' display settings, 1.5 for 150%).
+At 150%, a `width="100"` button is 150 pixels wide, text uses a 24 px font
+instead of 16 px, and a 1 px border is 2 px. Text is rendered at its scaled
+size, never stretched, and rounded corners, check marks and caption glyphs
+are drawn for the new size, so the UI stays sharp. At 100% nothing changes:
+VeloUI draws exactly what it drew before it scaled.
+
+When a window moves to a monitor with another scale, or the user changes the
+setting, it lays out at the new scale and resizes to keep its logical size
+(unless it is maximized). SDL counts a window as being on the other monitor
+once most of it (80%) is there; while the window is being dragged, it switches
+when the drag ends. Dialogs open at their parent's scale.
+
+Positions are window pixels: `bounds`, mouse coordinates in SDL events,
+`ScrollViewer::offset()` and SDL window sizes. A custom widget converts its
+logical sizes with `px()`, which uses the scale its last `measure()` got;
+`velo::scaled(size, scale)` does the same anywhere.
+
+`Application::setScaleFactor()` multiplies every window's scale, e.g. for a
+zoom setting; the `VELO_SCALE` environment variable sets it at startup. With
+`VELO_SCALE=2` a 100% monitor previews the UI at 200%:
+
+```
+VELO_SCALE=1.5 build/bin/layout_demo
+```
+
+`SDL_WINDOWS_DPI_AWARENESS=unaware` in the environment opts out: VeloUI then
+draws at 100% and Windows stretches the window as a bitmap, blurry but at the
+right size.
+
 ## Window chrome
 
 With the default `chrome="custom"`, the window is borderless and VeloUI draws
@@ -966,15 +1008,16 @@ Window management is still left to the OS, so it behaves like a native window:
 - Message box lines don't wrap; break long messages with `\n`.
 - Menus can't nest (no submenus), and top-level menus must contain items.
   A dropdown taller than the screen doesn't scroll.
-- One font at a fixed 16 px size.
+- One font at a fixed 16 px size (scaled with the window).
 - All windows of an application share one theme.
 - Changing a widget's text doesn't re-layout or repaint on its own; call
   `Window::markDirty()`.
 - The parser does no error reporting; malformed markup produces a partial tree.
 - Custom chrome has only been tested on Windows 11. The Windows 11 Snap
   Layouts flyout (hovering the maximize button) isn't supported.
-- Icons must be BMP files (no SDL_image dependency).
-- No high-DPI support yet: VeloUI opts out of SDL3's per-monitor DPI
-  awareness, so Windows scales the whole window on scaled displays. Setting
-  the environment variable `SDL_WINDOWS_DPI_AWARENESS=permonitorv2` opts back
-  in, at the cost of an unscaled (small) UI on such displays.
+- Icons must be BMP files (no SDL_image dependency); an icon file is drawn
+  scaled from its own size, only the built-in icon is redrawn for the scale.
+- High DPI was tested with `VELO_SCALE` on 100% monitors and with offscreen
+  renders. Moving a window between monitors of different scales, and changing
+  the scale while it runs, follow SDL's display scale events but haven't been
+  tried on such hardware yet. Other platforms than Windows are untested.

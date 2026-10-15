@@ -113,7 +113,7 @@ SDL_Point TextBox::measureContent(const LayoutContext& ctx) {
     font_        = ctx.font;
     measureText_ = ctx.measureText;
     lineHeight_  = ctx.textSize("Ag").y;
-    return {kDefaultWidth, std::max(lineHeight_ + kPaddingY * 2, kMinHeight)};
+    return {px(kDefaultWidth), std::max(lineHeight_ + px(kPaddingY) * 2, px(kMinHeight))};
 }
 
 void TextBox::layout(const SDL_Rect& rect) {
@@ -130,7 +130,7 @@ int TextBox::textWidth(size_t bytes) const {
 }
 
 size_t TextBox::indexAt(int x) const {
-    const int target = x - (bounds.x + kPaddingX) + scrollX_;
+    const int target = x - (bounds.x + px(kPaddingX)) + scrollX_;
     if (target <= 0 || text_.empty()) return 0;
 
     std::vector<size_t> stops = {0};
@@ -156,15 +156,16 @@ size_t TextBox::indexAt(int x) const {
 }
 
 void TextBox::scrollToCaret() {
-    const int view   = std::max(bounds.w - kPaddingX * 2, 1);
+    const int view   = std::max(bounds.w - px(kPaddingX) * 2, 1);
+    const int caretW = px(1);
     const int caretX = textWidth(caret_);
     if (caretX < scrollX_) {
         scrollX_ = caretX;
-    } else if (caretX > scrollX_ + view - 1) { // The caret is 1 px wide
-        scrollX_ = caretX - view + 1;
+    } else if (caretX > scrollX_ + view - caretW) {
+        scrollX_ = caretX - view + caretW;
     }
     // No empty space after the end of the text while some is scrolled out
-    scrollX_ = std::clamp(scrollX_, 0, std::max(textWidth(text_.size()) - view + 1, 0));
+    scrollX_ = std::clamp(scrollX_, 0, std::max(textWidth(text_.size()) - view + caretW, 0));
 }
 
 // --- Caret blinking ---
@@ -446,11 +447,12 @@ void TextBox::render(RenderContext& ctx) {
     SDL_Renderer* renderer = ctx.renderer;
     const bool focused     = isFocused();
 
-    fillRoundedRectWithBorder(renderer, bounds, theme.cornerRadius, theme.inputBg,
-                              focused ? theme.inputBorderFocus : theme.inputBorder);
+    const int border = px(1), padding = px(kPaddingX);
+    fillRoundedRectWithBorder(renderer, bounds, px(theme.cornerRadius), theme.inputBg,
+                              focused ? theme.inputBorderFocus : theme.inputBorder, border);
 
-    const SDL_Rect view = {bounds.x + kPaddingX, bounds.y + 1, std::max(bounds.w - kPaddingX * 2, 0),
-                           std::max(bounds.h - 2, 0)};
+    const SDL_Rect view = {bounds.x + padding, bounds.y + border, std::max(bounds.w - padding * 2, 0),
+                           std::max(bounds.h - border * 2, 0)};
     if (view.w <= 0 || view.h <= 0) return;
     ClipScope scope(renderer, view);
     if (scope.empty()) return;
@@ -483,7 +485,7 @@ void TextBox::render(RenderContext& ctx) {
 
     if (focused && caretOn_) {
         setDrawColor(renderer, theme.caret);
-        fillRect(renderer, {originX + textWidth(caret_), lineY, 1, lineH});
+        fillRect(renderer, {originX + textWidth(caret_), lineY, px(1), lineH});
     }
 }
 

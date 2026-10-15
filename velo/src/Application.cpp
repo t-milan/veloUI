@@ -8,14 +8,11 @@
 namespace velo {
 
 Application::Application(const char* fontPath, std::optional<Theme> theme)
-    : theme_(theme.value_or(Theme{})), followSystemTheme_(!theme) {
-    if (!fontPath) fontPath = defaultFontPath();
+    : theme_(theme.value_or(Theme{})), followSystemTheme_(!theme), fontPath_(fontPath ? fontPath : defaultFontPath()) {
+    // SDL3 makes Windows processes per-monitor DPI aware (permonitorv2), and
+    // VeloUI scales every window for its monitor. SDL_WINDOWS_DPI_AWARENESS=unaware
+    // in the environment opts out: Windows then scales the windows as bitmaps.
 
-    // SDL3 makes Windows processes per-monitor DPI aware, so on a scaled display
-    // the UI would be drawn at its unscaled pixel size. Until VeloUI scales itself,
-    // let Windows scale the window, as with SDL2. An environment variable of the
-    // same name (e.g. "permonitorv2") still takes precedence.
-    SDL_SetHint("SDL_WINDOWS_DPI_AWARENESS", "unaware");
     // VeloUI decides when to quit: SDL would also quit when the user closes the
     // last window while its onCloseRequested wants to keep it open
     SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
@@ -30,12 +27,8 @@ Application::Application(const char* fontPath, std::optional<Theme> theme)
     }
     if (followSystemTheme_) theme_ = Theme::system(); // Needs SDL's video subsystem
 
-    font_ = TTF_OpenFont(fontPath, 16);
-    if (!font_) {
-        std::cerr << "Warning: Could not load font at '" << fontPath
-                  << "'. Text will not render (" << SDL_GetError() << ").\n";
-    }
-    captionFont_ = font_ ? TTF_OpenFont(fontPath, 13) : nullptr;
+    if (const char* factor = SDL_getenv("VELO_SCALE")) setScaleFactor(static_cast<float>(SDL_atof(factor)));
+    fontsFor(1.0f); // Reports a font that can't be loaded now rather than with the first window
 
     // Repaint while the user drags a window edge: Windows runs a modal loop during
     // resizing, so the event loop doesn't get control back until release.
@@ -46,8 +39,10 @@ Application::~Application() {
     SDL_RemoveEventWatch(&Application::liveResizeWatch, this);
     // Newest first: dialogs go before the windows they belong to
     while (!windows_.empty()) windows_.pop_back();
-    if (captionFont_) TTF_CloseFont(captionFont_);
-    if (font_) TTF_CloseFont(font_);
+    for (const Fonts& fonts : fonts_) {
+        if (fonts.captionFont) TTF_CloseFont(fonts.captionFont);
+        if (fonts.font) TTF_CloseFont(fonts.font);
+    }
     TTF_Quit();
     SDL_Quit();
 }
@@ -62,6 +57,35 @@ const char* Application::defaultFontPath() {
 #else
     return "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf";
 #endif
+}
+
+const Application::Fonts& Application::fontsFor(float scale) {
+    for (const Fonts& fonts : fonts_) {
+        if (fonts.scale == scale) return fonts;
+    }
+    // Text is 16 px and the chrome's 13 px in logical pixels; SDL_ttf takes
+    // fractional sizes, so 150% gets a 24 px font rather than scaled-up text
+    Fonts fonts;
+    fonts.scale = scale;
+    if (!fontFailed_) {
+        fonts.font = TTF_OpenFont(fontPath_.c_str(), 16.0f * scale);
+        if (!fonts.font) {
+            fontFailed_ = true;
+            std::cerr << "Warning: Could not load font at '" << fontPath_ << "'. Text will not render ("
+                      << SDL_GetError() << ").\n";
+        }
+        fonts.captionFont = fonts.font ? TTF_OpenFont(fontPath_.c_str(), 13.0f * scale) : nullptr;
+    }
+    fonts_.push_back(fonts);
+    return fonts_.back();
+}
+
+void Application::setScaleFactor(float factor) {
+    if (!(factor > 0.0f)) factor = 1.0f; // Also NaN, e.g. an unparseable VELO_SCALE
+    scaleFactor_ = SDL_clamp(factor, 0.5f, 4.0f);
+    for (const auto& window : windows_) {
+        if (window->open_) window->updateScale(true);
+    }
 }
 
 SDL_Renderer* Application::createGpuRenderer(SDL_Window* window) {

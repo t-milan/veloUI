@@ -26,7 +26,7 @@ public:
     void render(RenderContext& ctx) override;
 
 private:
-    void drawGlyph(SDL_Renderer* renderer, int cx, int cy) const;
+    void drawGlyph(SDL_Renderer* renderer, int cx, int cy, SDL_Color color) const;
 
     Kind kind_;
     bool maximized_ = false;
@@ -34,6 +34,7 @@ private:
 };
 
 // --- TitleBar: icon, title and caption buttons drawn in the client area ---
+// Sizes are logical pixels, scaled with the scale of the last measure().
 class TitleBar : public Widget {
 public:
     static constexpr int kHeight      = 32;
@@ -64,7 +65,8 @@ public:
     // True inside the bar but not over a caption button: dragging here moves the window
     bool isDragArea(int x, int y) const;
 
-    // Width that shows the icon, the whole title and the caption buttons
+    // Width that shows the icon, the whole title and the caption buttons, in
+    // window pixels at ctx.scale
     int minimumWidth(const LayoutContext& ctx) const;
 
     void layout(const SDL_Rect& available) override;
@@ -88,7 +90,8 @@ private:
 
 // Window hit test for custom chrome, in window client coordinates. Edges resize
 // (unless resizable is false, e.g. while maximized), the title bar's drag area
-// moves the window, and everything else is normal client area.
+// moves the window, and everything else is normal client area. The edges are
+// in logical pixels, scaled with the title bar's scale().
 inline constexpr int kResizeBorder = 5;  // Edge thickness that resizes
 inline constexpr int kResizeCorner = 12; // Corner grab length along each edge
 

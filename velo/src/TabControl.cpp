@@ -97,7 +97,7 @@ void TabControl::movePage(int from, int to) {
 // --- Measuring and layout ---
 void TabControl::measureHeader(TabItem& tab) {
     tab.textWidth_ = tab.measured_.measure(metrics_, tab.header_).x;
-    tab.size_      = vertical() ? kTabHeight : std::max(tab.textWidth_ + kPaddingX * 2, kMinTabWidth);
+    tab.size_      = vertical() ? px(kTabHeight) : std::max(tab.textWidth_ + px(kPaddingX) * 2, px(kMinTabWidth));
 }
 
 SDL_Point TabControl::measureContent(const LayoutContext& ctx) {
@@ -120,35 +120,36 @@ SDL_Point TabControl::measureContent(const LayoutContext& ctx) {
     }
 
     const int lineH = ctx.textSize("Ag").y;
+    const int line  = px(1); // Between strip and page
     if (vertical()) {
-        thickness_ = std::max(widest + kVerticalInset * 2, kMinStripWidth);
-        return {thickness_ + 1 + page.x, std::max(length, page.y)}; // 1: the line between strip and page
+        thickness_ = std::max(widest + px(kVerticalInset) * 2, px(kMinStripWidth));
+        return {thickness_ + line + page.x, std::max(length, page.y)};
     }
-    thickness_ = std::max(lineH + 12, kTabHeight);
-    return {std::max(length, page.x), thickness_ + 1 + page.y};
+    thickness_ = std::max(lineH + px(12), px(kTabHeight));
+    return {std::max(length, page.x), thickness_ + line + page.y};
 }
 
 void TabControl::layout(const SDL_Rect& rect) {
     bounds   = rect;
     laidOut_ = true;
-    const int t = thickness_;
+    const int t = thickness_, line = px(1);
     const int x = rect.x, y = rect.y, w = rect.w, h = rect.h;
     switch (placement) {
     case Placement::Top:
         strip_   = {x, y, w, std::min(t, h)};
-        content_ = {x, y + t + 1, w, h - t - 1};
+        content_ = {x, y + t + line, w, h - t - line};
         break;
     case Placement::Bottom:
         strip_   = {x, std::max(y + h - t, y), w, std::min(t, h)};
-        content_ = {x, y, w, h - t - 1};
+        content_ = {x, y, w, h - t - line};
         break;
     case Placement::Left:
         strip_   = {x, y, std::min(t, w), h};
-        content_ = {x + t + 1, y, w - t - 1, h};
+        content_ = {x + t + line, y, w - t - line, h};
         break;
     case Placement::Right:
         strip_   = {std::max(x + w - t, x), y, std::min(t, w), h};
-        content_ = {x, y, w - t - 1, h};
+        content_ = {x, y, w - t - line, h};
         break;
     }
     content_.w = std::max(content_.w, 0);
@@ -255,12 +256,13 @@ void TabControl::endRename(bool keep) {
 void TabControl::placeEditor() {
     if (renaming_ < 0) return;
     const SDL_Rect tab = tabRect(renaming_);
-    const int h        = std::min(std::max(editor_.desiredSize().y, 1), std::max(tab.h - kInset * 2, 1));
-    SDL_Rect box       = {tab.x + kInset, tab.y + (tab.h - h) / 2, std::max(tab.w - kInset * 2, 1), h};
-    if (!vertical() && box.w < kMinRenameWidth) {
+    const int inset    = px(kInset), minWidth = px(kMinRenameWidth);
+    const int h        = std::min(std::max(editor_.desiredSize().y, 1), std::max(tab.h - inset * 2, 1));
+    SDL_Rect box       = {tab.x + inset, tab.y + (tab.h - h) / 2, std::max(tab.w - inset * 2, 1), h};
+    if (!vertical() && box.w < minWidth) {
         // Wider than a short tab, over its neighbours, but inside the strip where it can be
-        box.w = std::min(kMinRenameWidth, std::max(strip_.w - kInset * 2, 1));
-        box.x = std::max(std::min(box.x, strip_.x + strip_.w - kInset - box.w), strip_.x + kInset);
+        box.w = std::min(minWidth, std::max(strip_.w - inset * 2, 1));
+        box.x = std::max(std::min(box.x, strip_.x + strip_.w - inset - box.w), strip_.x + inset);
     }
     editor_.arrange(box);
 }
@@ -319,7 +321,7 @@ bool TabControl::handleEvent(const SDL_Event& e) {
         if (isRenaming()) dirty |= editor_.handleEvent(e);
         if (pressed_ >= 0 && allowReorder) {
             const int at = along(x, y);
-            if (!dragging_ && std::abs(at - pressAt_) >= kDragThreshold) beginDrag();
+            if (!dragging_ && std::abs(at - pressAt_) >= px(kDragThreshold)) beginDrag();
             if (dragging_) {
                 dragTo(at);
                 return true;
@@ -364,7 +366,7 @@ bool TabControl::handleEvent(const SDL_Event& e) {
         if (!contains(strip_, x, y)) break;
         // Down or right scrolls towards the last tab
         const float flip = e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.0f : 1.0f;
-        wheelRest_ += (e.wheel.y != 0.0f ? -e.wheel.y : e.wheel.x) * flip * kWheelStep;
+        wheelRest_ += (e.wheel.y != 0.0f ? -e.wheel.y : e.wheel.x) * flip * px(kWheelStep);
         const int by = static_cast<int>(wheelRest_);
         wheelRest_ -= static_cast<float>(by);
         if (!scrollStrip(offset_ + by)) {
@@ -465,12 +467,13 @@ void TabControl::render(RenderContext& ctx) {
 
     // A line between the strip and the page
     SDL_Renderer* renderer = ctx.renderer;
+    const int line         = px(1);
     setDrawColor(renderer, ctx.theme.menuSeparator);
     switch (placement) {
-    case Placement::Top:    fillRect(renderer, {bounds.x, strip_.y + strip_.h, bounds.w, 1}); break;
-    case Placement::Bottom: fillRect(renderer, {bounds.x, strip_.y - 1, bounds.w, 1}); break;
-    case Placement::Left:   fillRect(renderer, {strip_.x + strip_.w, bounds.y, 1, bounds.h}); break;
-    case Placement::Right:  fillRect(renderer, {strip_.x - 1, bounds.y, 1, bounds.h}); break;
+    case Placement::Top:    fillRect(renderer, {bounds.x, strip_.y + strip_.h, bounds.w, line}); break;
+    case Placement::Bottom: fillRect(renderer, {bounds.x, strip_.y - line, bounds.w, line}); break;
+    case Placement::Left:   fillRect(renderer, {strip_.x + strip_.w, bounds.y, line, bounds.h}); break;
+    case Placement::Right:  fillRect(renderer, {strip_.x - line, bounds.y, line, bounds.h}); break;
     }
 
     ClipScope clip(renderer, strip_);
@@ -487,41 +490,44 @@ void TabControl::renderTab(RenderContext& ctx, int index) {
     SDL_Renderer* renderer = ctx.renderer;
     TabItem& tab           = item(index);
     const SDL_Rect slot    = tabRect(index);
-    const SDL_Rect shade   = {slot.x + kInset, slot.y + kInset, slot.w - kInset * 2, slot.h - kInset * 2};
+    const int inset        = px(kInset);
+    const SDL_Rect shade   = {slot.x + inset, slot.y + inset, slot.w - inset * 2, slot.h - inset * 2};
     const bool selected    = index == selected_;
-    const int radius       = theme.cornerRadius;
+    const int radius       = px(theme.cornerRadius);
 
     // Like the items of a combo box list: the selected tab is shaded and marked
     // with an accent bar, the hovered one shaded. A dragged tab is lifted.
-    if (dragging_ && selected) fillRoundedRectWithBorder(renderer, shade, radius, theme.menuBg, theme.menuBorder);
+    if (dragging_ && selected) {
+        fillRoundedRectWithBorder(renderer, shade, radius, theme.menuBg, theme.menuBorder, px(1));
+    }
     if (selected) fillRoundedRect(renderer, shade, radius, theme.menuHighlight);
     if (index == hot_ && !dragging_) fillRoundedRect(renderer, shade, radius, theme.menuHighlight);
     if (selected) {
         // On the page's side of horizontal tabs, the outer side of vertical ones, along
         // the whole tab but clear of the shading's rounded corners
-        const int ends = std::max(radius, kIndicatorMinInset);
+        const int ends = std::max(radius, px(kIndicatorMinInset)), thick = px(kIndicatorThickness);
         const int x = shade.x + ends, w = std::max(shade.w - ends * 2, 1);
         const int y = shade.y + ends, h = std::max(shade.h - ends * 2, 1);
         SDL_Rect bar;
         switch (placement) {
-        case Placement::Top:    bar = {x, shade.y + shade.h - kIndicatorThickness, w, kIndicatorThickness}; break;
-        case Placement::Bottom: bar = {x, shade.y, w, kIndicatorThickness}; break;
-        case Placement::Left:   bar = {shade.x, y, kIndicatorThickness, h}; break;
-        case Placement::Right:  bar = {shade.x + shade.w - kIndicatorThickness, y, kIndicatorThickness, h}; break;
+        case Placement::Top:    bar = {x, shade.y + shade.h - thick, w, thick}; break;
+        case Placement::Bottom: bar = {x, shade.y, w, thick}; break;
+        case Placement::Left:   bar = {shade.x, y, thick, h}; break;
+        case Placement::Right:  bar = {shade.x + shade.w - thick, y, thick, h}; break;
         }
-        fillRoundedRect(renderer, bar, 1, theme.accentNormal);
+        fillRoundedRect(renderer, bar, px(1), theme.accentNormal);
     }
     if (selected && isFocused() && ctx.focusVisible && !isRenaming()) {
-        strokeRoundedRect(renderer, shade, radius, theme.focusRing);
+        strokeRoundedRect(renderer, shade, radius, theme.focusRing, px(1));
     }
 
     if (index == renaming_) return; // The rename box covers the header
     tab.cache_.update(ctx, tab.header_, selected ? theme.textPrimary : theme.textSecondary);
     if (!tab.cache_.texture) return;
-    const int textX = vertical() ? slot.x + kVerticalInset : slot.x + (slot.w - tab.cache_.width) / 2;
+    const int textInset = px(kVerticalInset);
+    const int textX     = vertical() ? slot.x + textInset : slot.x + (slot.w - tab.cache_.width) / 2;
     const SDL_Rect text = {textX, slot.y + (slot.h - tab.cache_.height) / 2, tab.cache_.width, tab.cache_.height};
-    const SDL_Rect room = vertical() ? SDL_Rect{slot.x + kVerticalInset, slot.y, slot.w - kVerticalInset * 2, slot.h}
-                                     : slot;
+    const SDL_Rect room = vertical() ? SDL_Rect{slot.x + textInset, slot.y, slot.w - textInset * 2, slot.h} : slot;
     ClipScope scope(renderer, room);
     if (!scope.empty()) drawTexture(renderer, tab.cache_.texture, text);
 }

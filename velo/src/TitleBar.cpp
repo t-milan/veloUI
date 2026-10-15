@@ -24,30 +24,37 @@ void CaptionButton::render(RenderContext& ctx) {
         fillRect(ctx.renderer, bounds);
     }
 
-    SDL_SetRenderDrawColor(ctx.renderer, glyph.r, glyph.g, glyph.b, glyph.a);
-    drawGlyph(ctx.renderer, bounds.x + bounds.w / 2, bounds.y + bounds.h / 2);
+    drawGlyph(ctx.renderer, bounds.x + bounds.w / 2, bounds.y + bounds.h / 2, glyph);
 }
 
-// 10x10 px glyphs matching the Windows caption buttons, drawn with crisp 1px lines
-void CaptionButton::drawGlyph(SDL_Renderer* renderer, int cx, int cy) const {
-    const int l = cx - 5, t = cy - 5, r = cx + 4, b = cy + 4;
+// 10x10 px glyphs matching the Windows caption buttons, drawn with crisp 1px
+// lines, scaled up with the lines thickening
+void CaptionButton::drawGlyph(SDL_Renderer* renderer, int cx, int cy, SDL_Color color) const {
+    const int n = px(10), line = px(1);
+    const int l = cx - n / 2, t = cy - n / 2, r = l + n - 1, b = t + n - 1;
+    SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a);
     switch (kind_) {
     case Kind::Minimize:
-        drawLine(renderer, l, cy, r, cy);
+        fillRect(renderer, {l, cy, n, line});
         break;
     case Kind::Maximize:
         if (maximized_) {
             // Restore: front square plus the visible top/right edges of the one behind it
-            drawRect(renderer, {l, t + 2, 8, 8});
-            drawLine(renderer, l + 2, t, r, t);
-            drawLine(renderer, r, t, r, b - 2);
+            const int d = px(2);
+            strokeRoundedRect(renderer, {l, t + d, n - d, n - d}, 0, color, line);
+            fillRect(renderer, {l + d, t, n - d, line});
+            fillRect(renderer, {r - line + 1, t, line, n - d});
         } else {
-            drawRect(renderer, {l, t, 10, 10});
+            strokeRoundedRect(renderer, {l, t, n, n}, 0, color, line);
         }
         break;
     case Kind::Close:
-        drawLine(renderer, l, t, r, b);
-        drawLine(renderer, r, t, l, b);
+        if (line == 1) {
+            drawLine(renderer, l, t, r, b);
+            drawLine(renderer, r, t, l, b);
+        } else {
+            velo::drawGlyph(renderer, Glyph::Cross, {l, t, n, n}, color); // Thicker lines need antialiasing
+        }
         break;
     }
 }
@@ -90,7 +97,7 @@ std::vector<CaptionButton*> TitleBar::buttons() const {
 }
 
 int TitleBar::buttonsLeft() const {
-    return bounds.x + bounds.w - static_cast<int>(buttons().size()) * kButtonWidth;
+    return bounds.x + bounds.w - static_cast<int>(buttons().size()) * px(kButtonWidth);
 }
 
 void TitleBar::setMaximized(bool maximized) {
@@ -113,17 +120,18 @@ bool TitleBar::isDragArea(int x, int y) const {
 int TitleBar::minimumWidth(const LayoutContext& ctx) const {
     const int icon  = iconSurface_ ? kIconSize + 10 : 0;
     const int title = ctx.textSize(title_, ctx.chromeFont()).x;
-    return 12 + icon + title + 8 + static_cast<int>(buttons().size()) * kButtonWidth;
+    return title + scaled(12 + icon + 8 + static_cast<int>(buttons().size()) * kButtonWidth, ctx.scale);
 }
 
 void TitleBar::layout(const SDL_Rect& available) {
-    bounds = {available.x, available.y, available.w, kHeight};
+    bounds = {available.x, available.y, available.w, px(kHeight)};
 
     // Caption buttons are right-aligned: [minimize][maximize][close]
-    int x = bounds.x + bounds.w;
+    const int buttonWidth = px(kButtonWidth);
+    int x                 = bounds.x + bounds.w;
     for (CaptionButton* button : buttons()) {
-        x -= kButtonWidth;
-        button->layout({x, bounds.y, kButtonWidth, kHeight});
+        x -= buttonWidth;
+        button->layout({x, bounds.y, buttonWidth, bounds.h});
     }
 }
 
@@ -134,23 +142,24 @@ void TitleBar::render(RenderContext& ctx) {
         fillRect(ctx.renderer, bounds);
     }
 
-    int x = bounds.x + 12;
+    int x = bounds.x + px(12);
 
     if (iconSurface_ && !iconTexture_) {
         iconTexture_ = SDL_CreateTextureFromSurface(ctx.renderer, iconSurface_);
         if (iconTexture_) SDL_SetTextureScaleMode(iconTexture_, SDL_SCALEMODE_LINEAR);
     }
     if (iconTexture_) {
-        drawTexture(ctx.renderer, iconTexture_, {x, bounds.y + (kHeight - kIconSize) / 2, kIconSize, kIconSize});
-        x += kIconSize + 10;
+        const int size = px(kIconSize);
+        drawTexture(ctx.renderer, iconTexture_, {x, bounds.y + (bounds.h - size) / 2, size, size});
+        x += size + px(10);
     }
 
     // Title, clipped so it never runs under the caption buttons
     SDL_Color color = active_ ? ctx.theme.titleText : ctx.theme.titleTextInactive;
     titleCache_.update(ctx, title_, color, ctx.captionFont);
-    SDL_Rect clip = {x, bounds.y, buttonsLeft() - 8 - x, kHeight};
+    SDL_Rect clip = {x, bounds.y, buttonsLeft() - px(8) - x, bounds.h};
     if (titleCache_.texture && clip.w > 0) {
-        SDL_Rect dst = {x, bounds.y + (kHeight - titleCache_.height) / 2, titleCache_.width, titleCache_.height};
+        SDL_Rect dst = {x, bounds.y + (bounds.h - titleCache_.height) / 2, titleCache_.width, titleCache_.height};
         ClipScope scope(ctx.renderer, clip);
         drawTexture(ctx.renderer, titleCache_.texture, dst);
     }
@@ -161,11 +170,12 @@ void TitleBar::render(RenderContext& ctx) {
 // --- Window hit test ---
 SDL_HitTestResult chromeHitTest(const TitleBar& bar, int x, int y, int windowW, int windowH, bool resizable) {
     if (resizable) {
-        const bool nearL = x < kResizeBorder, nearR = x >= windowW - kResizeBorder;
-        const bool nearT = y < kResizeBorder, nearB = y >= windowH - kResizeBorder;
+        const int border = scaled(kResizeBorder, bar.scale()), corner = scaled(kResizeCorner, bar.scale());
+        const bool nearL = x < border, nearR = x >= windowW - border;
+        const bool nearT = y < border, nearB = y >= windowH - border;
         if (nearL || nearR || nearT || nearB) {
-            const bool cornerL = x < kResizeCorner, cornerR = x >= windowW - kResizeCorner;
-            const bool cornerT = y < kResizeCorner, cornerB = y >= windowH - kResizeCorner;
+            const bool cornerL = x < corner, cornerR = x >= windowW - corner;
+            const bool cornerT = y < corner, cornerB = y >= windowH - corner;
             if ((nearT && cornerL) || (nearL && cornerT)) return SDL_HITTEST_RESIZE_TOPLEFT;
             if ((nearT && cornerR) || (nearR && cornerT)) return SDL_HITTEST_RESIZE_TOPRIGHT;
             if ((nearB && cornerL) || (nearL && cornerB)) return SDL_HITTEST_RESIZE_BOTTOMLEFT;

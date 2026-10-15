@@ -87,14 +87,16 @@ Button* findButton(Widget& widget, bool cancel) {
 
 Window::Window(Application& app, UIDocument document, Window* parent)
     : app_(app), parent_(parent), doc_(std::move(document)) {
-    layoutCtx_.font        = app_.font_;
-    layoutCtx_.captionFont = app_.captionFont_;
-    ctx_.font              = app_.font_;
-    ctx_.captionFont       = app_.captionFont_;
-    ctx_.theme             = app_.theme_;
+    ctx_.theme = app_.theme_;
 
     const bool customChrome = doc_.customChrome;
     const bool dialog       = parent_ != nullptr;
+
+    // The scale where the window will open: on its parent's display, or centered
+    // on the primary display. Checked again once the window exists.
+    const float displayScale = dialog ? SDL_GetWindowDisplayScale(parent_->window_)
+                                      : SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay());
+    useScale((displayScale > 0.0f ? displayScale : 1.0f) * app_.scaleFactor_);
 
     // Window icon (taskbar, Alt+Tab and the custom title bar). Dialogs have
     // none: they belong to their parent's taskbar button.
@@ -107,8 +109,8 @@ Window::Window(Application& app, UIDocument document, Window* parent)
             }
         }
         if (!icon) {
-            icon         = createDefaultIcon(32, ctx_.theme.accentNormal);
-            defaultIcon_ = true; // Redrawn in the accent color of a new theme
+            icon         = createDefaultIcon(scaled(32, scale_), ctx_.theme.accentNormal);
+            defaultIcon_ = true; // Redrawn in the accent color of a new theme, and for a new scale
         }
     }
     if (customChrome) {
@@ -118,9 +120,10 @@ Window::Window(Application& app, UIDocument document, Window* parent)
     // The document keeps its declared size; custom chrome and a menu bar add their
     // height above it. width/height="auto" take the content's own size, but never
     // narrower than the title bar and the menu bar need.
-    const int chromeHeight = (customChrome ? TitleBar::kHeight : 0) + (doc_.menu ? MenuBar::kHeight : 0);
-    int width              = doc_.width;
-    int height             = doc_.height;
+    const int chromeHeight = (customChrome ? scaled(TitleBar::kHeight, scale_) : 0) +
+                             (doc_.menu ? scaled(MenuBar::kHeight, scale_) : 0);
+    int width              = scaled(doc_.width, scale_);
+    int height             = scaled(doc_.height, scale_);
     if (width <= 0 || height <= 0) {
         const SDL_Point content = doc_.root ? doc_.root->measure(layoutCtx_) : SDL_Point{0, 0};
         if (width <= 0) {
@@ -201,14 +204,14 @@ Window::Window(Application& app, UIDocument document, Window* parent)
     if (titleBar_) {
         detail::styleBorderlessWindow(window_);
         SDL_SetWindowHitTest(window_, &Window::hitTest, this);
-        if (doc_.resizable) {
-            SDL_SetWindowMinimumSize(window_, TitleBar::kButtonWidth * 3 + 120, chromeHeight + 60);
-            detail::installBorderlessMaximizeFix(window_);
-        }
+        if (doc_.resizable) detail::installBorderlessMaximizeFix(window_);
     }
     if (doc_.menu && createPopup()) doc_.menu->dropdownInWindow = false;
     updatePopupArea();
 
+    // The display's scale can differ from the guess, e.g. for a dialog of a
+    // window that straddles two monitors
+    if (!updateScale(true)) updateMinimumSize();
     relayout();
     if (dialog) setFocus(nextTabStop(false)); // Needs the layout: empty widgets are no tab stops
     SDL_ShowWindow(window_);
@@ -243,21 +246,66 @@ void Window::createTitleBar(SDL_Surface* icon) {
     titleBar_->onClose = [this]() { requestClose(); };
 }
 
+void Window::useScale(float scale) {
+    const Application::Fonts& fonts = app_.fontsFor(scale);
+    scale_                 = scale;
+    layoutCtx_.scale       = scale;
+    layoutCtx_.font        = fonts.font;
+    layoutCtx_.captionFont = fonts.captionFont;
+    ctx_.scale             = scale;
+    ctx_.font              = fonts.font;
+    ctx_.captionFont       = fonts.captionFont;
+}
+
+bool Window::updateScale(bool resizeWindow) {
+    const float display = SDL_GetWindowDisplayScale(window_);
+    const float scale   = (display > 0.0f ? display : 1.0f) * app_.scaleFactor_;
+    if (scale == scale_) return false;
+    const float ratio = scale / scale_;
+    useScale(scale);
+
+    // SDL keeps the window's size in pixels when it moves to another display:
+    // grow or shrink it with the UI, unless it fills the screen. The size is
+    // read first, as a larger minimum size grows the window at once.
+    int w, h;
+    SDL_GetWindowSize(window_, &w, &h);
+    updateMinimumSize(); // Before resizing: the old one could keep the window from shrinking
+    const SDL_WindowFlags flags = SDL_GetWindowFlags(window_);
+    if (resizeWindow && !(flags & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_FULLSCREEN))) {
+        SDL_SetWindowSize(window_, std::max(static_cast<int>(SDL_lroundf(w * ratio)), 1),
+                          std::max(static_cast<int>(SDL_lroundf(h * ratio)), 1));
+    }
+    updateDefaultIcon();
+    if (focus_) focus_->closePopup(); // Its placement was for the old sizes
+    if (doc_.menu) doc_.menu->close();
+    markDirty();
+    relayout(); // Again with SDL_EVENT_WINDOW_RESIZED, where resizing takes a while
+    return true;
+}
+
+void Window::updateMinimumSize() {
+    if (!titleBar_ || !doc_.resizable) return;
+    const int chromeHeight = scaled(TitleBar::kHeight, scale_) + (doc_.menu ? scaled(MenuBar::kHeight, scale_) : 0);
+    SDL_SetWindowMinimumSize(window_, scaled(TitleBar::kButtonWidth * 3 + 120, scale_), chromeHeight + scaled(60, scale_));
+}
+
+void Window::updateDefaultIcon() {
+    if (!defaultIcon_) return;
+    SDL_Surface* icon = createDefaultIcon(scaled(32, scale_), ctx_.theme.accentNormal);
+    if (!icon) return;
+    SDL_SetWindowIcon(window_, icon); // Copies it
+    if (titleBar_) {
+        titleBar_->setIcon(icon); // Takes ownership
+    } else {
+        SDL_DestroySurface(icon);
+    }
+}
+
 void Window::applyTheme(const Theme& theme) {
     ctx_.theme = theme;
     detail::setDarkFrame(window_, theme.isDark);
     if (popup_) detail::setDarkFrame(popup_, theme.isDark);
-    if (defaultIcon_) {
-        SDL_Surface* icon = createDefaultIcon(32, theme.accentNormal);
-        if (icon) {
-            SDL_SetWindowIcon(window_, icon); // Copies it
-            if (titleBar_) {
-                titleBar_->setIcon(icon); // Takes ownership
-            } else {
-                SDL_DestroySurface(icon);
-            }
-        }
-    }
+    updateDefaultIcon();
     dirty_ = true;
 }
 
@@ -349,6 +397,9 @@ void Window::handleWindowEvent(const SDL_Event& event) {
     case SDL_EVENT_WINDOW_MOVED:
     case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
         updatePopupArea();
+        break;
+    case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED: // Moved to another monitor, or the user changed the scale
+        updateScale(true);
         break;
     case SDL_EVENT_WINDOW_RESIZED:
         relayout(); // No-op if the live resize watch already laid out this size
@@ -581,10 +632,10 @@ void Window::reveal(Widget& widget) {
 
     // A little room around it for focus rings drawn past the bounds; each outer
     // scroll viewer shows the part an inner one shows
-    constexpr int kRoom = 4;
-    const SDL_Rect& b   = widget.bounds;
-    SDL_Rect rect       = {b.x - kRoom, b.y - kRoom, b.w + kRoom * 2, b.h + kRoom * 2};
-    bool scrolled       = false;
+    const int room    = scaled(4, scale_);
+    const SDL_Rect& b = widget.bounds;
+    SDL_Rect rect     = {b.x - room, b.y - room, b.w + room * 2, b.h + room * 2};
+    bool scrolled     = false;
     for (Widget* parent = widget.parent(); parent; parent = parent->parent()) {
         auto* viewer = dynamic_cast<ScrollViewer*>(parent);
         if (!viewer) continue;
@@ -805,12 +856,14 @@ bool Window::runPendingCommands() {
 void Window::layoutWindow(int w, int h) {
     int contentTop = 0;
     if (titleBar_) {
-        titleBar_->layout({0, 0, w, TitleBar::kHeight});
-        contentTop = TitleBar::kHeight;
+        titleBar_->measure(layoutCtx_); // Takes the scale
+        titleBar_->layout({0, 0, w, scaled(TitleBar::kHeight, scale_)});
+        contentTop = titleBar_->bounds.h;
     }
     if (doc_.menu) {
-        layoutTree(*doc_.menu, {0, contentTop, w, MenuBar::kHeight}, layoutCtx_);
-        contentTop += MenuBar::kHeight;
+        const int menuHeight = scaled(MenuBar::kHeight, scale_);
+        layoutTree(*doc_.menu, {0, contentTop, w, menuHeight}, layoutCtx_);
+        contentTop += menuHeight;
     }
     if (doc_.root) {
         layoutTree(*doc_.root, {0, contentTop, w, h - contentTop}, layoutCtx_);
@@ -855,9 +908,8 @@ void Window::renderFrame() {
     }
     if (parent_) {
         // Dialogs share their parent's background: a border shows where they end
-        const SDL_Color& border = ctx_.theme.dialogBorder;
-        SDL_SetRenderDrawColor(renderer_, border.r, border.g, border.b, border.a);
-        drawRect(renderer_, {0, 0, laidOutSize_.x, laidOutSize_.y});
+        strokeRoundedRect(renderer_, {0, 0, laidOutSize_.x, laidOutSize_.y}, 0, ctx_.theme.dialogBorder,
+                          scaled(1, scale_));
     }
     SDL_RenderPresent(renderer_);
 
