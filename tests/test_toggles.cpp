@@ -305,7 +305,6 @@ TEST_CASE(toggles_render_in_every_theme) {
     for (const velo::Theme& theme : {velo::Theme::light(), velo::Theme::dark(), velo::Theme::classic(),
                                      velo::Theme::nord()}) {
         f.app.setTheme(theme);
-        window.markDirty();
         f.app.processEvents(); // Draws without crashing
     }
     CHECK(window.isOpen());

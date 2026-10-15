@@ -97,8 +97,7 @@ int main(int argc, char* argv[]) try {
     auto refresh  = [&]() {
         refreshes += step;
         status->setText("Refreshed " + std::to_string(refreshes) + (refreshes == 1 ? " time" : " times"));
-        reset->enabled = true;
-        window.markDirty(); // Re-runs layout, so the longer text stays centered
+        reset->setEnabled(true);
     };
     window.getById<velo::Button>("btnRefresh")->onClick   = refresh;
 
@@ -106,11 +105,9 @@ int main(int argc, char* argv[]) try {
     auto* tabs         = window.getById<velo::TabControl>("tabs");
     tabs->onTabRenamed = [&, tabs](int index) {
         status->setText("Renamed a tab to \"" + tabs->tab(index)->header() + "\"");
-        window.markDirty();
     };
     tabs->onTabMoved = [&, tabs](int, int to) {
         status->setText("Moved \"" + tabs->tab(to)->header() + "\" to position " + std::to_string(to + 1));
-        window.markDirty();
     };
     window.getById<velo::MenuItem>("mnuRefresh")->onClick = refresh;
 
@@ -126,8 +123,7 @@ int main(int argc, char* argv[]) try {
                                  if (button != 0) return;
                                  refreshes = 0;
                                  status->setText("Not refreshed yet");
-                                 reset->enabled = false;
-                                 window.markDirty();
+                                 reset->setEnabled(false);
                              });
     };
 
@@ -148,7 +144,6 @@ int main(int argc, char* argv[]) try {
         auto* title = dialog.getById<velo::TextBox>("txtTitle");
         title->setText(window.title());
         title->selectAll(); // Typing replaces the old title
-        dialog.markDirty();
         dialog.getById<velo::Button>("btnRename")->onClick = [&window, &dialog, title]() {
             if (!title->getText().empty()) window.setTitle(title->getText());
             dialog.close();
@@ -163,8 +158,7 @@ int main(int argc, char* argv[]) try {
     // View > Status Line is checkable: its check mark is toggled before onClick runs
     auto* showStatus    = window.getById<velo::MenuItem>("mnuStatus");
     showStatus->onClick = [&]() {
-        status->setText(showStatus->checked ? "Status line shown" : "");
-        window.markDirty();
+        status->setText(showStatus->isChecked() ? "Status line shown" : "");
     };
 
     // A dialog with vertical tabs: a combo box and a check box on one, radio
@@ -207,9 +201,8 @@ int main(int argc, char* argv[]) try {
         auto* showBox = dialog.getById<velo::CheckBox>("chkStatus");
         auto* tens    = dialog.getById<velo::RadioButton>("optTens");
         themes->setSelectedIndex(theme);
-        showBox->setChecked(showStatus->checked);
+        showBox->setChecked(showStatus->isChecked());
         (step == 10 ? tens : dialog.getById<velo::RadioButton>("optOnes"))->setChecked(true);
-        dialog.markDirty();
 
         auto* ok    = dialog.getById<velo::Button>("btnOk");
         ok->onClick = [&app, &dialog, &theme, &step, showStatus, themes, showBox, tens]() {
@@ -221,7 +214,7 @@ int main(int argc, char* argv[]) try {
             case 4:  app.setTheme(velo::Theme::nord()); break;
             default: app.followSystemTheme(); break;
             }
-            if (showBox->isChecked() != showStatus->checked) showStatus->activate(); // Toggles, as the menu does
+            if (showBox->isChecked() != showStatus->isChecked()) showStatus->activate(); // Toggles, as the menu does
             step = tens->isChecked() ? 10 : 1;
             dialog.close();
         };

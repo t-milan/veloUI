@@ -22,8 +22,7 @@ public:
     static constexpr int kTextGap   = 8; // Between the mark and the text
     static constexpr int kMinHeight = 32;
 
-    // Call Window::markDirty() afterwards: a new text can change the size
-    void setText(const std::string& newText) { text = newText; }
+    void setText(const std::string& newText);
     const std::string& getText() const { return text; }
 
     bool isChecked() const { return checked; }
@@ -57,7 +56,7 @@ public:
 
     explicit CheckBox(std::string txt = "");
 
-    void setChecked(bool value) { checked = value; }
+    void setChecked(bool value);
 
     // Toggles it and calls onChanged, as a click does
     void click() override;

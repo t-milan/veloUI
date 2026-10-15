@@ -17,8 +17,11 @@ class TabItem : public Widget {
 public:
     explicit TabItem(std::string header = "") : header_(std::move(header)) {}
 
-    // Call Window::markDirty() afterwards: a new header can change the tab's size
-    void setHeader(const std::string& header) { header_ = header; }
+    void setHeader(const std::string& header) {
+        if (header == header_) return;
+        header_ = header;
+        invalidate(); // A new header can change the tab's size
+    }
     const std::string& header() const { return header_; }
 
 private:
@@ -84,10 +87,10 @@ public:
     std::function<void(int from, int to)> onTabMoved; // A tab moved from index from to index to
     std::function<void(int index)> onTabRenamed;      // The tab at index has a new header
 
-    TabControl() = default;
+    TabControl() { adopt(editor_); }
 
     // Adds a page with content (may be null) as the last tab. The first tab added
-    // is selected. Call Window::markDirty() afterwards.
+    // is selected.
     TabItem& addTab(std::string header, std::unique_ptr<Widget> content = nullptr);
 
     int tabCount() const { return static_cast<int>(children.size()); }
@@ -96,10 +99,10 @@ public:
 
     int selectedIndex() const { return selected_; } // -1 without tabs
     TabItem* selectedTab() const { return tab(selected_); }
-    void setSelectedIndex(int index); // Clamped to the tabs; call Window::markDirty() afterwards
+    void setSelectedIndex(int index); // Clamped to the tabs
 
     // Moves the tab at from to index to (both clamped), keeping the selection on
-    // the same tab. Call Window::markDirty() afterwards.
+    // the same tab
     void moveTab(int from, int to);
 
     // Edits the header of the tab at index in place, as a double-click does.

@@ -91,6 +91,7 @@ bool ScrollViewer::scrollTo(int x, int y) {
     if (to.x == offset_.x && to.y == offset_.y) return false;
     offset_ = to;
     if (laidOut_) arrangeContent();
+    invalidate(false); // Moves the content without measuring it
     return true;
 }
 

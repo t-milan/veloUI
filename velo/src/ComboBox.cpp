@@ -33,6 +33,7 @@ void ComboBox::addItem(std::string text) {
     items_.push_back(std::move(text));
     measured_.emplace_back();
     if (open_) place();
+    invalidate(); // The items decide the width
 }
 
 void ComboBox::setItems(std::vector<std::string> items) {
@@ -41,10 +42,14 @@ void ComboBox::setItems(std::vector<std::string> items) {
     measured_.assign(items_.size(), TextMeasureCache{});
     itemCache_.clear();
     selected_ = -1;
+    invalidate();
 }
 
 void ComboBox::setSelectedIndex(int index) {
-    selected_ = index >= 0 && index < static_cast<int>(items_.size()) ? index : -1;
+    if (index < 0 || index >= static_cast<int>(items_.size())) index = -1;
+    if (index == selected_) return;
+    selected_ = index;
+    invalidate(false);
 }
 
 std::string ComboBox::selectedText() const {
@@ -58,9 +63,11 @@ void ComboBox::open() {
     top_       = 0;
     place();
     if (selected_ >= 0) highlight(selected_);
+    invalidate(false);
 }
 
 void ComboBox::close() {
+    if (open_) invalidate(false);
     open_      = false;
     highlight_ = -1;
 }

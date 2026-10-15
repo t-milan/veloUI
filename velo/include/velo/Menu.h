@@ -35,17 +35,20 @@ Shortcut parseShortcut(std::string_view text);
 
 // --- MenuItem: a top-level menu (File, Help) or a command inside one ---
 // The header marks its access key with an underscore, as in "_File" or "E_xit";
-// "__" is a literal underscore. After changing an item from code, call
-// Window::markDirty().
+// "__" is a literal underscore.
 class MenuItem : public Widget {
 public:
     std::function<void()> onClick;
-    bool enabled   = true;
-    bool checkable = false; // Activating toggles checked
-    bool checked   = false;
+    bool checkable = false; // Activating toggles isChecked()
 
     explicit MenuItem(std::string_view header);
     static std::unique_ptr<MenuItem> separator();
+
+    void setEnabled(bool enabled);
+    bool isEnabled() const { return enabled_; }
+
+    void setChecked(bool checked); // Shows a check mark, also if not checkable
+    bool isChecked() const { return checked_; }
 
     void setHeader(std::string_view header);
     const std::string& getText() const { return text_; } // Header without the access key marker
@@ -63,15 +66,17 @@ public:
     MenuItem* addItem(std::unique_ptr<MenuItem> item);
     const std::vector<std::unique_ptr<MenuItem>>& items() const { return items_; }
 
-    // Toggles checked if checkable, then calls onClick. MenuBar does this for
-    // the user; calling it directly works too.
+    // Toggles isChecked() if checkable, then calls onClick. MenuBar does this
+    // for the user; calling it directly works too.
     void activate();
 
 private:
     friend class MenuBar;
 
-    bool selectable() const { return enabled && !separator_; }
+    bool selectable() const { return enabled_ && !separator_; }
 
+    bool enabled_ = true;
+    bool checked_ = false;
     std::string text_;
     char accessKey_   = 0;
     int accessIndex_  = -1; // Byte offset of the access key in text_

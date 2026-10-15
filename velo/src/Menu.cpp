@@ -121,40 +121,61 @@ std::unique_ptr<MenuItem> MenuItem::separator() {
 }
 
 void MenuItem::setHeader(std::string_view header) {
-    text_.clear();
-    accessKey_   = 0;
-    accessIndex_ = -1;
+    std::string text;
+    char accessKey  = 0;
+    int accessIndex = -1;
     for (size_t i = 0; i < header.size(); ++i) {
         if (header[i] == '_' && i + 1 < header.size()) {
             const char next = header[++i];
             if (next == '_') {
-                text_ += '_'; // "__" is a literal underscore
+                text += '_'; // "__" is a literal underscore
                 continue;
             }
             // The first marker before a letter or digit sets the access key; the marker itself is hidden
-            if (accessIndex_ < 0 && std::isalnum(static_cast<unsigned char>(next))) {
-                accessIndex_ = static_cast<int>(text_.size());
-                accessKey_   = static_cast<char>(std::tolower(static_cast<unsigned char>(next)));
+            if (accessIndex < 0 && std::isalnum(static_cast<unsigned char>(next))) {
+                accessIndex = static_cast<int>(text.size());
+                accessKey   = static_cast<char>(std::tolower(static_cast<unsigned char>(next)));
             }
-            text_ += next;
+            text += next;
             continue;
         }
-        text_ += header[i];
+        text += header[i];
     }
+    if (text == text_ && accessIndex == accessIndex_) return;
+    text_        = std::move(text);
+    accessKey_   = accessKey;
+    accessIndex_ = accessIndex;
+    invalidate(); // Sizes the menu bar or the dropdown
 }
 
 void MenuItem::setShortcut(std::string text) {
+    if (text == shortcutText_) return;
     shortcut_     = parseShortcut(text);
     shortcutText_ = std::move(text);
+    invalidate(); // Sizes the dropdown
+}
+
+void MenuItem::setEnabled(bool enabled) {
+    if (enabled == enabled_) return;
+    enabled_ = enabled;
+    invalidate(false);
+}
+
+void MenuItem::setChecked(bool checked) {
+    if (checked == checked_) return;
+    checked_ = checked;
+    invalidate(false);
 }
 
 MenuItem* MenuItem::addItem(std::unique_ptr<MenuItem> item) {
+    adopt(*item);
     items_.push_back(std::move(item));
+    invalidate();
     return items_.back().get();
 }
 
 void MenuItem::activate() {
-    if (checkable) checked = !checked;
+    if (checkable) setChecked(!checked_);
     if (onClick) onClick();
 }
 
@@ -162,13 +183,16 @@ void MenuItem::activate() {
 MenuBar::MenuBar() { height = kHeight; }
 
 MenuItem* MenuBar::addMenu(std::unique_ptr<MenuItem> menu) {
+    adopt(*menu);
     menus_.push_back(std::move(menu));
+    invalidate();
     return menus_.back().get();
 }
 
 void MenuBar::close() {
     closeMenus();
     altHeld_ = altTap_ = false;
+    invalidate(false);
 }
 
 void MenuBar::closeMenus() {
@@ -368,7 +392,7 @@ bool MenuBar::handleMouseUp(int x, int y, Uint8 button) {
 
 bool MenuBar::canOpen(int index) const {
     return index >= 0 && index < static_cast<int>(menus_.size()) &&
-           menus_[index]->enabled && !menus_[index]->items_.empty();
+           menus_[index]->enabled_ && !menus_[index]->items_.empty();
 }
 
 void MenuBar::open(int index, bool highlightFirst) {
@@ -442,7 +466,7 @@ int MenuBar::menuWithAccessKey(char key) const {
 
 MenuItem* MenuBar::findShortcut(const SDL_KeyboardEvent& key) const {
     for (const auto& menu : menus_) {
-        if (!menu->enabled) continue;
+        if (!menu->enabled_) continue;
         for (const auto& item : menu->items_) {
             if (item->selectable() && item->shortcut_.matches(key)) return item.get();
         }
@@ -544,7 +568,7 @@ void MenuBar::render(RenderContext& ctx) {
             fillRect(ctx.renderer, {box.x, box.y + inset, box.w, box.h - inset * 2}, theme.menuHighlight);
         }
         renderText(ctx, menu, box.x + px(kHeaderPadding), box.y + box.h / 2,
-                   menu.enabled ? theme.menuText : theme.menuTextDisabled, font);
+                   menu.enabled_ ? theme.menuText : theme.menuTextDisabled, font);
     }
 
     if (dropdownInWindow) renderDropdown(ctx, {0, 0});
@@ -592,8 +616,8 @@ void MenuBar::renderDropdown(RenderContext& ctx, SDL_Point origin) {
             fillRect(renderer, {slot.x + px(3), slot.y + line, slot.w - px(6), slot.h - line * 2}, theme.menuHighlight);
         }
 
-        const SDL_Color color = item.enabled ? theme.menuText : theme.menuTextDisabled;
-        if (item.checked) {
+        const SDL_Color color = item.enabled_ ? theme.menuText : theme.menuTextDisabled;
+        if (item.checked_) {
             // Check mark centered in the gutter
             const int cx = box.x + px(kGutter) / 2;
             if (line == 1) {
@@ -612,7 +636,7 @@ void MenuBar::renderDropdown(RenderContext& ctx, SDL_Point origin) {
         renderText(ctx, item, box.x + px(kGutter), cy, color, font);
 
         if (!item.shortcutText_.empty()) {
-            item.shortcutCache_.update(ctx, item.shortcutText_, item.enabled ? theme.menuShortcutText : theme.menuTextDisabled, font);
+            item.shortcutCache_.update(ctx, item.shortcutText_, item.enabled_ ? theme.menuShortcutText : theme.menuTextDisabled, font);
             const CachedText& text = item.shortcutCache_;
             if (text.texture) {
                 drawTexture(renderer, text.texture, {box.x + box.w - line - px(kRightPadding) - text.width,

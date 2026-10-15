@@ -187,11 +187,11 @@ TEST_CASE(menu_markup_builds_menus_and_registers_ids) {
 
     CHECK_EQ(f.item("mnuOpen")->getShortcutText(), std::string("Ctrl+O"));
     CHECK(f.item("mnuOpen")->getShortcut().valid());
-    CHECK(!f.item("mnuSave")->enabled);
-    CHECK(f.item("mnuWrap")->checked);
+    CHECK(!f.item("mnuSave")->isEnabled());
+    CHECK(f.item("mnuWrap")->isChecked());
     CHECK(f.item("mnuWrap")->checkable); // checked implies checkable
     CHECK(!f.item("mnuExit")->checkable);
-    CHECK(!f.item("mnuEdit")->enabled);
+    CHECK(!f.item("mnuEdit")->isEnabled());
 
     // The menu doesn't take the content's place
     CHECK(f.doc.getById<velo::StackPanel>("content") == f.doc.root.get());
@@ -367,11 +367,11 @@ TEST_CASE(menu_checkable_item_toggles_before_its_handler) {
     MenuFixture f;
     MenuItem* wrap      = f.item("mnuWrap");
     bool seenInHandler  = true;
-    wrap->onClick       = [&]() { seenInHandler = wrap->checked; };
+    wrap->onClick       = [&]() { seenInHandler = wrap->isChecked(); };
     f.click(20, 40);
     f.click(50, 144);
     f.bar.runPendingCommands();
-    CHECK(!wrap->checked);
+    CHECK(!wrap->isChecked());
     CHECK(!seenInHandler);
 }
 

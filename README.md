@@ -17,7 +17,8 @@ without a window.
   `handleEvent` returns whether a redraw is needed.
 - **Two-pass layout.** Widgets measure their desired size, then parents
   arrange them in slots with alignment. Layout only re-runs on resize or
-  `markDirty()`, not on every hover repaint; see [Layout](#layout).
+  when a setter changes something that can affect sizes (a new text), not on
+  every hover repaint; see [Layout](#layout).
 - **Cached text.** Each widget holds its rendered text as an `SDL_Texture`
   and only re-runs `TTF_RenderText_Blended` when the text or color changes.
 - **Zero-dependency markup parser.** A single-pass `std::string_view` parser,
@@ -361,8 +362,7 @@ int main(int argc, char* argv[]) {
     auto* msg = window.getById<velo::Label>("msg");
     auto* btn = window.getById<velo::Button>("btn");
     btn->onClick = [&] {
-        msg->setText("Clicked!");
-        window.markDirty();   // request a repaint after changing widget state
+        msg->setText("Clicked!"); // The window lays out again and repaints
     };
 
     return app.run(); // Returns once the last window has closed
@@ -397,9 +397,12 @@ int main(int argc, char* argv[]) try {
 }
 ```
 
-Call `Window::markDirty()` whenever you change widget state yourself: it re-runs layout
-(a new label text may change its size) and repaints. Redraws caused by input
-(hover, press) are tracked automatically. For anything beyond a toy,
+Widget setters (`setText()`, `setChecked()`, `addItem()`...) tell their window
+to re-run layout (a new label text may change its size) or just repaint, and
+do nothing when the value is unchanged. Redraws caused by input (hover, press)
+are tracked too. Public fields such as `width`, `margin` or `placeholder` can't
+do that: after changing one in a shown window, call `Window::markDirty()`.
+For anything beyond a toy,
 put the logic in a Presenter behind a View interface, as `examples/diagnostics`
 does, so it can be tested without SDL.
 
@@ -447,10 +450,11 @@ Centering a row of buttons under a centered heading:
 ```
 
 Layout uses the font for text sizes, so it first runs when the window is
-created. After changing a widget's text or size from code, call
-`Window::markDirty()`; it
-re-runs layout before the next repaint. Repaints caused by input (hover,
-press) skip layout.
+created. Setters that can change a widget's size (a new text, combo box
+items, a tab header) re-run it before the next repaint; after changing a
+size field such as `width` from code, call `Window::markDirty()`. Repaints
+caused by input (hover, press) and setters that can't change sizes (a check
+mark, a scroll offset) skip layout.
 
 ### Margins
 
@@ -532,7 +536,6 @@ towards the pointer.
 auto* list = window.getById<velo::ScrollViewer>("list");
 list->scrollTo(0, INT_MAX);                       // To the bottom; clamped to the content
 list->bringIntoView(window.getById<velo::Widget>("txtNotes")->bounds);
-window.markDirty();                               // Repaint
 SDL_Point at = list->offset(), most = list->maxOffset();
 ```
 
@@ -614,8 +617,8 @@ It behaves like a native Windows menu bar:
 
 Menu commands run after the closed menu has been repainted, so a command that
 blocks (e.g. a native dialog) never shows over a stale dropdown. Items are
-`Widget`s, so `getById<velo::MenuItem>()` finds them; after changing `enabled`,
-`checked` or a header from code, call `Window::markDirty()`.
+`Widget`s, so `getById<velo::MenuItem>()` finds them, and `setEnabled()`,
+`setChecked()`, `setHeader()` and `setShortcut()` update the menu at once.
 
 ## Windows and dialogs
 
@@ -749,7 +752,6 @@ auto* name = window.getById<velo::TextBox>("txtName");
 auto* ok   = window.getById<velo::Button>("btnOk");
 name->onTextChanged = [&] {
     ok->setText(name->getText().empty() ? "Skip" : "OK");
-    window.markDirty();
 };
 name->setText("Ada"); // From code: caret at the end, undo history cleared
 name->selectAll();
@@ -799,7 +801,7 @@ key, is never typed into the box.
 ```cpp
 auto* size = window.getById<velo::ComboBox>("cmbSize");
 size->onSelectionChanged = [&] { std::cout << size->selectedText() << "\n"; };
-size->addItem("Huge");                 // Call window.markDirty() after changing items
+size->addItem("Huge");                 // Lays out again: the items decide the width
 size->setSelectedIndex(3);             // From code: no callback
 
 auto* wrap = window.getById<velo::CheckBox>("chkWrap");
@@ -866,7 +868,7 @@ tabs->onSelectionChanged = [&] { std::cout << tabs->selectedTab()->header() << "
 tabs->onTabMoved   = [&](int from, int to) { std::cout << from << " -> " << to << "\n"; };
 tabs->onTabRenamed = [&](int index) { std::cout << tabs->tab(index)->header() << "\n"; };
 
-tabs->addTab("Log", std::make_unique<velo::Label>("Nothing yet")); // Call window.markDirty() afterwards
+tabs->addTab("Log", std::make_unique<velo::Label>("Nothing yet"));
 tabs->setSelectedIndex(2);  // From code: no callbacks
 tabs->moveTab(2, 0);
 window.getById<velo::TabItem>("tabAdvanced")->setHeader("Expert");
@@ -908,8 +910,8 @@ their content a `margin`.
 - `onSelectionChanged`, `onTabMoved` and `onTabRenamed` run after the user's
   changes (a drag is reported once, on release), not after
   `setSelectedIndex()`, `moveTab()` or `setHeader()`. A renamed tab is resized
-  at once; call `markDirty()` in `onTabRenamed` if a vertical strip or the
-  window should grow to fit it.
+  at once, and the window lays out again so a vertical strip can grow to fit
+  it.
 
 Tabs use the menu colors: `menuHighlight` shades the selected and hovered
 tabs, `menuSeparator` draws the line, and a dragged tab is lifted in `menuBg`
@@ -1044,8 +1046,8 @@ Window management is still left to the OS, so it behaves like a native window:
   A dropdown taller than the screen doesn't scroll.
 - One font at a fixed 16 px size (scaled with the window).
 - All windows of an application share one theme.
-- Changing a widget's text doesn't re-layout or repaint on its own; call
-  `Window::markDirty()`.
+- Public widget fields (`width`, `margin`, `placeholder`...) don't update a
+  shown window when changed; call `Window::markDirty()` afterwards.
 - Attribute values that don't parse keep their default instead of being
   reported as errors.
 - Custom chrome has only been tested on Windows 11. The Windows 11 Snap

@@ -37,12 +37,11 @@ public:
     explicit Label(std::string txt, Tone tone = Tone::Primary);
     Label(std::string txt, SDL_Color fixedColor);
 
-    // Call Window::markDirty() afterwards: a new text can change the label's size
-    void setText(const std::string& newText) { text = newText; }
+    void setText(const std::string& newText);
     const std::string& getText() const { return text; }
 
-    void setTone(Tone newTone) { tone = newTone; fixed = false; }
-    void setColor(SDL_Color newColor) { color = newColor; fixed = true; }
+    void setTone(Tone newTone);
+    void setColor(SDL_Color newColor);
     SDL_Color colorIn(const Theme& theme) const; // The color it draws with
 
     void render(RenderContext& ctx) override;
@@ -96,7 +95,7 @@ public:
 
     Button(std::string txt, int w, int h);
 
-    void setText(const std::string& newText) { text = newText; }
+    void setText(const std::string& newText);
     const std::string& getText() const { return text; }
 
     // Calls onClick, as a click or key press does

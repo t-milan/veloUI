@@ -323,9 +323,9 @@ std::unique_ptr<MenuBar> UIFactory::buildMenu(const MarkupNode& node, UIDocument
 std::unique_ptr<MenuItem> UIFactory::buildMenuItem(const MarkupNode& node, UIDocument& doc, bool topLevel) {
     checkAttributes(node, {"id", "header", "shortcut", "enabled", "checkable", "checked"}, false);
     auto item       = std::make_unique<MenuItem>(node.attr("header"));
-    item->enabled   = parseBool(node.attr("enabled"), true);
-    item->checked   = parseBool(node.attr("checked"), false);
-    item->checkable = parseBool(node.attr("checkable"), item->checked);
+    item->setEnabled(parseBool(node.attr("enabled"), true));
+    item->setChecked(parseBool(node.attr("checked"), false));
+    item->checkable = parseBool(node.attr("checkable"), item->isChecked());
     item->setShortcut(node.attr("shortcut"));
     registerId(*item, node, doc);
 

@@ -159,6 +159,11 @@ class Window;
 // Keyboard focus is kept by Window: a widget whose acceptsFocus() is true gets
 // it when clicked or reached with Tab/Shift+Tab, and then receives key presses
 // through handleKey() before anything else in the window.
+//
+// Setters that change what a widget shows (setText(), setChecked(),
+// addChild()...) call invalidate(), so its window lays out again or repaints
+// on its own. Public fields (width, margin, placeholder...) can't: after
+// changing those in a shown window, call Window::markDirty().
 class Widget {
 public:
     std::string id;
@@ -233,7 +238,9 @@ public:
     virtual void renderPopup(RenderContext&, SDL_Point /*origin*/) {}
     virtual void closePopup() {}
 
-    Widget* parent() const { return parent_; } // Null for the root of a tree
+    // Null for the root of a tree. Parts kept outside the children (a menu's
+    // items, a tab control's rename box) have their owner as parent.
+    Widget* parent() const { return parent_; }
     const std::vector<std::unique_ptr<Widget>>& getChildren() const { return children; }
 
     // Where children are visible and take the mouse: the bounds, or a
@@ -281,12 +288,25 @@ protected:
     // rename box): gives part the focus state, so it draws and acts focused
     static void setFocusOf(Widget& part, bool focused) { part.setFocused(focused); }
 
+    // The widget changed: its window repaints before the next frame and, with
+    // layout, first lays out again (for a change that can affect sizes, such as
+    // a new text). Does nothing while the widget isn't in a window, e.g. while
+    // the factory builds the tree. Setters skip it when nothing changed.
+    void invalidate(bool layout = true);
+
+    // For a widget kept outside children (a menu's items, a tab control's
+    // rename box): makes this its parent, so its invalidate() reaches the window
+    void adopt(Widget& part) { part.parent_ = this; }
+
     std::vector<std::unique_ptr<Widget>> children;
 
 private:
     friend class Window;
 
     void setFocused(bool focused);
+
+    // Set by Window on the roots of its trees; invalidate() calls the root's
+    std::function<void(bool layout)> invalidated_;
 
     SDL_Point desired_    = {0, 0};
     float scale_          = 1.0f;

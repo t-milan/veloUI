@@ -45,8 +45,7 @@ public:
     explicit TextBox(std::string txt = "");
     ~TextBox() override;
 
-    // Replaces the text, puts the caret at its end and clears the undo history.
-    // Call Window::markDirty() afterwards.
+    // Replaces the text, puts the caret at its end and clears the undo history
     void setText(std::string_view newText);
     const std::string& getText() const { return text_; }
 

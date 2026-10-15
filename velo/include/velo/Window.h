@@ -17,8 +17,8 @@ class Application;
 // ============================================================================
 // Created by Application::createWindow() or, for a modal dialog, by
 // openDialog(), and owned by the Application. A window is painted and shown
-// when it is created; after changing widget state from code, call markDirty()
-// so it re-runs layout (e.g. for a longer label text) and repaints.
+// when it is created. Widget setters (setText(), setChecked(), addItem()...)
+// make it lay out again or repaint on their own; see markDirty() for the rest.
 //
 // With custom chrome (the default) the window is borderless and draws its own
 // TitleBar above the document; the document keeps its declared size. A <Menu>
@@ -62,7 +62,9 @@ public:
     // and lays out again.
     float scale() const { return scale_; }
 
-    // Re-runs layout and repaints before the next frame
+    // Re-runs layout and repaints before the next frame. Widget setters do this
+    // themselves; call it after changing public fields of a shown widget (width,
+    // margin, placeholder...), which can't.
     void markDirty() { dirty_ = layoutDirty_ = true; }
 
     void setTitle(const std::string& title);

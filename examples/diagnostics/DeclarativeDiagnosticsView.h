@@ -18,14 +18,12 @@ public:
     void setStatusText(const std::string& text) override {
         if (lblStatus_) {
             lblStatus_->setText(text);
-            window_.markDirty();
         }
     }
 
     void setButtonText(const std::string& text) override {
         if (btnAction_) {
             btnAction_->setText(text);
-            window_.markDirty();
         }
     }
 

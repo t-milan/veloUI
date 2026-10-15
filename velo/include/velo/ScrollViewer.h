@@ -50,7 +50,7 @@ public:
 
     // Scrolls to x, y, clamped to the content; scrollTo(0, INT_MAX) goes to the
     // bottom. Before the first layout the clamping waits for it. Returns true if
-    // the offset changed. Call Window::markDirty() afterwards to repaint.
+    // the offset changed.
     bool scrollTo(int x, int y);
     bool scrollBy(int dx, int dy) { return scrollTo(offset_.x + dx, offset_.y + dy); }
 

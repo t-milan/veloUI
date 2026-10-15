@@ -88,12 +88,15 @@ TextBox::~TextBox() {
 }
 
 void TextBox::setText(std::string_view newText) {
-    text_   = singleLine(newText);
-    caret_  = anchor_ = text_.size();
+    std::string text   = singleLine(newText);
+    const bool changed = text != text_ || caret_ != text.size() || anchor_ != text.size();
+    text_  = std::move(text);
+    caret_ = anchor_ = text_.size();
     undo_.clear();
     redo_.clear();
     lastEdit_ = Edit::None;
     scrollToCaret();
+    if (changed) invalidate(false); // The text doesn't size the box
 }
 
 std::string TextBox::selectedText() const {
@@ -106,6 +109,7 @@ void TextBox::select(size_t anchor, size_t caret) {
     lastEdit_ = Edit::None;
     scrollToCaret();
     restartBlink();
+    invalidate(false);
 }
 
 // --- Measuring and layout ---

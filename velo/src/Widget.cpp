@@ -314,6 +314,13 @@ void Widget::render(RenderContext& ctx) {
 void Widget::addChild(std::unique_ptr<Widget> child) {
     child->parent_ = this;
     children.push_back(std::move(child));
+    invalidate();
+}
+
+void Widget::invalidate(bool layout) {
+    Widget* root = this;
+    while (root->parent_) root = root->parent_;
+    if (root->invalidated_) root->invalidated_(layout);
 }
 
 void Widget::setFocused(bool focused) {

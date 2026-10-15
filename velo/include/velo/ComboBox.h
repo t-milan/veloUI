@@ -43,7 +43,6 @@ public:
 
     ComboBox() = default;
 
-    // Call Window::markDirty() after changing the items: they decide the width
     void addItem(std::string text);
     void setItems(std::vector<std::string> items); // Selects nothing
     void clearItems() { setItems({}); }

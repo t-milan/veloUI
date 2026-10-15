@@ -44,6 +44,28 @@ Label::Label(std::string txt, Tone tone) : text(std::move(txt)), tone(tone) {}
 
 Label::Label(std::string txt, SDL_Color fixedColor) : text(std::move(txt)), color(fixedColor), fixed(true) {}
 
+void Label::setText(const std::string& newText) {
+    if (newText == text) return;
+    text = newText;
+    invalidate(); // A new text can change the label's size
+}
+
+void Label::setTone(Tone newTone) {
+    if (!fixed && newTone == tone) return;
+    tone  = newTone;
+    fixed = false;
+    invalidate(false);
+}
+
+void Label::setColor(SDL_Color newColor) {
+    if (fixed && newColor.r == color.r && newColor.g == color.g && newColor.b == color.b && newColor.a == color.a) {
+        return;
+    }
+    color = newColor;
+    fixed = true;
+    invalidate(false);
+}
+
 SDL_Color Label::colorIn(const Theme& theme) const {
     if (fixed) return color;
     return tone == Tone::Secondary ? theme.textSecondary : theme.textPrimary;
@@ -114,6 +136,12 @@ bool ButtonBase::isPointInside(int x, int y) const {
 Button::Button(std::string txt, int w, int h) : text(std::move(txt)) {
     width  = w;
     height = h;
+}
+
+void Button::setText(const std::string& newText) {
+    if (newText == text) return;
+    text = newText;
+    invalidate(); // Sizes the button without an explicit size
 }
 
 SDL_Point Button::measureContent(const LayoutContext& ctx) {

@@ -24,6 +24,12 @@ ToggleButton::ToggleButton(std::string txt) : text(std::move(txt)) {
     hAlign = Align::Start;
 }
 
+void ToggleButton::setText(const std::string& newText) {
+    if (newText == text) return;
+    text = newText;
+    invalidate(); // A new text can change the size
+}
+
 SDL_Point ToggleButton::measureContent(const LayoutContext& ctx) {
     const SDL_Point size = text.empty() ? SDL_Point{0, 0} : measured.measure(ctx, text);
     return {px(kMarkSize) + (text.empty() ? 0 : px(kTextGap) + size.x), std::max(size.y, px(kMinHeight))};
@@ -63,8 +69,14 @@ void ToggleButton::render(RenderContext& ctx) {
 // --- CheckBox ---
 CheckBox::CheckBox(std::string txt) : ToggleButton(std::move(txt)) {}
 
+void CheckBox::setChecked(bool value) {
+    if (value == checked) return;
+    checked = value;
+    invalidate(false);
+}
+
 void CheckBox::click() {
-    checked = !checked;
+    setChecked(!checked);
     if (onChanged) onChanged();
 }
 
@@ -98,10 +110,16 @@ std::vector<RadioButton*> RadioButton::groupMembers() const {
 }
 
 void RadioButton::setChecked(bool value) {
+    bool changed = value != checked;
     if (value) {
-        for (RadioButton* other : groupMembers()) other->checked = false;
+        for (RadioButton* other : groupMembers()) {
+            if (other == this || !other->checked) continue;
+            other->checked = false;
+            changed        = true;
+        }
     }
     checked = value;
+    if (changed) invalidate(false);
 }
 
 void RadioButton::click() {

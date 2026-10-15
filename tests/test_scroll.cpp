@@ -387,7 +387,6 @@ TEST_CASE(scroll_content_out_of_view_takes_no_clicks) {
     int clicks = 0;
     countClicks(window, clicks);
     viewer(window).scrollTo(0, 30); // b0 is at 10..60, its top 30 px hidden above the viewport
-    window.markDirty();
     f.app.processEvents();
 
     click(window, 150, 20); // Over the header, where b0's hidden part is

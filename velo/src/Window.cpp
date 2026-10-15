@@ -89,6 +89,14 @@ Window::Window(Application& app, UIDocument document, Window* parent)
     : app_(app), parent_(parent), doc_(std::move(document)) {
     ctx_.theme = app_.theme_;
 
+    // Widget setters report their changes here, through Widget::invalidate()
+    const auto invalidated = [this](bool layout) {
+        dirty_ = true;
+        if (layout) layoutDirty_ = true;
+    };
+    if (doc_.root) doc_.root->invalidated_ = invalidated;
+    if (doc_.menu) doc_.menu->invalidated_ = invalidated;
+
     const bool customChrome = doc_.customChrome;
     const bool dialog       = parent_ != nullptr;
 
@@ -884,6 +892,7 @@ void Window::paint() {
     if (!dirty_) return;
     if (layoutDirty_) layoutWindow(laidOutSize_.x, laidOutSize_.y);
     leaveHiddenPages(); // Code may have switched tabs
+    if (layoutDirty_) layoutWindow(laidOutSize_.x, laidOutSize_.y); // Moving the focus ended a tab rename
     updateTextInput();  // The text box may have moved (e.g. scrolled), or the focus started or stopped wanting text
     renderFrame();
     dirty_ = false;

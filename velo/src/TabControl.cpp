@@ -62,6 +62,7 @@ void TabControl::select(int index, bool byUser) {
         arrangePages();
         scrollToTab(index);
     }
+    invalidate(false); // Every page is measured already
     if (byUser && onSelectionChanged) onSelectionChanged();
 }
 
@@ -72,6 +73,7 @@ void TabControl::moveTab(int from, int to) {
     endRename(true);
     movePage(std::clamp(from, 0, count - 1), std::clamp(to, 0, count - 1));
     if (laidOut_) scrollToTab(selected_);
+    invalidate(false);
 }
 
 void TabControl::movePage(int from, int to) {
@@ -234,6 +236,7 @@ bool TabControl::startRename(int index) {
     editor_.selectAll();
     setFocusOf(editor_, true);
     placeEditor();
+    invalidate(false);
     return true;
 }
 
@@ -245,11 +248,15 @@ void TabControl::endRename(bool keep) {
 
     TabItem& tab            = item(index);
     const std::string& name = editor_.getText();
-    if (!keep || name.empty() || name == tab.header_) return;
+    if (!keep || name.empty() || name == tab.header_) {
+        invalidate(false); // The box goes
+        return;
+    }
     tab.header_ = name;
     measureHeader(tab);
     placeTabs();
     if (laidOut_) scrollToTab(index);
+    invalidate(); // The control or a vertical strip may grow to fit the header
     if (onTabRenamed) onTabRenamed(index);
 }
 

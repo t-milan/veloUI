@@ -426,7 +426,6 @@ TEST_CASE(tab_order_skips_hidden_pages_and_set_focus_shows_the_page) {
 
     // Switching from code hides the focused widget: the focus moves to the tabs
     tabs.setSelectedIndex(0);
-    window.markDirty();
     f.app.processEvents();
     CHECK(window.focusedWidget() == &tabs);
 }
@@ -465,7 +464,6 @@ TEST_CASE(nested_tab_controls_take_ctrl_tab_innermost_first) {
 
     // A focused widget two hidden levels deep goes to the outer tab control
     outer->setSelectedIndex(1);
-    window.markDirty();
     f.app.processEvents();
     CHECK(window.focusedWidget() == outer);
 }
