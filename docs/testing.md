@@ -1,0 +1,49 @@
+# Testing
+
+```
+ctest --test-dir build --output-on-failure
+```
+
+- `velo_tests` covers:
+  - the markup parser, color/int parsing, document building and `getById`
+    type checks
+  - layout: alignment, margins, both StackPanel orientations, Grid track
+    sizing, spans and placement, using a fake text measurer
+  - scroll viewers: markup, viewport and scroll bar layout, clamping,
+    bringing rects into view; in windows the wheel (also nested and
+    sideways), the scroll bar, scroll keys, scrolling the focus into view,
+    no clicks on content scrolled out of view; nested clipping
+  - button hover/press/click logic and the built-in icon
+  - the title bar: caption buttons, drag area, resize-edge hit testing
+  - the menu bar: markup, shortcut parsing, dropdown layout, mouse and
+    keyboard navigation
+  - windows and dialogs: event routing, modality, closing and quitting,
+    message boxes, sizing to content
+  - keyboard focus: Tab order, click to focus, button keys, default and
+    cancel buttons, key routing with a menu bar
+  - disabled widgets: markup and inheritance; in windows no clicks, focus or
+    Tab, the focus moving on, letting go of a press, Enter and Esc, radio
+    groups, scroll viewers, combo boxes, disabled tabs and tab controls
+  - text boxes: editing, UTF-8, selection, word movement, undo, mouse,
+    scrolling, caret blinking, text input routing, clipboard
+  - check boxes and radio buttons: markup, toggling, radio groups, their Tab
+    order and arrow keys
+  - combo boxes: markup, keys while closed and open, mouse, list placement
+    and scrolling, how the open list takes the input in a window
+  - tab controls: markup, strip and page layout on every side, strip
+    scrolling; in windows selecting with the mouse and keys, Ctrl+Tab from
+    inside a page and nested tab controls, the focus leaving hidden pages,
+    dragging tabs, renaming them
+  - themes: the presets, theme colors from markup, switching themes
+  - scaling: rounding, layout, widget parts and title bar hit testing at
+    150% and 200%; windows opening at a scale factor, rescaling open windows,
+    the scroll position, fonts sized for the scale, `VELO_SCALE`
+
+  It uses synthetic `SDL_Event`s; the window tests run SDL's offscreen
+  "dummy" video driver, so nothing appears on screen.
+- `diagnostics_tests` drives the Presenter through a fake View. It links
+  neither velo nor SDL.
+
+The tests share a tiny harness, `tests/support/check.h`, and
+`tests/support/sdl_events.h` provides an offscreen app fixture and synthetic
+SDL input for the window tests.

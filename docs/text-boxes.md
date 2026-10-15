@@ -1,0 +1,53 @@
+# Text boxes
+
+```xml
+<TextBox id="txtName" placeholder="Your name" />
+<Button id="btnOk" text="Skip" default="true" />
+```
+
+```cpp
+auto* name = window.getById<velo::TextBox>("txtName");
+auto* ok   = window.getById<velo::Button>("btnOk");
+name->onTextChanged = [&] {
+    ok->setText(name->getText().empty() ? "Skip" : "OK");
+};
+name->setText("Ada"); // From code: caret at the end, undo history cleared
+name->selectAll();
+```
+
+A `TextBox` edits one line of UTF-8 text and behaves like a native edit box:
+
+- **Keys**: Left/Right and Home/End move the caret, Ctrl+Left/Right by
+  words, and Shift extends the selection. Backspace and Delete remove a
+  character or the selection, with Ctrl a word. Ctrl+A selects everything;
+  Ctrl+C/X/V (or Ctrl+Ins, Shift+Del, Shift+Ins) copy, cut and paste, and
+  pasting keeps only the first line. Ctrl+Z undoes and Ctrl+Y or
+  Ctrl+Shift+Z redoes; consecutive typing or deleting undoes as one step.
+- **Keys it leaves alone**: Enter, Esc, Tab, Up/Down and Ctrl shortcuts it
+  doesn't use go on to the window, so the default and cancel buttons, Tab
+  and menu shortcuts like Ctrl+S work while typing. The keys it does use,
+  including Ctrl+A/C/X/V/Z/Y, win over menu shortcuts. Characters typed with
+  AltGr work; Left Alt is left to menu access keys.
+- **Mouse**: a click places the caret, Shift+click and dragging select, a
+  double-click selects a word and a triple-click everything. The pointer is
+  an I-beam over the box.
+- Text wider than the box scrolls to keep the caret in view.
+- The caret blinks every 530 ms (Windows' default) for 10 s after the last
+  input, then stays on (as GTK does), so the event loop goes back to sleeping.
+  Only the focused text box of an active window has a caret.
+- `onTextChanged` runs after every change by the user, not after `setText()`.
+  The selection only shows while the box has focus.
+
+While a text box is focused, its window turns on SDL text input, so typed
+characters (including those from input methods) arrive as text rather than
+key presses. Text from a key press that the menu bar used, such as an access
+key, is never typed into the box.
+
+## Limitations
+
+- Text boxes are single-line, with no password mode, read-only mode or
+  length limit.
+- Input method (IME) composition isn't drawn inside the box; only the
+  system's own composition window is positioned at it, which is untested.
+- The caret moves by code point, not by grapheme cluster (an emoji with a
+  modifier takes several presses), and right-to-left text isn't supported.

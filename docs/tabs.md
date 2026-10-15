@@ -1,0 +1,80 @@
+# Tabs
+
+```xml
+<TabControl id="tabs" allowreorder="true" allowrename="true">
+    <TabItem header="General">
+        <StackPanel padding="0" margin="0,12,0,0"> ... </StackPanel>
+    </TabItem>
+    <TabItem id="tabAdvanced" header="Advanced"> ... </TabItem>
+</TabControl>
+<TabControl placement="left" selectedindex="1"> ... </TabControl>
+```
+
+```cpp
+auto* tabs = window.getById<velo::TabControl>("tabs");
+tabs->onSelectionChanged = [&] { std::cout << tabs->selectedTab()->header() << "\n"; };
+tabs->onTabMoved   = [&](int from, int to) { std::cout << from << " -> " << to << "\n"; };
+tabs->onTabRenamed = [&](int index) { std::cout << tabs->tab(index)->header() << "\n"; };
+
+tabs->addTab("Log", std::make_unique<velo::Label>("Nothing yet"));
+tabs->setSelectedIndex(2);  // From code: no callbacks
+tabs->moveTab(2, 0);
+window.getById<velo::TabItem>("tabAdvanced")->setHeader("Expert");
+```
+
+A `TabControl` shows one of its `TabItem`s at a time, picked with a strip of
+tabs. `placement` puts the strip at the `top` (the default) or `bottom`, with
+horizontal tabs as wide as their headers, or on the `left` or `right`, with
+vertical tabs stacked in a strip as wide as the widest header. As on Windows
+11, the selected tab is shaded and marked with an accent bar (on the page's
+side of horizontal tabs, on the outer side of vertical ones), and a line
+separates the strip from the page. The pages get no padding of their own: give
+their content a `margin`.
+
+- **Mouse**: pressing a tab selects it. The wheel scrolls a strip whose tabs
+  don't fit; selecting a tab scrolls it into view.
+- **Keys** while the tab control is focused: Left/Right (Up/Down for vertical
+  tabs) select the previous or next tab, Home/End the first or last.
+  Anywhere inside it, also on a widget in a page: Ctrl+Tab and Ctrl+PgDn select
+  the next tab, Ctrl+Shift+Tab and Ctrl+PgUp the previous one, wrapping around.
+- **Reordering** (`allowreorder="true"`, `allowReorder`): dragging a tab along
+  the strip moves it; the other tabs make room as it passes the middle of each.
+  Esc cancels the drag, as does the focus moving away. Ctrl+Shift+PgUp/PgDn
+  move the selected tab back or forward.
+- **Renaming** (`allowrename="true"`, `allowRename`): double-clicking the
+  selected tab, or F2 while the tab control is focused, edits its header in a
+  text box over the tab, with all the text selected. Enter, or moving the focus
+  away (clicking elsewhere, Tab, switching windows), keeps the new name; Esc
+  keeps the old one, and an empty name is ignored. Keys the box doesn't use
+  end the edit and then work as usual, apart from Up/Down, which do nothing.
+  `startRename(index)` starts it from code once the tab control is focused.
+- **Disabled tabs** (`enabled="false"` on a `TabItem`) are greyed out, can't
+  be pressed or renamed, and the keys above skip them. `setSelectedIndex()`
+  still selects one, showing its page with everything on it disabled.
+- The tab control takes focus from clicks on its tabs, not on its pages, and
+  is a tab stop before the widgets of the shown page. Widgets on hidden pages
+  are laid out with no size, so they take no clicks and Tab skips them. If the
+  focused widget's page is hidden, the tab control gets the focus; focusing a
+  widget on a hidden page with `setFocus()` shows its page.
+- It is as large as its strip plus its largest page, so switching tabs never
+  resizes it.
+- `onSelectionChanged`, `onTabMoved` and `onTabRenamed` run after the user's
+  changes (a drag is reported once, on release), not after
+  `setSelectedIndex()`, `moveTab()` or `setHeader()`. A renamed tab is resized
+  at once, and the window lays out again so a vertical strip can grow to fit
+  it.
+
+Tabs use the menu colors: `menuHighlight` shades the selected and hovered
+tabs, `menuSeparator` draws the line, and a dragged tab is lifted in `menuBg`
+with a `menuBorder`.
+
+## Limitations
+
+- Tabs have no close buttons or icons, and can't be dragged to another tab
+  control or out into a window.
+- A strip whose tabs don't fit scrolls with the wheel and to the selected
+  tab, but has no scroll buttons, and doesn't scroll by itself while a tab is
+  dragged past its end.
+- Vertical tabs show their headers on one line, clipped if too long.
+- A rename box is at least 120 px wide, so it can cover the neighbours of a
+  short tab.

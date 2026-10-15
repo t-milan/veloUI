@@ -1,0 +1,49 @@
+# Benchmarks
+
+```
+cmake -S . -B build -DVELO_BUILD_BENCHMARKS=ON
+cmake --build build --target velo_bench
+build/bin/velo_bench                 # all benchmarks
+build/bin/velo_bench --startup       # startup phases only
+```
+
+`velo_bench` times markup parsing, layout (with fake and real text metrics),
+input dispatch, rendering (Direct3D with and without vsync, and software) and
+the startup phases, including scaling up to 30,000 widgets, and a three-tab
+`TabControl` (building, layout, input, switching tabs, repainting). Run
+`--startup` with different `SDL_RENDER_DRIVER` values to compare renderers.
+
+Reference numbers from a Release build on a modern desktop (Windows 11):
+
+| Operation                                   | Time          |
+| ------------------------------------------- | ------------- |
+| Parse + build the diagnostics demo          | ~7 µs         |
+| Parse + build, per widget                   | ~2 µs         |
+| Layout of the demo (text sizes cached)      | ~55 ns        |
+| Layout, per widget                          | ~35–45 ns     |
+| Mouse motion through the demo tree          | ~10 ns        |
+| Repaint of the demo, cached text, no present | ~5–7 µs      |
+| Repaint after a label text change           | ~60 µs        |
+| Renderer creation (Direct3D 9)              | ~155 ms       |
+
+Idle CPU is 0%, and moving the mouse within a widget doesn't repaint.
+
+Renderer creation dominates startup, so the window is only shown once its
+first frame is ready. The GPU renderer also accounts for most of the memory:
+
+| `<Window renderer=...>`   | Renderer creation | Private memory | Repaint, 440x262 | Repaint, 2560x1392 |
+| ------------------------- | ----------------- | -------------- | ---------------- | ------------------ |
+| `hardware` (Direct3D 9)   | ~155 ms           | ~37 MB         | ~0.18 ms         | ~0.21 ms           |
+| `software`                | ~0.2 ms           | ~4.3 MB        | ~0.17 ms         | ~4.1 ms            |
+
+On Windows, `hardware` uses SDL's Direct3D 9 renderer. SDL's own default,
+Direct3D 11 (`SDL_RENDER_DRIVER=direct3d11`), takes about as long to create
+but needs ~57 MB. Elsewhere, and if Direct3D 9 is unavailable, `hardware`
+uses SDL's default GPU renderer. Private memory is that of the idle
+diagnostics demo. Repaint is the median time to clear, draw the demo and title
+bar, and present a visible window without vsync.
+
+`software` is the default: it suits the small tool windows VeloUI is made for,
+especially on old hardware with little memory or slow GPU drivers.
+`hardware` scales better to large or maximized windows, where a software
+repaint takes a few milliseconds.

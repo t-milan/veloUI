@@ -1,0 +1,90 @@
+# Markup reference
+
+```xml
+<Window title="VeloUI - Diagnostics" width="440" height="230">
+    <StackPanel id="root" padding="28" spacing="16">
+        <Label id="lblTitle" text="System Telemetry" />
+        <Label id="lblStatus" text="Status: Idle" color="secondary" />
+        <Button id="btnAction" text="Run Diagnostic" width="165" height="40" />
+    </StackPanel>
+</Window>
+```
+
+The root must be a `Window` with a single content child, which fills the
+window's content area (unless it has its own alignment). It may also contain
+one `Menu` (see [Menus](menus.md)), before or after the content.
+
+| Element      | Attributes (default)                                          |
+| ------------ | ------------------------------------------------------------- |
+| `Window`     | `title` ("VeloUI Application"), `width` (420), `height` (250), `bg` (the theme's `windowBg`), `chrome` (`custom`), `resizable` (`true`), `icon` (built-in), `renderer` (`software`) |
+| `StackPanel` | `orientation` (`vertical` or `horizontal`), `padding` (24), `spacing` (14) |
+| `Grid`       | `rows` (`*`), `columns` (`*`), `padding` (0), `spacing` (0), `rowspacing`, `columnspacing` (both default to `spacing`) |
+| `ScrollViewer` | `vscroll` (`auto`), `hscroll` (`disabled`): `auto`, `visible`, `hidden` or `disabled`; contains the content |
+| `Label`      | `text`, `color` (`primary`, `secondary` or `#RRGGBB`). Sizes to its text, at least 26 px tall. |
+| `Button`     | `text`, `width` (150), `height` (38), `default` (`false`), `cancel` (`false`) |
+| `TextBox`    | `text`, `placeholder`. 160 px wide unless stretched or given a `width`; at least 32 px tall. |
+| `CheckBox`   | `text`, `checked` (`false`). Left-aligned by default; at least 32 px tall. |
+| `RadioButton` | `text`, `checked` (`false`), `group` (none: the radio buttons of the same parent) |
+| `ComboBox`   | `placeholder`, `selectedindex` (-1: none); contains `Item`s. As wide as its widest item; at least 32 px tall. |
+| `Item`       | `text`: an entry of a `ComboBox`                             |
+| `TabControl` | `placement` (`top`, `bottom`, `left` or `right`), `selectedindex` (0), `allowreorder` (`false`), `allowrename` (`false`); contains `TabItem`s |
+| `TabItem`    | `header`; contains the page's content                         |
+| `Menu`       | Menu bar; contains top-level `MenuItem`s                      |
+| `MenuItem`   | `header`, `shortcut`, `enabled` (`true`), `checkable` (`false`), `checked` (`false`) |
+| `Separator`  | Line between items of a dropdown                              |
+
+Every widget element (all but `Window`, `Menu`, `MenuItem`, `Separator` and
+`Item`) also accepts:
+
+| Attribute            | Meaning                                                |
+| -------------------- | ------------------------------------------------------ |
+| `id`                 | Registers the widget for lookup with `getById<T>()`    |
+| `width`, `height`    | Explicit size in (logical) pixels; `auto` sizes to content |
+| `minwidth`, `minheight` | Lower bound for the size, explicit or content       |
+| `margin`             | Space around the widget: `8`, `8,4` (left and right, top and bottom) or `8,4,8,0` (left, top, right, bottom) |
+| `halign`             | `left`, `center` (or `centre`), `right`, `stretch` (default) |
+| `valign`             | `top`, `center` (or `centre`), `bottom`, `stretch` (default) |
+| `row`, `column`      | Cell inside a `Grid` parent (0-based, default 0)       |
+| `rowspan`, `columnspan` | Number of grid rows/columns to cover (default 1)    |
+| `tabstop`            | `false` leaves a focusable widget out of the Tab order |
+| `enabled`            | `false` disables the widget and everything inside it (see [Disabled widgets](disabled-widgets.md)) |
+
+Enum values such as `orientation`, `halign` and `auto` are case-insensitive.
+
+`width` and `height` are the content size: with custom chrome the window is
+32 px taller to fit the title bar. `auto` sizes the window to its content,
+but never narrower than the title bar and menu bar need. `resizable="false"`
+gives a fixed-size window without a maximize button. `chrome="system"` uses the operating
+system's title bar instead. `icon` takes a path to a `.bmp` file, used for the
+title bar, taskbar and Alt+Tab; without it VeloUI draws a default icon.
+`renderer="hardware"` uses the GPU instead of SDL's CPU renderer (see
+[Benchmarks](benchmarks.md) for when that's the better choice).
+
+Colors must be `#RRGGBB`. Leave them out where you can: a `Label`'s
+`primary` and `secondary` colors and the window background come from the
+theme, so they work in both light and dark mode.
+
+Attribute values must be in double quotes and are taken as written:
+character entities (`&amp;` etc.) are not supported. Comments
+(`<!-- ... -->`) may go anywhere between elements; text between tags is
+not supported.
+
+Mistakes in markup are errors: `UIFactory::loadFromMarkup()`, and so
+`createWindow()` and `openDialog()`, throw `velo::MarkupError` for malformed
+markup (an unclosed or mismatched tag, an unquoted value), an unknown element
+or attribute, an element in the wrong place (a `TabItem` outside a
+`TabControl`, children of a `Button`) or an `id` used twice. Its `what()` gives
+the place, counting lines from the start of the markup string:
+
+```
+line 4, column 13: unknown attribute 'minWidth' on <Label> (attribute names are lowercase: 'minwidth')
+```
+
+Attribute names and element names are case-sensitive. Attribute *values*
+that don't parse (`width="wide"`, `halign="middle"`) are not errors yet: they
+keep the default.
+
+## Limitations
+
+- Attribute values that don't parse keep their default instead of being
+  reported as errors.

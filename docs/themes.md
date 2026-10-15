@@ -1,0 +1,46 @@
+# Themes
+
+By default an application follows the OS: `Theme::dark()` while Windows is in
+dark mode, `Theme::light()` otherwise (also when the OS doesn't say), and it
+switches open windows over when the user changes the setting. Both follow
+Windows 11: grey buttons with 4 px corners, and the default button filled with
+the accent color.
+
+```cpp
+velo::Application app(nullptr, velo::Theme::nord()); // A fixed theme instead
+app.setTheme(velo::Theme::classic());               // Restyles every open window
+app.followSystemTheme();                              // Back to following dark mode
+```
+
+| Theme              | Look                                                        |
+| ------------------ | ----------------------------------------------------------- |
+| `Theme::light()`   | Windows 11 light; also what `Theme{}` is                    |
+| `Theme::dark()`    | Windows 11 dark, with a light-blue accent and black text on it |
+| `Theme::classic()` | VeloUI's original look: zinc greys, blue buttons, square corners |
+| `Theme::nord()`    | Slate greys with a frost-blue accent and 6 px corners       |
+
+For your own theme, start from one of these and change its fields, e.g.
+`accentNormal`, `windowBg` or `cornerRadius` (a radius above half a widget's
+height makes pills). Combo boxes use the text box colors (`input...`) and
+their lists, like tabs, the menu colors (`menu...`); unchecked check boxes and radio
+buttons use `toggleBg`, `toggleBgHover`, `toggleBgPressed` and `toggleBorder`.
+Disabled widgets draw their text in `textDisabled`, and buttons, text boxes,
+combo boxes and unchecked marks in `controlDisabled` with a `borderDisabled`;
+the default button and checked marks are filled with `accentDisabled` and
+marked in `accentTextDisabled`. `isDark` asks Windows for a matching window frame: the
+border of custom-chrome windows and the title bar with `chrome="system"`.
+The built-in window icon is drawn in `accentNormal`.
+
+Widgets look colors up in the theme when they draw, so nothing needs rebuilding
+when it changes. Colors fixed in markup (`bg`, a `Label`'s `#RRGGBB`) stay as
+they are in every theme. From code, `Label::setTone()` picks the theme's
+primary or secondary text color and `Label::setColor()` fixes one.
+
+A theme is about 200 bytes. Rounded corners are drawn from one small
+antialiased disc texture per radius and renderer, made on first use: a rounded
+rectangle is three rectangle fills and four corner blits, a few microseconds
+per frame for a typical window.
+
+## Limitations
+
+- All windows of an application share one theme.

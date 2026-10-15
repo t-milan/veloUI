@@ -1,0 +1,54 @@
+# VeloUI documentation
+
+Start with the [README](../README.md) for building VeloUI and a first program.
+
+## Guides
+
+- [Markup reference](markup.md): elements, attributes and markup errors
+- [Layout](layout.md): the two layout passes, `StackPanel`, `Grid` and margins
+- [Scrolling](scrolling.md): `ScrollViewer`, scroll bars, the wheel and keys
+- [Menus](menus.md): the menu bar, access keys and shortcuts
+- [Windows and dialogs](windows-and-dialogs.md): several windows, modal
+  dialogs, message boxes and closing
+- [Keyboard focus](keyboard-focus.md): Tab order, default and cancel buttons,
+  key routing and focus in custom widgets
+- [Disabled widgets](disabled-widgets.md)
+- [Text boxes](text-boxes.md)
+- [Check boxes, radio buttons and combo boxes](choices.md)
+- [Tabs](tabs.md): `TabControl`, reordering and renaming tabs
+- [Themes](themes.md): the built-in themes and making your own
+- [High DPI](high-dpi.md): scaling, logical pixels and `VELO_SCALE`
+- [Window chrome](window-chrome.md): the custom title bar
+- [Benchmarks](benchmarks.md): `velo_bench` and reference numbers
+- [Testing](testing.md): what the tests cover
+
+Most guides end with what isn't supported yet in their area.
+
+## Headers
+
+```
+velo/include/velo/
+  Application.h          SDL lifetime, fonts and the event loop; creates windows
+  ComboBox.h             drop-down list
+  Document.h             UIDocument and UIFactory (markup -> widget tree)
+  Grid.h                 Grid panel and GridLength track sizes
+  Icon.h                 built-in procedurally drawn app icon
+  Markup.h               XAML-lite parser
+  Menu.h                 MenuBar, MenuItem and keyboard Shortcut parsing
+  MessageBox.h           showMessageBox(): modal message box with buttons
+  ScrollViewer.h         scrolling container with scroll bars
+  TabControl.h           TabControl and TabItem: pages behind horizontal or vertical tabs
+  TextBox.h              single-line text entry
+  Theme.h                themes (light, dark, classic, nord, system), parseHexColor, parseInt
+  TitleBar.h             custom title bar, caption buttons, window hit testing
+  ToggleButton.h         CheckBox and RadioButton
+  Widget.h               Widget base class, two-pass layout and margins, scaling (scaled(), px()),
+                         focus/text input/tick/popup hooks, drawing helpers (incl. rounded
+                         rectangles, glyphs and ClipScope),
+                         CachedText
+  Widgets.h              StackPanel, Label, ButtonBase, Button
+  Window.h               a window or dialog: getById<T>(), markDirty(), openDialog(), close(), focus, theme()
+velo/src/
+  PlatformChrome.cpp     Windows-specific window fixes: borderless maximize, corners, dark frame
+  Theme.cpp              the built-in themes and Theme::system()
+```
