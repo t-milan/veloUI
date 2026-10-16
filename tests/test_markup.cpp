@@ -155,10 +155,16 @@ TEST_CASE(parse_hex_color) {
     CHECK_EQ(int(velo::parseHexColor("18181B", fallback).a), 4);   // no '#'
     CHECK_EQ(int(velo::parseHexColor("#FFF", fallback).a), 4);     // short form unsupported
     CHECK_EQ(int(velo::parseHexColor("", fallback).a), 4);
+    CHECK_EQ(int(velo::parseHexColor("#18181G", fallback).a), 4);  // not a hex digit
+    CHECK_EQ(int(velo::parseHexColor("#-1-1-1", fallback).a), 4);
+    CHECK_EQ(int(velo::parseHexColor("#abcdef", fallback).b), 0xEF); // lowercase is fine
 }
 
 TEST_CASE(parse_int_with_fallback) {
     CHECK_EQ(velo::parseInt("165"), 165);
+    CHECK_EQ(velo::parseInt("-3"), -3);
     CHECK_EQ(velo::parseInt("", 24), 24);
     CHECK_EQ(velo::parseInt("abc", 7), 7);
+    CHECK_EQ(velo::parseInt("12px", 7), 7); // The whole value must be a number
+    CHECK_EQ(velo::parseInt(" 12", 7), 7);
 }

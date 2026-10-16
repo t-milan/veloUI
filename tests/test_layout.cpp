@@ -182,9 +182,12 @@ TEST_CASE(centered_button_row_inside_vertical_stack) {
 // --- Grid ---
 
 TEST_CASE(parse_grid_lengths) {
-    auto tracks = velo::parseGridLengths(" auto, 120 ,*, 2*, 1.5*, junk ");
-    CHECK_EQ(tracks.size(), size_t{6});
-    if (tracks.size() != 6) return;
+    auto parsed = velo::parseGridLengths(" auto, 120 ,*, 2*, 1.5* ");
+    CHECK(parsed.has_value());
+    if (!parsed) return;
+    const auto& tracks = *parsed;
+    CHECK_EQ(tracks.size(), size_t{5});
+    if (tracks.size() != 5) return;
     CHECK(tracks[0].unit == GridLength::Unit::Auto);
     CHECK(tracks[1].unit == GridLength::Unit::Pixel);
     CHECK_EQ(tracks[1].value, 120.0f);
@@ -192,10 +195,14 @@ TEST_CASE(parse_grid_lengths) {
     CHECK_EQ(tracks[2].value, 1.0f);
     CHECK_EQ(tracks[3].value, 2.0f);
     CHECK_EQ(tracks[4].value, 1.5f);
-    CHECK(tracks[5].unit == GridLength::Unit::Star); // Unparseable -> *
 
-    CHECK(velo::parseGridLengths("").empty());
-    CHECK(velo::parseGridLengths("AUTO")[0].unit == GridLength::Unit::Auto);
+    CHECK(velo::parseGridLengths("")->empty());
+    CHECK(velo::parseGridLengths("AUTO")->at(0).unit == GridLength::Unit::Auto);
+
+    // Any entry that doesn't parse, or is negative, fails the whole list
+    for (const char* bad : {"auto, junk", "*,,*", "-10", "-2*", "2**", "12px", "nan", "inf*"}) {
+        CHECK(!velo::parseGridLengths(bad).has_value());
+    }
 }
 
 TEST_CASE(grid_resolves_fixed_auto_and_weighted_star_columns) {
@@ -268,8 +275,9 @@ TEST_CASE(grid_spanning_child_grows_last_auto_track) {
 TEST_CASE(grid_clamps_out_of_range_cells) {
     auto doc = load(R"(
         <Window><Grid columns="50,50" rows="50,50">
-            <Label id="a" text="a" row="5" column="-1" />
+            <Label id="a" text="a" row="5" />
         </Grid></Window>)");
+    doc.getById<Label>("a")->cell.column = -1; // Markup can't give a negative cell, code can
     layout(doc, 100, 100);
     CHECK_EQ(rectOf(doc, "a"), std::string("0,50 50x50"));
 }

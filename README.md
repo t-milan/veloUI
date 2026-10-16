@@ -240,8 +240,6 @@ The [docs](docs/README.md) cover each part of the library in depth:
 - One font at a fixed 16 px size (scaled with the window).
 - Public widget fields (`width`, `margin`, `placeholder`...) don't update a
   shown window when changed; call `Window::markDirty()` afterwards.
-- Attribute values that don't parse keep their default instead of being
-  reported as errors.
 - Only Windows has been tested: the build, custom chrome (on Windows 11) and
   high DPI.
 

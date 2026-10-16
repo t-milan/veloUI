@@ -2,6 +2,7 @@
 
 #include "velo/Widget.h"
 
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -22,9 +23,10 @@ struct GridLength {
     static GridLength star(float weight = 1.0f) { return {Unit::Star, weight}; }
 };
 
-// Parses a comma-separated track list such as "auto, 120, *, 2*". Unparseable
-// entries become "*".
-std::vector<GridLength> parseGridLengths(std::string_view spec);
+// Parses a comma-separated track list such as "auto, 120, *, 2*" (an empty or
+// blank spec gives no tracks). Returns nullopt if any entry doesn't parse or
+// is negative.
+std::optional<std::vector<GridLength>> parseGridLengths(std::string_view spec);
 
 // --- Grid Widget ---
 // Children pick their cell with Widget::cell (row, column, spans) and are

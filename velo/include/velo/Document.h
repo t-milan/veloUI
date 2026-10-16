@@ -50,8 +50,8 @@ public:
     // from the theme of the window that shows the document, when drawing.
     // Throws MarkupError for malformed markup, an unknown element or
     // attribute, an element where it can't go (a <TabItem> outside a
-    // <TabControl>, children of a <Label>) or an id used twice. Attribute
-    // values that don't parse keep their defaults.
+    // <TabControl>, children of a <Label>), an id used twice, or an attribute
+    // value that doesn't parse or is out of range (width="wide", rowspan="0").
     static UIDocument loadFromMarkup(std::string_view markup);
 
 private:

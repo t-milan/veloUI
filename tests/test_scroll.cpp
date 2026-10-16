@@ -131,17 +131,13 @@ TEST_CASE(margin_values_one_two_or_four) {
             <Label id="all" margin="6" />
             <Label id="pair" margin=" 8 , 4 " />
             <Label id="four" margin="1,2,3,4" />
-            <Label id="three" margin="1,2,3" />
-            <Label id="five" margin="1,2,3,4,5" />
-            <Label id="text" margin="wide" />
+            <Label id="negative" margin="-4,0" />
             <Label id="none" />
         </StackPanel></Window>)");
     CHECK_EQ(marginOf(doc, "all"), std::string("6,6,6,6"));
     CHECK_EQ(marginOf(doc, "pair"), std::string("8,4,8,4"));
     CHECK_EQ(marginOf(doc, "four"), std::string("1,2,3,4"));
-    CHECK_EQ(marginOf(doc, "three"), std::string("0,0,0,0"));
-    CHECK_EQ(marginOf(doc, "five"), std::string("0,0,0,0"));
-    CHECK_EQ(marginOf(doc, "text"), std::string("0,0,0,0"));
+    CHECK_EQ(marginOf(doc, "negative"), std::string("-4,0,-4,0"));
     CHECK_EQ(marginOf(doc, "none"), std::string("0,0,0,0"));
 }
 
@@ -190,7 +186,6 @@ TEST_CASE(scroll_viewer_markup) {
             <ScrollViewer id="plain" />
             <ScrollViewer id="set" vscroll="Disabled" hscroll="VISIBLE" />
             <ScrollViewer id="hidden" vscroll="hidden" hscroll="auto" />
-            <ScrollViewer id="bad" vscroll="sometimes" />
         </StackPanel></Window>)");
     using Bar  = ScrollViewer::ScrollBar;
     auto* plain = doc.getById<ScrollViewer>("plain");
@@ -199,7 +194,6 @@ TEST_CASE(scroll_viewer_markup) {
     CHECK(set->vertical == Bar::Disabled && set->horizontal == Bar::Visible);
     auto* hidden = doc.getById<ScrollViewer>("hidden");
     CHECK(hidden->vertical == Bar::Hidden && hidden->horizontal == Bar::Auto);
-    CHECK(doc.getById<ScrollViewer>("bad")->vertical == Bar::Auto);
 }
 
 TEST_CASE(scroll_viewer_shows_a_bar_and_scrolls_the_content) {

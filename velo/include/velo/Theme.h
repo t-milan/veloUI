@@ -90,20 +90,25 @@ struct Theme {
     static Theme system();
 };
 
+// "#RRGGBB" (hex digits in either case); anything else returns fallback
 inline SDL_Color parseHexColor(std::string_view hex, SDL_Color fallback) {
     if (hex.size() != 7 || hex[0] != '#') return fallback;
-    auto hexByte = [](std::string_view s) -> Uint8 {
-        unsigned int val = 0;
-        std::from_chars(s.data(), s.data() + s.size(), val, 16);
-        return static_cast<Uint8>(val);
-    };
-    return {hexByte(hex.substr(1, 2)), hexByte(hex.substr(3, 2)), hexByte(hex.substr(5, 2)), 255};
+    Uint8 bytes[3];
+    for (int i = 0; i < 3; ++i) {
+        const char* first = hex.data() + 1 + 2 * i;
+        unsigned int val  = 0;
+        const auto [end, error] = std::from_chars(first, first + 2, val, 16);
+        if (error != std::errc() || end != first + 2) return fallback;
+        bytes[i] = static_cast<Uint8>(val);
+    }
+    return {bytes[0], bytes[1], bytes[2], 255};
 }
 
+// A whole number such as "-12"; anything else, "12px" included, returns fallback
 inline int parseInt(std::string_view s, int fallback = 0) {
-    int val = fallback;
-    if (!s.empty()) std::from_chars(s.data(), s.data() + s.size(), val);
-    return val;
+    int val = 0;
+    const auto [end, error] = std::from_chars(s.data(), s.data() + s.size(), val);
+    return s.empty() || error != std::errc() || end != s.data() + s.size() ? fallback : val;
 }
 
 } // namespace velo

@@ -11,78 +11,60 @@
 #include <algorithm>
 #include <cctype>
 #include <charconv>
+#include <climits>
 #include <initializer_list>
 #include <iterator>
+#include <optional>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace velo {
 
 namespace {
 
-std::string toLower(std::string s) {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+std::string toLower(std::string_view s) {
+    std::string out(s);
+    std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return out;
+}
+
+std::string_view trim(std::string_view s) {
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) s.remove_prefix(1);
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.remove_suffix(1);
     return s;
 }
 
-// "auto" means size to content (0); missing or unparseable keeps fallback
-int parseSize(const std::string& value, int fallback) {
-    return toLower(value) == "auto" ? 0 : parseInt(value, fallback);
-}
-
-// left/top/start, center/centre, right/bottom/end, stretch (case-insensitive)
-Align parseAlign(const std::string& value, Align fallback) {
-    const std::string v = toLower(value);
-    if (v == "left" || v == "top" || v == "start") return Align::Start;
-    if (v == "center" || v == "centre") return Align::Center;
-    if (v == "right" || v == "bottom" || v == "end") return Align::End;
-    if (v == "stretch") return Align::Stretch;
-    return fallback;
+// A whole number, with optional whitespace around it
+std::optional<int> toInt(std::string_view s) {
+    s = trim(s);
+    int value = 0;
+    const auto [end, error] = std::from_chars(s.data(), s.data() + s.size(), value);
+    if (s.empty() || error != std::errc() || end != s.data() + s.size()) return std::nullopt;
+    return value;
 }
 
 // "8" on every side, "8,4" left and right, top and bottom, or "1,2,3,4" left,
-// top, right, bottom; anything else keeps fallback
-Thickness parseThickness(const std::string& value, Thickness fallback) {
+// top, right, bottom
+std::optional<Thickness> toThickness(std::string_view value) {
     int parts[4];
-    int count = 0;
+    int count  = 0;
     size_t pos = 0;
-    while (count < 4) {
+    for (;;) {
         const size_t comma = value.find(',', pos);
-        std::string part   = value.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
-        part.erase(0, part.find_first_not_of(" \t"));
-        part.erase(part.find_last_not_of(" \t") + 1);
-        int number = 0;
-        const auto [end, error] = std::from_chars(part.data(), part.data() + part.size(), number);
-        if (part.empty() || error != std::errc() || end != part.data() + part.size()) return fallback;
-        parts[count++] = number;
-        if (comma == std::string::npos) break;
+        if (count == 4) return std::nullopt; // A fifth value
+        const auto number = toInt(value.substr(pos, comma == std::string_view::npos ? comma : comma - pos));
+        if (!number) return std::nullopt;
+        parts[count++] = *number;
+        if (comma == std::string_view::npos) break;
         pos = comma + 1;
-        if (count == 4) return fallback; // A fifth value
     }
     switch (count) {
-    case 1:  return {parts[0], parts[0], parts[0], parts[0]};
-    case 2:  return {parts[0], parts[1], parts[0], parts[1]};
-    case 4:  return {parts[0], parts[1], parts[2], parts[3]};
-    default: return fallback;
+    case 1:  return Thickness{parts[0], parts[0], parts[0], parts[0]};
+    case 2:  return Thickness{parts[0], parts[1], parts[0], parts[1]};
+    case 4:  return Thickness{parts[0], parts[1], parts[2], parts[3]};
+    default: return std::nullopt;
     }
-}
-
-// auto, visible, hidden or disabled (case-insensitive)
-ScrollViewer::ScrollBar parseScrollBar(const std::string& value, ScrollViewer::ScrollBar fallback) {
-    const std::string v = toLower(value);
-    if (v == "auto") return ScrollViewer::ScrollBar::Auto;
-    if (v == "visible") return ScrollViewer::ScrollBar::Visible;
-    if (v == "hidden") return ScrollViewer::ScrollBar::Hidden;
-    if (v == "disabled") return ScrollViewer::ScrollBar::Disabled;
-    return fallback;
-}
-
-// "true"/"false" (case-insensitive); anything else keeps fallback
-bool parseBool(const std::string& value, bool fallback) {
-    const std::string v = toLower(value);
-    if (v == "true") return true;
-    if (v == "false") return false;
-    return fallback;
 }
 
 [[noreturn]] void fail(const MarkupNode& node, const std::string& message) {
@@ -90,6 +72,123 @@ bool parseBool(const std::string& value, bool fallback) {
 }
 
 std::string element(const MarkupNode& node) { return "<" + node.tag + ">"; }
+
+// Reads the attribute values of one element. A missing attribute gives the
+// default; a value that doesn't parse, or is out of range, throws a
+// MarkupError at the element. Keywords are case-insensitive, and whitespace
+// around numbers and keywords is ignored.
+class Attributes {
+public:
+    explicit Attributes(const MarkupNode& node) : node_(node) {}
+
+    bool has(const char* name) const { return node_.attributes.count(name) != 0; }
+
+    std::string text(const char* name, const std::string& def = "") const { return node_.attr(name, def); }
+
+    bool flag(const char* name, bool def) const {
+        return keyword(name, def, {{"true", true}, {"false", false}}, "'true' or 'false'");
+    }
+
+    // A whole number from min to max
+    int number(const char* name, int def, int min = INT_MIN, int max = INT_MAX) const {
+        const std::string* value = find(name);
+        if (!value) return def;
+        if (const auto n = toInt(*value); n && *n >= min && *n <= max) return *n;
+        invalid(name, *value, wholeNumber(min, max));
+    }
+
+    // Pixels (0 or more), or "auto" for 0: sized to the content
+    int size(const char* name, int def) const {
+        const std::string* value = find(name);
+        if (!value) return def;
+        if (toLower(trim(*value)) == "auto") return 0;
+        if (const auto n = toInt(*value); n && *n >= 0) return *n;
+        invalid(name, *value, "a whole number, 0 or more, or 'auto'");
+    }
+
+    Thickness thickness(const char* name, Thickness def) const {
+        const std::string* value = find(name);
+        if (!value) return def;
+        if (const auto parsed = toThickness(*value)) return *parsed;
+        invalid(name, *value, "one, two or four whole numbers separated by commas, such as '8', '8,4' or '8,4,8,0'");
+    }
+
+    std::optional<SDL_Color> color(const char* name) const {
+        const std::string* value = find(name);
+        if (!value) return std::nullopt;
+        if (const auto parsed = toColor(*value)) return parsed;
+        invalid(name, *value, "a color as #RRGGBB");
+    }
+
+    std::vector<GridLength> tracks(const char* name) const {
+        const std::string* value = find(name);
+        if (!value) return {};
+        if (auto parsed = parseGridLengths(*value)) return std::move(*parsed);
+        invalid(name, *value, "a comma-separated list of 'auto', pixels such as '120' and weights such as '*' or '2*'");
+    }
+
+    // One of options (lowercase), the first of each pair; expected lists them
+    // for the error message, leaving out aliases
+    template <typename T>
+    T keyword(const char* name, T def, std::initializer_list<std::pair<std::string_view, T>> options,
+              const char* expected) const {
+        const std::string* value = find(name);
+        if (!value) return def;
+        const std::string lower = toLower(trim(*value));
+        for (const auto& [option, result] : options) {
+            if (option == lower) return result;
+        }
+        invalid(name, *value, expected);
+    }
+
+    [[noreturn]] void invalid(const char* name, const std::string& value, const std::string& expected) const {
+        fail(node_, "invalid " + std::string(name) + "=\"" + value + "\" on " + element(node_) + ": expected " + expected);
+    }
+
+    static std::optional<SDL_Color> toColor(std::string_view value) {
+        const SDL_Color unset  = {0, 0, 0, 0};
+        const SDL_Color parsed = parseHexColor(trim(value), unset);
+        if (!parsed.a) return std::nullopt;
+        return parsed;
+    }
+
+private:
+    const std::string* find(const char* name) const {
+        auto it = node_.attributes.find(name);
+        return it != node_.attributes.end() ? &it->second : nullptr;
+    }
+
+    static std::string wholeNumber(int min, int max) {
+        if (min == max) return std::to_string(min);
+        if (max != INT_MAX) return "a whole number from " + std::to_string(min) + " to " + std::to_string(max);
+        if (min != INT_MIN) return "a whole number, " + std::to_string(min) + " or more";
+        return "a whole number";
+    }
+
+    const MarkupNode& node_;
+};
+
+Align horizontalAlign(const Attributes& attrs, Align def) {
+    return attrs.keyword("halign", def,
+                         {{"left", Align::Start}, {"center", Align::Center}, {"centre", Align::Center},
+                          {"right", Align::End}, {"stretch", Align::Stretch}},
+                         "'left', 'center', 'right' or 'stretch'");
+}
+
+Align verticalAlign(const Attributes& attrs, Align def) {
+    return attrs.keyword("valign", def,
+                         {{"top", Align::Start}, {"center", Align::Center}, {"centre", Align::Center},
+                          {"bottom", Align::End}, {"stretch", Align::Stretch}},
+                         "'top', 'center', 'bottom' or 'stretch'");
+}
+
+ScrollViewer::ScrollBar scrollBar(const Attributes& attrs, const char* name, ScrollViewer::ScrollBar def) {
+    using ScrollBar = ScrollViewer::ScrollBar;
+    return attrs.keyword(name, def,
+                         {{"auto", ScrollBar::Auto}, {"visible", ScrollBar::Visible}, {"hidden", ScrollBar::Hidden},
+                          {"disabled", ScrollBar::Disabled}},
+                         "'auto', 'visible', 'hidden' or 'disabled'");
+}
 
 // Attributes every widget element supports: see registerId() and applyCommonAttributes()
 constexpr std::string_view kCommonAttributes[] = {
@@ -133,20 +232,21 @@ void registerId(Widget& widget, const MarkupNode& node, UIDocument& doc) {
 
 // Attributes every element supports: size, margin, alignment, grid cell, tab stop and enabled
 void applyCommonAttributes(Widget& widget, const MarkupNode& node) {
-    widget.setEnabled(parseBool(node.attr("enabled"), widget.isEnabled()));
-    widget.tabStop   = parseBool(node.attr("tabstop"), widget.tabStop);
-    widget.width     = parseSize(node.attr("width"), widget.width);
-    widget.height    = parseSize(node.attr("height"), widget.height);
-    widget.minWidth  = parseInt(node.attr("minwidth"), widget.minWidth);
-    widget.minHeight = parseInt(node.attr("minheight"), widget.minHeight);
-    widget.margin    = parseThickness(node.attr("margin"), widget.margin);
-    widget.hAlign = parseAlign(node.attr("halign"), widget.hAlign);
-    widget.vAlign = parseAlign(node.attr("valign"), widget.vAlign);
+    const Attributes attrs(node);
+    widget.setEnabled(attrs.flag("enabled", widget.isEnabled()));
+    widget.tabStop   = attrs.flag("tabstop", widget.tabStop);
+    widget.width     = attrs.size("width", widget.width);
+    widget.height    = attrs.size("height", widget.height);
+    widget.minWidth  = attrs.number("minwidth", widget.minWidth, 0);
+    widget.minHeight = attrs.number("minheight", widget.minHeight, 0);
+    widget.margin    = attrs.thickness("margin", widget.margin);
+    widget.hAlign    = horizontalAlign(attrs, widget.hAlign);
+    widget.vAlign    = verticalAlign(attrs, widget.vAlign);
 
-    widget.cell.row        = parseInt(node.attr("row"), 0);
-    widget.cell.column     = parseInt(node.attr("column"), 0);
-    widget.cell.rowSpan    = parseInt(node.attr("rowspan"), 1);
-    widget.cell.columnSpan = parseInt(node.attr("columnspan"), 1);
+    widget.cell.row        = attrs.number("row", 0, 0);
+    widget.cell.column     = attrs.number("column", 0, 0);
+    widget.cell.rowSpan    = attrs.number("rowspan", 1, 1);
+    widget.cell.columnSpan = attrs.number("columnspan", 1, 1);
 }
 
 } // namespace
@@ -157,19 +257,17 @@ UIDocument UIFactory::loadFromMarkup(std::string_view markup) {
     if (rootNode.tag != "Window") fail(rootNode, "the root element must be <Window>, found " + element(rootNode));
     checkAttributes(rootNode, {"title", "width", "height", "bg", "chrome", "resizable", "icon", "renderer"}, false);
 
-    doc.title   = rootNode.attr("title", doc.title);
-    doc.width   = parseSize(rootNode.attr("width"), doc.width);
-    doc.height  = parseSize(rootNode.attr("height"), doc.height);
-    const SDL_Color unset = {0, 0, 0, 0};
-    const SDL_Color bg    = parseHexColor(rootNode.attr("bg"), unset);
-    if (bg.a) doc.bgColor = bg;
-    doc.customChrome = rootNode.attr("chrome", "custom") != "system";
-    doc.resizable    = parseBool(rootNode.attr("resizable"), true);
-    doc.iconPath     = rootNode.attr("icon");
-    const std::string renderer = toLower(rootNode.attr("renderer"));
-    doc.renderer = renderer == "hardware"   ? RenderBackend::Hardware
-                   : renderer == "software" ? RenderBackend::Software
-                                            : RenderBackend::Default;
+    const Attributes attrs(rootNode);
+    doc.title        = attrs.text("title", doc.title);
+    doc.width        = attrs.size("width", doc.width);
+    doc.height       = attrs.size("height", doc.height);
+    doc.bgColor      = attrs.color("bg");
+    doc.customChrome = attrs.keyword("chrome", true, {{"custom", true}, {"system", false}}, "'custom' or 'system'");
+    doc.resizable    = attrs.flag("resizable", true);
+    doc.iconPath     = attrs.text("icon");
+    doc.renderer     = attrs.keyword("renderer", RenderBackend::Default,
+                                     {{"software", RenderBackend::Software}, {"hardware", RenderBackend::Hardware}},
+                                     "'software' or 'hardware'");
 
     // An optional <Menu> plus one content element, in either order
     for (const auto& child : rootNode.children) {
@@ -189,107 +287,110 @@ UIDocument UIFactory::loadFromMarkup(std::string_view markup) {
 
 std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocument& doc) {
     std::unique_ptr<Widget> widget;
+    const Attributes attrs(node);
 
     if (node.tag == "StackPanel") {
         checkAttributes(node, {"orientation", "padding", "spacing"});
+        using Orientation  = StackPanel::Orientation;
         auto panel         = std::make_unique<StackPanel>();
-        panel->orientation = toLower(node.attr("orientation")) == "horizontal"
-                                 ? StackPanel::Orientation::Horizontal
-                                 : StackPanel::Orientation::Vertical;
-        panel->padding     = parseInt(node.attr("padding"), 24);
-        panel->spacing     = parseInt(node.attr("spacing"), 14);
+        panel->orientation = attrs.keyword("orientation", Orientation::Vertical,
+                                           {{"vertical", Orientation::Vertical}, {"horizontal", Orientation::Horizontal}},
+                                           "'vertical' or 'horizontal'");
+        panel->padding     = attrs.number("padding", 24, 0);
+        panel->spacing     = attrs.number("spacing", 14, 0);
         widget             = std::move(panel);
     } else if (node.tag == "Grid") {
         checkAttributes(node, {"rows", "columns", "padding", "spacing", "rowspacing", "columnspacing"});
         auto grid           = std::make_unique<Grid>();
-        grid->rows          = parseGridLengths(node.attr("rows"));
-        grid->columns       = parseGridLengths(node.attr("columns"));
-        grid->padding       = parseInt(node.attr("padding"), 0);
-        int spacing         = parseInt(node.attr("spacing"), 0);
-        grid->rowSpacing    = parseInt(node.attr("rowspacing"), spacing);
-        grid->columnSpacing = parseInt(node.attr("columnspacing"), spacing);
+        grid->rows          = attrs.tracks("rows");
+        grid->columns       = attrs.tracks("columns");
+        grid->padding       = attrs.number("padding", 0, 0);
+        const int spacing   = attrs.number("spacing", 0, 0);
+        grid->rowSpacing    = attrs.number("rowspacing", spacing, 0);
+        grid->columnSpacing = attrs.number("columnspacing", spacing, 0);
         widget              = std::move(grid);
     } else if (node.tag == "ScrollViewer") {
         checkAttributes(node, {"vscroll", "hscroll"});
         auto viewer        = std::make_unique<ScrollViewer>();
-        viewer->vertical   = parseScrollBar(node.attr("vscroll"), viewer->vertical);
-        viewer->horizontal = parseScrollBar(node.attr("hscroll"), viewer->horizontal);
+        viewer->vertical   = scrollBar(attrs, "vscroll", viewer->vertical);
+        viewer->horizontal = scrollBar(attrs, "hscroll", viewer->horizontal);
         widget             = std::move(viewer);
     } else if (node.tag == "Label") {
         checkAttributes(node, {"text", "color"});
         checkNoChildren(node);
         // "primary" (default) or "secondary" follow the theme; #RRGGBB is fixed
-        const std::string color = node.attr("color");
-        const SDL_Color fixed   = parseHexColor(color, {0, 0, 0, 0});
-        if (fixed.a) {
-            widget = std::make_unique<Label>(node.attr("text"), fixed);
+        const std::string text  = attrs.text("text");
+        const std::string color = toLower(trim(attrs.text("color", "primary")));
+        if (color == "primary" || color == "secondary") {
+            widget = std::make_unique<Label>(text, color == "secondary" ? Label::Tone::Secondary : Label::Tone::Primary);
+        } else if (const auto fixed = Attributes::toColor(color)) {
+            widget = std::make_unique<Label>(text, *fixed);
         } else {
-            const bool secondary = toLower(color) == "secondary";
-            widget = std::make_unique<Label>(node.attr("text"),
-                                             secondary ? Label::Tone::Secondary : Label::Tone::Primary);
+            attrs.invalid("color", attrs.text("color"), "'primary', 'secondary' or a color as #RRGGBB");
         }
     } else if (node.tag == "Button") {
         checkAttributes(node, {"text", "default", "cancel"});
         checkNoChildren(node);
-        auto button       = std::make_unique<Button>(node.attr("text"), 150, 38); // Default size; attributes override
-        button->isDefault = parseBool(node.attr("default"), false);
-        button->isCancel  = parseBool(node.attr("cancel"), false);
+        auto button       = std::make_unique<Button>(attrs.text("text"), 150, 38); // Default size; attributes override
+        button->isDefault = attrs.flag("default", false);
+        button->isCancel  = attrs.flag("cancel", false);
         widget            = std::move(button);
     } else if (node.tag == "TextBox") {
         checkAttributes(node, {"text", "placeholder"});
         checkNoChildren(node);
-        auto box         = std::make_unique<TextBox>(node.attr("text"));
-        box->placeholder = node.attr("placeholder");
+        auto box         = std::make_unique<TextBox>(attrs.text("text"));
+        box->placeholder = attrs.text("placeholder");
         widget           = std::move(box);
     } else if (node.tag == "CheckBox") {
         checkAttributes(node, {"text", "checked"});
         checkNoChildren(node);
-        auto box = std::make_unique<CheckBox>(node.attr("text"));
-        box->setChecked(parseBool(node.attr("checked"), false));
+        auto box = std::make_unique<CheckBox>(attrs.text("text"));
+        box->setChecked(attrs.flag("checked", false));
         widget = std::move(box);
     } else if (node.tag == "RadioButton") {
         checkAttributes(node, {"text", "checked", "group"});
         checkNoChildren(node);
-        auto radio = std::make_unique<RadioButton>(node.attr("text"), node.attr("group"));
-        radio->setChecked(parseBool(node.attr("checked"), false)); // Not in the tree yet: leaves the others alone
+        auto radio = std::make_unique<RadioButton>(attrs.text("text"), attrs.text("group"));
+        radio->setChecked(attrs.flag("checked", false)); // Not in the tree yet: leaves the others alone
         widget = std::move(radio);
     } else if (node.tag == "ComboBox") {
         // Its children are the items, not widgets
         checkAttributes(node, {"placeholder", "selectedindex"});
         auto combo         = std::make_unique<ComboBox>();
-        combo->placeholder = node.attr("placeholder");
+        combo->placeholder = attrs.text("placeholder");
         for (const auto& child : node.children) {
             if (child.tag != "Item") fail(child, "<ComboBox> can contain only <Item>s, found " + element(child));
             checkAttributes(child, {"text"}, false);
             checkNoChildren(child);
             combo->addItem(child.attr("text"));
         }
-        combo->setSelectedIndex(parseInt(node.attr("selectedindex"), -1));
+        const int last = static_cast<int>(combo->items().size()) - 1;
+        combo->setSelectedIndex(attrs.number("selectedindex", -1, -1, last)); // -1 selects nothing
         applyCommonAttributes(*combo, node);
         registerId(*combo, node, doc);
         return combo;
     } else if (node.tag == "TabControl") {
         // Its children are its tabs
         checkAttributes(node, {"placement", "selectedindex", "allowreorder", "allowrename"});
-        auto tabs              = std::make_unique<TabControl>();
-        const std::string side = toLower(node.attr("placement"));
-        tabs->placement        = side == "bottom" ? TabControl::Placement::Bottom
-                                 : side == "left" ? TabControl::Placement::Left
-                                 : side == "right" ? TabControl::Placement::Right
-                                                   : TabControl::Placement::Top;
-        tabs->allowReorder     = parseBool(node.attr("allowreorder"), false);
-        tabs->allowRename      = parseBool(node.attr("allowrename"), false);
+        using Placement    = TabControl::Placement;
+        auto tabs          = std::make_unique<TabControl>();
+        tabs->placement    = attrs.keyword("placement", Placement::Top,
+                                           {{"top", Placement::Top}, {"bottom", Placement::Bottom},
+                                            {"left", Placement::Left}, {"right", Placement::Right}},
+                                           "'top', 'bottom', 'left' or 'right'");
+        tabs->allowReorder = attrs.flag("allowreorder", false);
+        tabs->allowRename  = attrs.flag("allowrename", false);
         for (const auto& child : node.children) {
             if (child.tag != "TabItem") fail(child, "<TabControl> can contain only <TabItem>s, found " + element(child));
             tabs->addChild(buildWidget(child, doc));
         }
-        tabs->setSelectedIndex(parseInt(node.attr("selectedindex"), 0));
+        tabs->setSelectedIndex(attrs.number("selectedindex", 0, 0, std::max(tabs->tabCount() - 1, 0)));
         applyCommonAttributes(*tabs, node);
         registerId(*tabs, node, doc);
         return tabs;
     } else if (node.tag == "TabItem") {
         checkAttributes(node, {"header"});
-        widget = std::make_unique<TabItem>(node.attr("header"));
+        widget = std::make_unique<TabItem>(attrs.text("header"));
     } else if (node.tag == "Item") {
         fail(node, "<Item> must be inside a <ComboBox>");
     } else if (node.tag == "MenuItem" || node.tag == "Separator") {
@@ -323,11 +424,18 @@ std::unique_ptr<MenuBar> UIFactory::buildMenu(const MarkupNode& node, UIDocument
 
 std::unique_ptr<MenuItem> UIFactory::buildMenuItem(const MarkupNode& node, UIDocument& doc, bool topLevel) {
     checkAttributes(node, {"id", "header", "shortcut", "enabled", "checkable", "checked"}, false);
-    auto item       = std::make_unique<MenuItem>(node.attr("header"));
-    item->setEnabled(parseBool(node.attr("enabled"), true));
-    item->setChecked(parseBool(node.attr("checked"), false));
-    item->checkable = parseBool(node.attr("checkable"), item->isChecked());
-    item->setShortcut(node.attr("shortcut"));
+    const Attributes attrs(node);
+    auto item       = std::make_unique<MenuItem>(attrs.text("header"));
+    item->setEnabled(attrs.flag("enabled", true));
+    item->setChecked(attrs.flag("checked", false));
+    item->checkable = attrs.flag("checkable", item->isChecked());
+
+    // From code, a shortcut that doesn't parse is still shown; in markup it is a mistake
+    const std::string shortcut = attrs.text("shortcut");
+    if (!shortcut.empty() && !parseShortcut(shortcut).valid()) {
+        attrs.invalid("shortcut", shortcut, "modifiers 'Ctrl', 'Shift' and 'Alt' and a key, such as 'Ctrl+S' or 'F5'");
+    }
+    item->setShortcut(shortcut);
     registerId(*item, node, doc);
 
     // Top-level menus hold commands and separators; deeper nesting is not supported

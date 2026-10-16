@@ -23,7 +23,7 @@ bool equalsIgnoreCase(std::string_view a, std::string_view b) {
            });
 }
 
-GridLength parseGridLength(std::string_view token) {
+std::optional<GridLength> parseGridLength(std::string_view token) {
     token = trim(token);
     if (equalsIgnoreCase(token, "auto")) return GridLength::autoSize();
 
@@ -34,7 +34,7 @@ GridLength parseGridLength(std::string_view token) {
 
     char* end   = nullptr;
     float value = std::strtof(number.c_str(), &end);
-    if (end == number.c_str() || *end != '\0' || value < 0.0f) return GridLength::star(1.0f);
+    if (end == number.c_str() || *end != '\0' || !std::isfinite(value) || value < 0.0f) return std::nullopt;
     return star ? GridLength::star(value) : GridLength::pixels(static_cast<int>(std::lround(value)));
 }
 
@@ -139,14 +139,16 @@ std::vector<int> trackOffsets(const std::vector<int>& sizes, int start, int spac
 
 } // namespace
 
-std::vector<GridLength> parseGridLengths(std::string_view spec) {
+std::optional<std::vector<GridLength>> parseGridLengths(std::string_view spec) {
     std::vector<GridLength> tracks;
     if (trim(spec).empty()) return tracks;
 
     size_t pos = 0;
     while (true) {
         size_t comma = spec.find(',', pos);
-        tracks.push_back(parseGridLength(spec.substr(pos, comma == std::string_view::npos ? comma : comma - pos)));
+        auto track   = parseGridLength(spec.substr(pos, comma == std::string_view::npos ? comma : comma - pos));
+        if (!track) return std::nullopt;
+        tracks.push_back(*track);
         if (comma == std::string_view::npos) break;
         pos = comma + 1;
     }

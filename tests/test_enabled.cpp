@@ -90,7 +90,6 @@ TEST_CASE(enabled_is_parsed_and_inherited) {
                 <StackPanel id="panel" enabled="false"><Button id="inner" text="In" /></StackPanel>
                 <Button id="off" text="Off" enabled="FALSE" />
                 <Button id="on" text="On" enabled="true" />
-                <Button id="odd" text="Odd" enabled="maybe" />
             </StackPanel>
         </Window>)");
     auto* panel = doc.getById<Widget>("panel");
@@ -100,7 +99,6 @@ TEST_CASE(enabled_is_parsed_and_inherited) {
     CHECK(!inner->isEnabled()); // Disabled through its panel
     CHECK(!doc.getById<Widget>("off")->isEnabled());
     CHECK(doc.getById<Widget>("on")->isEnabled());
-    CHECK(doc.getById<Widget>("odd")->isEnabled()); // Unparseable: the default
 
     panel->setEnabled(true);
     CHECK(inner->isEnabled());

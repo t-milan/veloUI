@@ -49,8 +49,6 @@ Every widget element (all but `Window`, `Menu`, `MenuItem`, `Separator` and
 | `tabstop`            | `false` leaves a focusable widget out of the Tab order |
 | `enabled`            | `false` disables the widget and everything inside it (see [Disabled widgets](disabled-widgets.md)) |
 
-Enum values such as `orientation`, `halign` and `auto` are case-insensitive.
-
 `width` and `height` are the content size: with custom chrome the window is
 32 px taller to fit the title bar. `auto` sizes the window to its content,
 but never narrower than the title bar and menu bar need. `resizable="false"`
@@ -69,22 +67,31 @@ character entities (`&amp;` etc.) are not supported. Comments
 (`<!-- ... -->`) may go anywhere between elements; text between tags is
 not supported.
 
+Attribute names and element names are case-sensitive. In values, keywords
+(`true`, `auto`, `center`, `secondary`...) are case-insensitive, and spaces
+around numbers and keywords are ignored. Sizes, minimum sizes, padding,
+spacing, `row` and `column` can't be negative, spans are at least 1, and a
+`selectedindex` must name an item or tab (or be -1 on a `ComboBox`). Margins
+may be negative. A menu item's `shortcut` must be one `parseShortcut()`
+understands (see [Menus](menus.md)); from code, `setShortcut()` also takes
+text that is only shown.
+
+## Errors
+
 Mistakes in markup are errors: `UIFactory::loadFromMarkup()`, and so
 `createWindow()` and `openDialog()`, throw `velo::MarkupError` for malformed
 markup (an unclosed or mismatched tag, an unquoted value), an unknown element
-or attribute, an element in the wrong place (a `TabItem` outside a
-`TabControl`, children of a `Button`) or an `id` used twice. Its `what()` gives
-the place, counting lines from the start of the markup string:
+or attribute, an attribute value that doesn't parse or is out of range, an
+element in the wrong place (a `TabItem` outside a `TabControl`, children of a
+`Button`) or an `id` used twice. Its `what()` gives the place, counting lines
+from the start of the markup string; errors about an element or its
+attributes point at the element's `<`:
 
 ```
 line 4, column 13: unknown attribute 'minWidth' on <Label> (attribute names are lowercase: 'minwidth')
+line 7, column 9: invalid halign="middle" on <Button>: expected 'left', 'center', 'right' or 'stretch'
 ```
-
-Attribute names and element names are case-sensitive. Attribute *values*
-that don't parse (`width="wide"`, `halign="middle"`) are not errors yet: they
-keep the default.
 
 ## Limitations
 
-- Attribute values that don't parse keep their default instead of being
-  reported as errors.
+- An error in an attribute points at its element, not at the attribute.

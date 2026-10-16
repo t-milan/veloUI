@@ -164,9 +164,6 @@ TEST_CASE(tab_control_defaults) {
     auto empty = velo::UIFactory::loadFromMarkup(R"(<Window><TabControl id="tabs" /></Window>)");
     CHECK_EQ(empty.getById<TabControl>("tabs")->selectedIndex(), -1);
     CHECK(empty.getById<TabControl>("tabs")->selectedTab() == nullptr);
-
-    auto clamped = velo::UIFactory::loadFromMarkup(threeTabs(R"(selectedindex="7")"));
-    CHECK_EQ(clamped.getById<TabControl>("tabs")->selectedIndex(), 2);
 }
 
 TEST_CASE(horizontal_tabs_on_top_and_the_selected_page_below) {

@@ -60,7 +60,6 @@ TEST_CASE(colors_left_out_of_markup_come_from_the_theme) {
                 <Label id="primary" text="a" />
                 <Label id="secondary" text="b" color="Secondary" />
                 <Label id="fixed" text="c" color="#102030" />
-                <Label id="invalid" text="d" color="#12" />
             </StackPanel>
         </Window>)");
     CHECK(!doc.bgColor.has_value());
@@ -70,7 +69,6 @@ TEST_CASE(colors_left_out_of_markup_come_from_the_theme) {
         CHECK(same(doc.getById<Label>("primary")->colorIn(theme), theme.textPrimary));
         CHECK(same(doc.getById<Label>("secondary")->colorIn(theme), theme.textSecondary));
         CHECK(same(doc.getById<Label>("fixed")->colorIn(theme), SDL_Color{0x10, 0x20, 0x30, 255}));
-        CHECK(same(doc.getById<Label>("invalid")->colorIn(theme), theme.textPrimary));
     }
 }
 
@@ -93,7 +91,6 @@ TEST_CASE(window_renderer_attribute) {
     CHECK(parse(R"(<Window renderer="software"><StackPanel /></Window>)") == RenderBackend::Software);
     CHECK(parse(R"(<Window renderer="Software"><StackPanel /></Window>)") == RenderBackend::Software);
     CHECK(parse(R"(<Window renderer="hardware"><StackPanel /></Window>)") == RenderBackend::Hardware);
-    CHECK(parse(R"(<Window renderer="bogus"><StackPanel /></Window>)") == RenderBackend::Default);
 }
 
 TEST_CASE(window_size_auto_and_resizable_attributes) {
@@ -133,6 +130,83 @@ TEST_CASE(unknown_elements_and_attributes_are_errors) {
              std::string("line 1, column 15: unknown attribute 'margin' on <MenuItem>"));
     CHECK_EQ(loadError(R"(<Window><ComboBox><Item text="a" id="x" /></ComboBox></Window>)"),
              std::string("line 1, column 19: unknown attribute 'id' on <Item>"));
+}
+
+TEST_CASE(attribute_values_that_dont_parse_are_errors) {
+    auto error = [](const std::string& attributes) {
+        return loadError("<Window><Label " + attributes + " /></Window>");
+    };
+    CHECK_EQ(error(R"(width="wide")"),
+             std::string("line 1, column 9: invalid width=\"wide\" on <Label>: expected a whole number, 0 or more, or 'auto'"));
+    CHECK_EQ(error(R"(width="12px")"),
+             std::string("line 1, column 9: invalid width=\"12px\" on <Label>: expected a whole number, 0 or more, or 'auto'"));
+    CHECK_EQ(error(R"(height="-5")"),
+             std::string("line 1, column 9: invalid height=\"-5\" on <Label>: expected a whole number, 0 or more, or 'auto'"));
+    CHECK_EQ(error(R"(minwidth="-1")"),
+             std::string("line 1, column 9: invalid minwidth=\"-1\" on <Label>: expected a whole number, 0 or more"));
+    CHECK_EQ(error(R"(rowspan="0")"),
+             std::string("line 1, column 9: invalid rowspan=\"0\" on <Label>: expected a whole number, 1 or more"));
+    CHECK_EQ(error(R"(row="")"), std::string("line 1, column 9: invalid row=\"\" on <Label>: expected a whole number, 0 or more"));
+    CHECK_EQ(error(R"(halign="middle")"),
+             std::string("line 1, column 9: invalid halign=\"middle\" on <Label>: expected 'left', 'center', 'right' or 'stretch'"));
+    CHECK_EQ(error(R"(valign="left")"), // Not a vertical alignment
+             std::string("line 1, column 9: invalid valign=\"left\" on <Label>: expected 'top', 'center', 'bottom' or 'stretch'"));
+    CHECK_EQ(error(R"(enabled="no")"),
+             std::string("line 1, column 9: invalid enabled=\"no\" on <Label>: expected 'true' or 'false'"));
+    CHECK_EQ(error(R"(color="#12")"),
+             std::string("line 1, column 9: invalid color=\"#12\" on <Label>: expected 'primary', 'secondary' or a color as #RRGGBB"));
+    CHECK_EQ(error(R"(color="#GG0000")"),
+             std::string("line 1, column 9: invalid color=\"#GG0000\" on <Label>: expected 'primary', 'secondary' or a color as #RRGGBB"));
+
+    // Margins take one, two or four numbers
+    for (const char* margin : {"1,2,3", "1,2,3,4,5", "wide", "1,,2", ""}) {
+        CHECK_EQ(error("margin=\"" + std::string(margin) + "\""),
+                 "line 1, column 9: invalid margin=\"" + std::string(margin) +
+                     "\" on <Label>: expected one, two or four whole numbers separated by commas, such as '8', '8,4' or '8,4,8,0'");
+    }
+
+    CHECK_EQ(loadError(R"(<Window renderer="bogus" />)"),
+             std::string("line 1, column 1: invalid renderer=\"bogus\" on <Window>: expected 'software' or 'hardware'"));
+    CHECK_EQ(loadError(R"(<Window chrome="none" />)"),
+             std::string("line 1, column 1: invalid chrome=\"none\" on <Window>: expected 'custom' or 'system'"));
+    CHECK_EQ(loadError(R"(<Window bg="white" />)"),
+             std::string("line 1, column 1: invalid bg=\"white\" on <Window>: expected a color as #RRGGBB"));
+    CHECK_EQ(loadError(R"(<Window><StackPanel orientation="sideways" /></Window>)"),
+             std::string("line 1, column 9: invalid orientation=\"sideways\" on <StackPanel>: expected 'vertical' or 'horizontal'"));
+    CHECK_EQ(loadError(R"(<Window><Grid rows="auto, junk" /></Window>)"),
+             std::string("line 1, column 9: invalid rows=\"auto, junk\" on <Grid>: expected a comma-separated list of "
+                         "'auto', pixels such as '120' and weights such as '*' or '2*'"));
+    CHECK_EQ(loadError(R"(<Window><ScrollViewer vscroll="sometimes" /></Window>)"),
+             std::string("line 1, column 9: invalid vscroll=\"sometimes\" on <ScrollViewer>: expected 'auto', 'visible', 'hidden' or 'disabled'"));
+    CHECK_EQ(loadError(R"(<Window><ComboBox selectedindex="2"><Item text="a" /><Item text="b" /></ComboBox></Window>)"),
+             std::string("line 1, column 9: invalid selectedindex=\"2\" on <ComboBox>: expected a whole number from -1 to 1"));
+    CHECK_EQ(loadError(R"(<Window><ComboBox selectedindex="0" /></Window>)"),
+             std::string("line 1, column 9: invalid selectedindex=\"0\" on <ComboBox>: expected -1"));
+    CHECK_EQ(loadError(R"(<Window><TabControl selectedindex="3"><TabItem /><TabItem /></TabControl></Window>)"),
+             std::string("line 1, column 9: invalid selectedindex=\"3\" on <TabControl>: expected a whole number from 0 to 1"));
+    CHECK_EQ(loadError(R"(<Window><TabControl placement="up" /></Window>)"),
+             std::string("line 1, column 9: invalid placement=\"up\" on <TabControl>: expected 'top', 'bottom', 'left' or 'right'"));
+    CHECK_EQ(loadError(R"(<Window><Menu><MenuItem shortcut="Ctrl+Shft+S" /></Menu></Window>)"),
+             std::string("line 1, column 15: invalid shortcut=\"Ctrl+Shft+S\" on <MenuItem>: expected modifiers 'Ctrl', "
+                         "'Shift' and 'Alt' and a key, such as 'Ctrl+S' or 'F5'"));
+}
+
+TEST_CASE(attribute_values_ignore_case_and_surrounding_spaces) {
+    auto doc = UIFactory::loadFromMarkup(R"(
+        <Window bg=" #102030 " chrome="System" resizable=" FALSE ">
+            <Grid rows=" auto , * " padding=" 4 ">
+                <Label id="a" width=" Auto " minwidth=" 10 " halign=" Center " enabled="True" color=" Secondary " />
+            </Grid>
+        </Window>)");
+    CHECK(doc.bgColor.has_value());
+    CHECK(!doc.customChrome);
+    CHECK(!doc.resizable);
+    auto* label = doc.getById<Label>("a");
+    CHECK_EQ(label->width, 0);
+    CHECK_EQ(label->minWidth, 10);
+    CHECK(label->hAlign == velo::Align::Center);
+    CHECK(label->isEnabled());
+    CHECK(label->colorIn(velo::Theme::light()).r == velo::Theme::light().textSecondary.r);
 }
 
 TEST_CASE(misplaced_elements_are_errors) {
