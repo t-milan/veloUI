@@ -39,7 +39,10 @@ public:
     static constexpr Uint64 kBlinkTimeoutMs = 10000; // As GTK; then the caret stays on
     static constexpr size_t kUndoLimit      = 100;
 
-    std::string placeholder;             // Shown dimmed while the text is empty
+    // Shown dimmed while the text is empty
+    const std::string& placeholder() const { return placeholder_; }
+    void setPlaceholder(const std::string& placeholder) { setField(placeholder_, placeholder, false); }
+
     std::function<void()> onTextChanged; // After the user changed the text (not after setText)
 
     explicit TextBox(std::string txt = "");
@@ -132,6 +135,7 @@ private:
     std::function<SDL_Point(const std::string&)> measureText_;
     int lineHeight_ = 0;
 
+    std::string placeholder_;
     CachedText textCache_, placeholderCache_;
 };
 

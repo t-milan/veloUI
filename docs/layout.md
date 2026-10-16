@@ -42,11 +42,12 @@ Centering a row of buttons under a centered heading:
 ```
 
 Layout uses the font for text sizes, so it first runs when the window is
-created. Setters that can change a widget's size (a new text, combo box
-items, a tab header) re-run it before the next repaint; after changing a
-size field such as `width` from code, call `Window::markDirty()`. Repaints
-caused by input (hover, press) and setters that can't change sizes (a check
-mark, a scroll offset) skip layout.
+created. Setters that can change a widget's size or place (a new text, combo
+box items, a tab header, `setWidth()`, `setMargin()`, `setHAlign()`, a
+panel's `setPadding()`) re-run it before the next repaint. Repaints caused
+by input (hover, press) and setters that can't change sizes (a check mark, a
+scroll offset) skip layout, and so do setters given the value a widget
+already has.
 
 ## Margins
 
@@ -65,8 +66,8 @@ the same for every child, a margin sets one child apart:
 ```
 
 `margin="8"` is 8 px on every side, `margin="16,0"` is 16 px left and right,
-and `margin="0,0,0,8"` gives left, top, right and bottom. From code, set
-`Widget::margin` (a `velo::Thickness`) and call `Window::markDirty()`.
+and `margin="0,0,0,8"` gives left, top, right and bottom. From code, call
+`setMargin()` with a `velo::Thickness`: `widget->setMargin({16, 0, 16, 0})`.
 
 ## Limitations
 

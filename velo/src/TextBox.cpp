@@ -480,8 +480,8 @@ void TextBox::render(RenderContext& ctx) {
             drawTexture(renderer, textCache_.texture, {originX, bounds.y + (bounds.h - textCache_.height) / 2,
                                                        textCache_.width, textCache_.height});
         }
-    } else if (!placeholder.empty()) {
-        placeholderCache_.update(ctx, placeholder, enabled ? theme.inputPlaceholder : theme.textDisabled);
+    } else if (!placeholder_.empty()) {
+        placeholderCache_.update(ctx, placeholder_, enabled ? theme.inputPlaceholder : theme.textDisabled);
         if (placeholderCache_.texture) {
             drawTexture(renderer, placeholderCache_.texture,
                         {view.x, bounds.y + (bounds.h - placeholderCache_.height) / 2, placeholderCache_.width,

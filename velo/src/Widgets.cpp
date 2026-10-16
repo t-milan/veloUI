@@ -6,22 +6,22 @@ namespace velo {
 
 // --- StackPanel ---
 SDL_Point StackPanel::measureContent(const LayoutContext& ctx) {
-    const bool vertical = orientation == Orientation::Vertical;
+    const bool vertical = orientation_ == Orientation::Vertical;
     int along = 0, across = 0;
     for (auto& child : children) {
         SDL_Point size = child->measure(ctx);
         along += vertical ? size.y : size.x;
         across = std::max(across, vertical ? size.x : size.y);
     }
-    if (children.size() > 1) along += px(spacing) * static_cast<int>(children.size() - 1);
+    if (children.size() > 1) along += px(spacing_) * static_cast<int>(children.size() - 1);
 
-    const int pad = px(padding);
+    const int pad = px(padding_);
     return vertical ? SDL_Point{across + pad * 2, along + pad * 2} : SDL_Point{along + pad * 2, across + pad * 2};
 }
 
 void StackPanel::layout(const SDL_Rect& rect) {
     bounds = rect;
-    const int pad = px(padding), gap = px(spacing);
+    const int pad = px(padding_), gap = px(spacing_);
     const int contentW = std::max(rect.w - pad * 2, 0);
     const int contentH = std::max(rect.h - pad * 2, 0);
     int x = rect.x + pad;
@@ -29,7 +29,7 @@ void StackPanel::layout(const SDL_Rect& rect) {
 
     for (auto& child : children) {
         const SDL_Point& size = child->desiredSize();
-        if (orientation == Orientation::Vertical) {
+        if (orientation_ == Orientation::Vertical) {
             child->arrange({rect.x + pad, y, contentW, size.y});
             y += size.y + gap;
         } else {
@@ -135,8 +135,8 @@ bool ButtonBase::isPointInside(int x, int y) const {
 
 // --- Button ---
 Button::Button(std::string txt, int w, int h) : text(std::move(txt)) {
-    width  = w;
-    height = h;
+    setWidth(w);
+    setHeight(h);
 }
 
 void Button::setText(const std::string& newText) {
@@ -170,8 +170,8 @@ void Button::render(RenderContext& ctx) {
     const bool enabled = isEnabled();
     SDL_Color bg;
     if (!enabled) {
-        bg = isDefault ? theme.accentDisabled : theme.controlDisabled;
-    } else if (isDefault) {
+        bg = default_ ? theme.accentDisabled : theme.controlDisabled;
+    } else if (default_) {
         bg = down ? theme.accentActive : (isHovered() ? theme.accentHover : theme.accentNormal);
     } else {
         bg = down ? theme.btnActive : (isHovered() ? theme.btnHover : theme.btnNormal);
@@ -183,8 +183,8 @@ void Button::render(RenderContext& ctx) {
     const int radius = px(theme.cornerRadius);
 
     // Body with a crisp 1px border highlight; 2px and stronger on the default button
-    const bool strong       = isDefault && enabled;
-    const SDL_Color& border = !enabled ? theme.borderDisabled : (isDefault ? theme.defaultBorder : theme.btnBorder);
+    const bool strong       = default_ && enabled;
+    const SDL_Color& border = !enabled ? theme.borderDisabled : (default_ ? theme.defaultBorder : theme.btnBorder);
     fillRoundedRectWithBorder(ctx.renderer, body, radius, bg, border, px(strong ? 2 : 1));
 
     // Focus ring inside the body, clear of the default border and of neighbouring widgets
@@ -195,7 +195,7 @@ void Button::render(RenderContext& ctx) {
     }
 
     // Centered cached label
-    const SDL_Color label = isDefault ? (enabled ? theme.accentText : theme.accentTextDisabled)
+    const SDL_Color label = default_ ? (enabled ? theme.accentText : theme.accentTextDisabled)
                                       : (enabled ? theme.btnText : theme.textDisabled);
     cache.update(ctx, text, label);
     if (cache.texture) {

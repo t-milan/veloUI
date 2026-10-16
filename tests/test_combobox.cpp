@@ -105,7 +105,7 @@ TEST_CASE(combo_is_built_from_markup) {
     CHECK_EQ(size->items()[2], std::string("Large"));
     CHECK_EQ(size->selectedIndex(), 1);
     CHECK_EQ(size->selectedText(), std::string("Medium"));
-    CHECK_EQ(size->placeholder, std::string("Size"));
+    CHECK_EQ(size->placeholder(), std::string("Size"));
     CHECK(size->getChildren().empty()); // Items aren't widgets
 
     auto* empty = doc.getById<ComboBox>("empty");
@@ -119,7 +119,7 @@ TEST_CASE(combo_sizes_to_its_widest_item_and_the_arrow) {
     CHECK_EQ(size.x, 9 * kCharWidth + ComboBox::kPaddingX + ComboBox::kArrowWidth); // "Blueberry"
     CHECK_EQ(size.y, ComboBox::kMinHeight);
 
-    f.combo.placeholder = "Choose a fruit, please";
+    f.combo.setPlaceholder("Choose a fruit, please");
     CHECK_EQ(f.combo.measure(fakeMetrics()).x, 22 * kCharWidth + ComboBox::kPaddingX + ComboBox::kArrowWidth);
 }
 

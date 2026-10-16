@@ -21,6 +21,9 @@ struct GridLength {
     static GridLength autoSize() { return {Unit::Auto, 0.0f}; }
     static GridLength pixels(int px) { return {Unit::Pixel, static_cast<float>(px)}; }
     static GridLength star(float weight = 1.0f) { return {Unit::Star, weight}; }
+
+    bool operator==(const GridLength& o) const { return unit == o.unit && value == o.value; }
+    bool operator!=(const GridLength& o) const { return !(*this == o); }
 };
 
 // Parses a comma-separated track list such as "auto, 120, *, 2*" (an empty or
@@ -34,11 +37,17 @@ std::optional<std::vector<GridLength>> parseGridLengths(std::string_view spec);
 // to the last row/column. Without rows/columns the grid has a single "*" track.
 class Grid : public Widget {
 public:
-    std::vector<GridLength> rows;
-    std::vector<GridLength> columns;
-    int padding       = 0;
-    int rowSpacing    = 0;
-    int columnSpacing = 0;
+    const std::vector<GridLength>& rows() const { return rows_; }
+    const std::vector<GridLength>& columns() const { return columns_; }
+    int padding() const { return padding_; }             // Around the cells, on every side
+    int rowSpacing() const { return rowSpacing_; }       // Between rows
+    int columnSpacing() const { return columnSpacing_; } // Between columns
+
+    void setRows(std::vector<GridLength> rows);
+    void setColumns(std::vector<GridLength> columns);
+    void setPadding(int padding) { setField(padding_, padding); }
+    void setRowSpacing(int spacing) { setField(rowSpacing_, spacing); }
+    void setColumnSpacing(int spacing) { setField(columnSpacing_, spacing); }
 
     void layout(const SDL_Rect& rect) override;
 
@@ -50,6 +59,12 @@ protected:
     SDL_Point measureContent(const LayoutContext& ctx) override;
 
 private:
+    std::vector<GridLength> rows_;
+    std::vector<GridLength> columns_;
+    int padding_       = 0;
+    int rowSpacing_    = 0;
+    int columnSpacing_ = 0;
+
     std::vector<int> naturalRows_; // Track sizes needed by the content (measure pass)
     std::vector<int> naturalColumns_;
     std::vector<int> rowSizes_;    // Final track sizes (arrange pass)

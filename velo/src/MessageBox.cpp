@@ -30,14 +30,14 @@ Window& showMessageBox(Window& parent, const std::string& title, const std::stri
     doc.customChrome = parent.document().customChrome;
     doc.bgColor      = parent.document().bgColor;
 
-    auto root      = std::make_unique<StackPanel>();
-    root->padding  = kPadding;
-    root->spacing  = kPadding;
-    root->minWidth = kMinWidth;
+    auto root = std::make_unique<StackPanel>();
+    root->setPadding(kPadding);
+    root->setSpacing(kPadding);
+    root->setMinWidth(kMinWidth);
 
-    auto text     = std::make_unique<StackPanel>();
-    text->padding = 0;
-    text->spacing = 0;
+    auto text = std::make_unique<StackPanel>();
+    text->setPadding(0);
+    text->setSpacing(0);
     for (size_t start = 0;;) {
         const size_t end = message.find('\n', start);
         text->addChild(std::make_unique<Label>(message.substr(start, end - start)));
@@ -46,16 +46,16 @@ Window& showMessageBox(Window& parent, const std::string& title, const std::stri
     }
     root->addChild(std::move(text));
 
-    auto row         = std::make_unique<StackPanel>();
-    row->orientation = StackPanel::Orientation::Horizontal;
-    row->padding     = 0;
-    row->spacing     = 8;
-    row->hAlign      = Align::End;
+    auto row = std::make_unique<StackPanel>();
+    row->setOrientation(StackPanel::Orientation::Horizontal);
+    row->setPadding(0);
+    row->setSpacing(8);
+    row->setHAlign(Align::End);
     for (size_t i = 0; i < labels.size(); ++i) {
-        auto button       = std::make_unique<Button>(labels[i], 0, kButtonHeight);
-        button->minWidth  = kButtonMinimum;
-        button->isDefault = i == 0; // Enter picks it; the dialog also starts with it focused
-        button->id       = "button" + std::to_string(i);
+        auto button = std::make_unique<Button>(labels[i], 0, kButtonHeight);
+        button->setMinWidth(kButtonMinimum);
+        button->setDefault(i == 0); // Enter picks it; the dialog also starts with it focused
+        button->id = "button" + std::to_string(i);
         doc.idRegistry[button->id] = button.get();
         row->addChild(std::move(button));
     }

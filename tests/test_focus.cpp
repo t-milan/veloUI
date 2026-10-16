@@ -360,8 +360,8 @@ TEST_CASE(focus_enter_and_esc_click_the_default_and_cancel_buttons) {
     countClicks(window, "ok", ok);
     countClicks(window, "cancel", cancel);
     countKeys(window, keys);
-    CHECK(window.getById<Button>("ok")->isDefault);
-    CHECK(window.getById<Button>("cancel")->isCancel);
+    CHECK(window.getById<Button>("ok")->isDefault());
+    CHECK(window.getById<Button>("cancel")->isCancel());
 
     tap(window, SDLK_RETURN); // Nothing focused
     tap(window, SDLK_ESCAPE);
@@ -404,7 +404,7 @@ TEST_CASE(focus_message_box_tab_then_enter_picks_the_focused_button) {
     Window& box    = velo::showMessageBox(window, "Question", "Save?", {"Save", "Discard", "Cancel"},
                                           [&result](int button) { result = button; });
     CHECK(box.focusedWidget() == byId(box, "button0"));
-    CHECK(box.getById<Button>("button0")->isDefault);
+    CHECK(box.getById<Button>("button0")->isDefault());
     tap(box, SDLK_TAB);
     tap(box, SDLK_RETURN);
     f.app.processEvents();

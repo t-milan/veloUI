@@ -202,9 +202,9 @@ TEST_CASE(attribute_values_ignore_case_and_surrounding_spaces) {
     CHECK(!doc.customChrome);
     CHECK(!doc.resizable);
     auto* label = doc.getById<Label>("a");
-    CHECK_EQ(label->width, 0);
-    CHECK_EQ(label->minWidth, 10);
-    CHECK(label->hAlign == velo::Align::Center);
+    CHECK_EQ(label->width(), 0);
+    CHECK_EQ(label->minWidth(), 10);
+    CHECK(label->hAlign() == velo::Align::Center);
     CHECK(label->isEnabled());
     CHECK(label->colorIn(velo::Theme::light()).r == velo::Theme::light().textSecondary.r);
 }
@@ -254,8 +254,8 @@ TEST_CASE(button_defaults_when_size_omitted) {
     auto* button = doc.getById<Button>("b");
     CHECK(button != nullptr);
     if (button) {
-        CHECK_EQ(button->width, 150);
-        CHECK_EQ(button->height, 38);
+        CHECK_EQ(button->width(), 150);
+        CHECK_EQ(button->height(), 38);
     }
 }
 

@@ -80,7 +80,6 @@ public:
     static constexpr int kWheelStep      = 48;  // Strip scrolled per wheel notch
     static constexpr int kMinRenameWidth = 120; // Rename box over a narrower horizontal tab
 
-    Placement placement = Placement::Top;
     bool allowReorder   = false; // Tabs can be dragged to another place
     bool allowRename    = false; // Double-click or F2 edits a tab's header
 
@@ -90,6 +89,9 @@ public:
     std::function<void(int index)> onTabRenamed;      // The tab at index has a new header
 
     TabControl() { adopt(editor_); }
+
+    Placement placement() const { return placement_; }
+    void setPlacement(Placement placement) { setField(placement_, placement); }
 
     // Adds a page with content (may be null) as the last tab. The first tab added
     // is selected.
@@ -148,7 +150,7 @@ protected:
     void focusChanged(bool focused) override;
 
 private:
-    bool vertical() const { return placement == Placement::Left || placement == Placement::Right; }
+    bool vertical() const { return placement_ == Placement::Left || placement_ == Placement::Right; }
     TabItem& item(int index) const { return static_cast<TabItem&>(*children[index]); }
     bool usable(int index) const { return tab(index) && item(index).isEnabled(); } // Its tab can be picked
     int usableTabAt(int x, int y) const { return usable(tabAt(x, y)) ? tabAt(x, y) : -1; }
@@ -172,6 +174,7 @@ private:
     void endDrag(bool keep);
     void movePage(int from, int to); // Reorders the children; no callbacks
 
+    Placement placement_ = Placement::Top;
     int selected_ = -1;
     int hot_      = -1; // The tab under the pointer
     int offset_   = 0;  // How far the strip is scrolled along

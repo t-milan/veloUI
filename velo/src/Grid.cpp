@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <string>
+#include <utility>
 
 namespace velo {
 
@@ -155,30 +156,42 @@ std::optional<std::vector<GridLength>> parseGridLengths(std::string_view spec) {
     return tracks;
 }
 
+void Grid::setRows(std::vector<GridLength> rows) {
+    if (rows == rows_) return;
+    rows_ = std::move(rows);
+    invalidate();
+}
+
+void Grid::setColumns(std::vector<GridLength> columns) {
+    if (columns == columns_) return;
+    columns_ = std::move(columns);
+    invalidate();
+}
+
 SDL_Point Grid::measureContent(const LayoutContext& ctx) {
-    const auto& rowTracks    = tracksOrDefault(rows);
-    const auto& columnTracks = tracksOrDefault(columns);
+    const auto& rowTracks    = tracksOrDefault(rows_);
+    const auto& columnTracks = tracksOrDefault(columns_);
     const int rowCount       = static_cast<int>(rowTracks.size());
     const int columnCount    = static_cast<int>(columnTracks.size());
 
     std::vector<AxisItem> rowItems, columnItems;
     for (auto& child : children) {
         SDL_Point size = child->measure(ctx);
-        rowItems.push_back({clampSpan(child->cell.row, child->cell.rowSpan, rowCount), size.y});
-        columnItems.push_back({clampSpan(child->cell.column, child->cell.columnSpan, columnCount), size.x});
+        rowItems.push_back({clampSpan(child->cell().row, child->cell().rowSpan, rowCount), size.y});
+        columnItems.push_back({clampSpan(child->cell().column, child->cell().columnSpan, columnCount), size.x});
     }
-    const int rowGap = px(rowSpacing), columnGap = px(columnSpacing);
+    const int rowGap = px(rowSpacing_), columnGap = px(columnSpacing_);
     naturalRows_    = naturalSizes(rowTracks, rowItems, rowGap, scale());
     naturalColumns_ = naturalSizes(columnTracks, columnItems, columnGap, scale());
 
-    return {sum(naturalColumns_, 0, columnCount) + gaps(columnCount, columnGap) + px(padding) * 2,
-            sum(naturalRows_, 0, rowCount) + gaps(rowCount, rowGap) + px(padding) * 2};
+    return {sum(naturalColumns_, 0, columnCount) + gaps(columnCount, columnGap) + px(padding_) * 2,
+            sum(naturalRows_, 0, rowCount) + gaps(rowCount, rowGap) + px(padding_) * 2};
 }
 
 void Grid::layout(const SDL_Rect& rect) {
     bounds = rect;
-    const auto& rowTracks    = tracksOrDefault(rows);
-    const auto& columnTracks = tracksOrDefault(columns);
+    const auto& rowTracks    = tracksOrDefault(rows_);
+    const auto& columnTracks = tracksOrDefault(columns_);
     const int rowCount       = static_cast<int>(rowTracks.size());
     const int columnCount    = static_cast<int>(columnTracks.size());
 
@@ -186,7 +199,7 @@ void Grid::layout(const SDL_Rect& rect) {
     naturalRows_.resize(rowCount, 0);
     naturalColumns_.resize(columnCount, 0);
 
-    const int pad = px(padding), rowGap = px(rowSpacing), columnGap = px(columnSpacing);
+    const int pad = px(padding_), rowGap = px(rowSpacing_), columnGap = px(columnSpacing_);
     columnSizes_ = finalSizes(columnTracks, naturalColumns_, rect.w - pad * 2 - gaps(columnCount, columnGap));
     rowSizes_    = finalSizes(rowTracks, naturalRows_, rect.h - pad * 2 - gaps(rowCount, rowGap));
 
@@ -194,8 +207,8 @@ void Grid::layout(const SDL_Rect& rect) {
     const std::vector<int> rowY    = trackOffsets(rowSizes_, rect.y + pad, rowGap);
 
     for (auto& child : children) {
-        Span r = clampSpan(child->cell.row, child->cell.rowSpan, rowCount);
-        Span c = clampSpan(child->cell.column, child->cell.columnSpan, columnCount);
+        Span r = clampSpan(child->cell().row, child->cell().rowSpan, rowCount);
+        Span c = clampSpan(child->cell().column, child->cell().columnSpan, columnCount);
         child->arrange({columnX[c.start], rowY[r.start],
                         sum(columnSizes_, c.start, c.count) + gaps(c.count, columnGap),
                         sum(rowSizes_, r.start, r.count) + gaps(r.count, rowGap)});

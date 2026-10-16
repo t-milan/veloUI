@@ -77,7 +77,7 @@ ScrollViewer* firstScrollViewer(Widget& widget) {
 Button* findButton(Widget& widget, bool cancel) {
     if (!widget.isEnabled()) return nullptr;
     if (auto* button = dynamic_cast<Button*>(&widget)) {
-        if (cancel ? button->isCancel : button->isDefault) return button;
+        if (cancel ? button->isCancel() : button->isDefault()) return button;
     }
     for (const auto& child : widget.getChildren()) {
         if (Button* found = findButton(*child, cancel)) return found;

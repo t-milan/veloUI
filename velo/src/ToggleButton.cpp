@@ -21,7 +21,7 @@ void collectGroup(const Widget& widget, const std::string& group, bool recursive
 
 // --- ToggleButton ---
 ToggleButton::ToggleButton(std::string txt) : text(std::move(txt)) {
-    hAlign = Align::Start;
+    setHAlign(Align::Start);
 }
 
 void ToggleButton::setText(const std::string& newText) {

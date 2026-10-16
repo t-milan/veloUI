@@ -141,7 +141,7 @@ TEST_CASE(tab_control_is_built_from_markup) {
     auto* tabs = doc.getById<TabControl>("tabs");
     CHECK(tabs != nullptr);
     if (!tabs) return;
-    CHECK(tabs->placement == TabControl::Placement::Left);
+    CHECK(tabs->placement() == TabControl::Placement::Left);
     CHECK(tabs->allowReorder);
     CHECK(tabs->allowRename);
     CHECK_EQ(tabs->tabCount(), 2);
@@ -156,7 +156,7 @@ TEST_CASE(tab_control_is_built_from_markup) {
 TEST_CASE(tab_control_defaults) {
     auto doc   = velo::UIFactory::loadFromMarkup(threeTabs(""));
     auto* tabs = doc.getById<TabControl>("tabs");
-    CHECK(tabs->placement == TabControl::Placement::Top);
+    CHECK(tabs->placement() == TabControl::Placement::Top);
     CHECK(!tabs->allowReorder);
     CHECK(!tabs->allowRename);
     CHECK_EQ(tabs->selectedIndex(), 0);

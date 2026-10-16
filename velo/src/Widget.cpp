@@ -268,10 +268,10 @@ bool Widget::isEnabled() const {
 SDL_Point Widget::measure(const LayoutContext& ctx) {
     scale_            = ctx.scale;
     SDL_Point content = measureContent(ctx);
-    const int w       = std::max(width > 0 ? px(width) : content.x, px(minWidth));
-    const int h       = std::max(height > 0 ? px(height) : content.y, px(minHeight));
-    desired_          = {std::max(w + px(margin.left) + px(margin.right), 0),
-                         std::max(h + px(margin.top) + px(margin.bottom), 0)};
+    const int w       = std::max(width_ > 0 ? px(width_) : content.x, px(minWidth_));
+    const int h       = std::max(height_ > 0 ? px(height_) : content.y, px(minHeight_));
+    desired_          = {std::max(w + px(margin_.left) + px(margin_.right), 0),
+                         std::max(h + px(margin_.top) + px(margin_.bottom), 0)};
     return desired_;
 }
 
@@ -303,10 +303,10 @@ std::pair<int, int> alignAxis(Align align, int explicitSize, int desired, int st
 } // namespace
 
 void Widget::arrange(const SDL_Rect& slot) {
-    const int left = px(margin.left), top = px(margin.top);
-    const int marginX = left + px(margin.right), marginY = top + px(margin.bottom);
-    auto [x, w] = alignAxis(hAlign, width, desired_.x - marginX, slot.x + left, slot.w - marginX);
-    auto [y, h] = alignAxis(vAlign, height, desired_.y - marginY, slot.y + top, slot.h - marginY);
+    const int left = px(margin_.left), top = px(margin_.top);
+    const int marginX = left + px(margin_.right), marginY = top + px(margin_.bottom);
+    auto [x, w] = alignAxis(hAlign_, width_, desired_.x - marginX, slot.x + left, slot.w - marginX);
+    auto [y, h] = alignAxis(vAlign_, height_, desired_.y - marginY, slot.y + top, slot.h - marginY);
     layout({x, y, w, h});
 }
 

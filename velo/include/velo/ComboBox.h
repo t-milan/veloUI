@@ -38,7 +38,10 @@ public:
     static constexpr int kListGap         = 2;  // Between the box and the list
     static constexpr int kListPadding     = 4;  // Above the first and below the last item
 
-    std::string placeholder;                  // Shown dimmed while nothing is selected
+    // Shown dimmed while nothing is selected; the box is wide enough for it
+    const std::string& placeholder() const { return placeholder_; }
+    void setPlaceholder(const std::string& placeholder) { setField(placeholder_, placeholder); }
+
     std::function<void()> onSelectionChanged; // After the user picked another item (not after setSelectedIndex)
 
     ComboBox() = default;
@@ -94,6 +97,7 @@ private:
     std::vector<std::string> items_;
     std::vector<TextMeasureCache> measured_;
     std::vector<std::unique_ptr<CachedText>> itemCache_; // List texts, made when first drawn
+    std::string placeholder_;
     TextMeasureCache measuredPlaceholder_;
     CachedText textCache_;
     int widest_ = 0; // Widest item text, from the last measure pass

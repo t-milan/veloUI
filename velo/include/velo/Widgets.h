@@ -14,14 +14,23 @@ class StackPanel : public Widget {
 public:
     enum class Orientation { Vertical, Horizontal };
 
-    Orientation orientation = Orientation::Vertical;
-    int padding             = 20;
-    int spacing             = 12;
+    Orientation orientation() const { return orientation_; }
+    int padding() const { return padding_; } // Around the children, on every side
+    int spacing() const { return spacing_; } // Between children
+
+    void setOrientation(Orientation orientation) { setField(orientation_, orientation); }
+    void setPadding(int padding) { setField(padding_, padding); }
+    void setSpacing(int spacing) { setField(spacing_, spacing); }
 
     void layout(const SDL_Rect& rect) override;
 
 protected:
     SDL_Point measureContent(const LayoutContext& ctx) override;
+
+private:
+    Orientation orientation_ = Orientation::Vertical;
+    int padding_             = 20;
+    int spacing_             = 12;
 };
 
 // --- Label Widget ---
@@ -90,13 +99,20 @@ private:
 class Button : public ButtonBase {
 public:
     std::function<void()> onClick;
-    bool isDefault = false; // Enter clicks it unless the focused widget uses Enter; drawn with a stronger border
-    bool isCancel  = false; // Esc clicks it unless something else uses Esc
 
     Button(std::string txt, int w, int h);
 
     void setText(const std::string& newText);
     const std::string& getText() const { return text; }
+
+    // The default button: Enter clicks it unless the focused widget uses
+    // Enter; drawn in the accent color with a stronger border
+    bool isDefault() const { return default_; }
+    void setDefault(bool isDefault) { setField(default_, isDefault, false); }
+
+    // The cancel button: Esc clicks it unless something else uses Esc
+    bool isCancel() const { return cancel_; }
+    void setCancel(bool isCancel) { cancel_ = isCancel; }
 
     // Calls onClick, as a click or key press does
     void click() override;
@@ -112,6 +128,8 @@ private:
     static constexpr int kPaddingX  = 16;
     static constexpr int kMinHeight = 38;
 
+    bool default_ = false;
+    bool cancel_  = false;
     std::string text;
     CachedText cache;
     TextMeasureCache measured;

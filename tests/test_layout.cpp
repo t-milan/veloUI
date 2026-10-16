@@ -80,8 +80,8 @@ TEST_CASE(label_halign_center_left_right_and_stretch) {
 TEST_CASE(british_spelling_and_case_are_accepted) {
     auto doc = load(R"(<Window><StackPanel><Label id="a" halign="Centre" valign="BOTTOM" /></StackPanel></Window>)");
     auto* label = doc.getById<Label>("a");
-    CHECK(label->hAlign == Align::Center);
-    CHECK(label->vAlign == Align::End);
+    CHECK(label->hAlign() == Align::Center);
+    CHECK(label->vAlign() == Align::End);
 }
 
 TEST_CASE(button_with_explicit_width_centers_or_starts) {
@@ -275,9 +275,9 @@ TEST_CASE(grid_spanning_child_grows_last_auto_track) {
 TEST_CASE(grid_clamps_out_of_range_cells) {
     auto doc = load(R"(
         <Window><Grid columns="50,50" rows="50,50">
-            <Label id="a" text="a" row="5" />
+            <Label id="a" text="a" />
         </Grid></Window>)");
-    doc.getById<Label>("a")->cell.column = -1; // Markup can't give a negative cell, code can
+    doc.getById<Label>("a")->setCell({5, -1}); // Past the last row, and a column markup can't give
     layout(doc, 100, 100);
     CHECK_EQ(rectOf(doc, "a"), std::string("0,50 50x50"));
 }
@@ -299,8 +299,8 @@ TEST_CASE(grid_desired_size_and_default_single_cell) {
 TEST_CASE(grid_markup_spacing_overrides) {
     auto doc   = load(R"(<Window><Grid id="g" spacing="4" rowspacing="9" padding="3" /></Window>)");
     auto* grid = doc.getById<Grid>("g");
-    CHECK_EQ(grid->rowSpacing, 9);
-    CHECK_EQ(grid->columnSpacing, 4);
-    CHECK_EQ(grid->padding, 3);
-    CHECK(grid->rows.empty());
+    CHECK_EQ(grid->rowSpacing(), 9);
+    CHECK_EQ(grid->columnSpacing(), 4);
+    CHECK_EQ(grid->padding(), 3);
+    CHECK(grid->rows().empty());
 }

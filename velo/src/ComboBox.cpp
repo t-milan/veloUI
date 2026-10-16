@@ -85,7 +85,7 @@ SDL_Point ComboBox::measureContent(const LayoutContext& ctx) {
         widest_              = std::max(widest_, size.x);
         lineH                = std::max(lineH, size.y);
     }
-    const SDL_Point hint = measuredPlaceholder_.measure(ctx, placeholder);
+    const SDL_Point hint = measuredPlaceholder_.measure(ctx, placeholder_);
     lineH                = std::max(lineH, hint.y);
     return {std::max(widest_, hint.x) + px(kPaddingX) + px(kArrowWidth),
             std::max(lineH + px(kPaddingY) * 2, px(kMinHeight))};
@@ -322,7 +322,7 @@ void ComboBox::render(RenderContext& ctx) {
     if (selected_ >= 0) {
         textCache_.update(ctx, items_[selected_], enabled ? theme.textPrimary : theme.textDisabled);
     } else {
-        textCache_.update(ctx, placeholder, enabled ? theme.inputPlaceholder : theme.textDisabled);
+        textCache_.update(ctx, placeholder_, enabled ? theme.inputPlaceholder : theme.textDisabled);
     }
     const int arrowWidth    = px(kArrowWidth);
     const SDL_Rect textArea = {bounds.x + px(kPaddingX), bounds.y, std::max(bounds.w - px(kPaddingX) - arrowWidth, 0),

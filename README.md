@@ -208,12 +208,12 @@ int main(int argc, char* argv[]) try {
 }
 ```
 
-Widget setters (`setText()`, `setChecked()`, `addItem()`...) tell their window
-to re-run layout (a new label text may change its size) or just repaint, and
-do nothing when the value is unchanged. Redraws caused by input (hover, press)
-are tracked too. Public fields such as `width`, `margin` or `placeholder` can't
-do that: after changing one in a shown window, call `Window::markDirty()`.
-For anything beyond a toy,
+Widget setters (`setText()`, `setWidth()`, `setMargin()`, `setChecked()`,
+`addItem()`...) tell their window to re-run layout (a new label text may
+change its size) or just repaint, and do nothing when the value is
+unchanged. Redraws caused by input (hover, press) are tracked too. The few
+public fields left (`id`, `tabStop`, callbacks such as `onClick`) don't change
+what a window shows. For anything beyond a toy,
 put the logic in a Presenter behind a View interface, as `examples/diagnostics`
 does, so it can be tested without SDL.
 
@@ -238,8 +238,6 @@ The [docs](docs/README.md) cover each part of the library in depth:
 - Widgets: `StackPanel`, `Grid`, `ScrollViewer`, `Label`, `Button`, `TextBox`,
   `CheckBox`, `RadioButton`, `ComboBox` and `TabControl`. No text wrapping yet.
 - One font at a fixed 16 px size (scaled with the window).
-- Public widget fields (`width`, `margin`, `placeholder`...) don't update a
-  shown window when changed; call `Window::markDirty()` afterwards.
 - Only Windows has been tested: the build, custom chrome (on Windows 11) and
   high DPI.
 

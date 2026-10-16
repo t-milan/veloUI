@@ -174,7 +174,7 @@ void MenuItem::activate() {
 }
 
 // --- MenuBar ---
-MenuBar::MenuBar() { height = kHeight; }
+MenuBar::MenuBar() { setHeight(kHeight); }
 
 MenuItem* MenuBar::addMenu(std::unique_ptr<MenuItem> menu) {
     adopt(*menu);

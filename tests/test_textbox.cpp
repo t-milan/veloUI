@@ -295,7 +295,7 @@ TEST_CASE(textbox_is_built_from_markup) {
     CHECK(box != nullptr);
     if (box) {
         CHECK_EQ(box->getText(), std::string("Ada"));
-        CHECK_EQ(box->placeholder, std::string("Your name"));
+        CHECK_EQ(box->placeholder(), std::string("Your name"));
         CHECK(box->acceptsFocus());
     }
 }

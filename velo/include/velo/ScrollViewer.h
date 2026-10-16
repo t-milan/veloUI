@@ -33,8 +33,10 @@ public:
     static constexpr int kBarSize = 12; // Thickness of a scroll bar, in logical pixels
     static constexpr int kStep    = 48; // Logical pixels scrolled per wheel notch or arrow key
 
-    ScrollBar vertical   = ScrollBar::Auto;
-    ScrollBar horizontal = ScrollBar::Disabled;
+    ScrollBar verticalScrollBar() const { return vertical_; }
+    ScrollBar horizontalScrollBar() const { return horizontal_; }
+    void setVerticalScrollBar(ScrollBar bar) { setField(vertical_, bar); }
+    void setHorizontalScrollBar(ScrollBar bar) { setField(horizontal_, bar); }
 
     // Scroll position: how far the content is scrolled right and down, in
     // window pixels like all positions (it scales with the window's scale)
@@ -85,6 +87,9 @@ private:
     bool pressBar(Part part, int x, int y); // Starts a thumb drag or pages
     bool dragTo(int x, int y);
     bool passToContent(const SDL_Event& e, int x, int y);
+
+    ScrollBar vertical_   = ScrollBar::Auto;
+    ScrollBar horizontal_ = ScrollBar::Disabled;
 
     SDL_Point offset_   = {0, 0};
     SDL_Point extent_   = {0, 0};

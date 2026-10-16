@@ -46,7 +46,7 @@ std::string rectOf(const UIDocument& doc, const std::string& id) {
 }
 
 std::string marginOf(const UIDocument& doc, const std::string& id) {
-    const velo::Thickness& m = doc.getById<Widget>(id)->margin;
+    const velo::Thickness& m = doc.getById<Widget>(id)->margin();
     return std::to_string(m.left) + "," + std::to_string(m.top) + "," + std::to_string(m.right) + "," +
            std::to_string(m.bottom);
 }
@@ -189,11 +189,11 @@ TEST_CASE(scroll_viewer_markup) {
         </StackPanel></Window>)");
     using Bar  = ScrollViewer::ScrollBar;
     auto* plain = doc.getById<ScrollViewer>("plain");
-    CHECK(plain->vertical == Bar::Auto && plain->horizontal == Bar::Disabled);
+    CHECK(plain->verticalScrollBar() == Bar::Auto && plain->horizontalScrollBar() == Bar::Disabled);
     auto* set = doc.getById<ScrollViewer>("set");
-    CHECK(set->vertical == Bar::Disabled && set->horizontal == Bar::Visible);
+    CHECK(set->verticalScrollBar() == Bar::Disabled && set->horizontalScrollBar() == Bar::Visible);
     auto* hidden = doc.getById<ScrollViewer>("hidden");
-    CHECK(hidden->vertical == Bar::Hidden && hidden->horizontal == Bar::Auto);
+    CHECK(hidden->verticalScrollBar() == Bar::Hidden && hidden->horizontalScrollBar() == Bar::Auto);
 }
 
 TEST_CASE(scroll_viewer_shows_a_bar_and_scrolls_the_content) {

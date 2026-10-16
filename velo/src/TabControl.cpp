@@ -150,7 +150,7 @@ void TabControl::layout(const SDL_Rect& rect) {
     laidOut_ = true;
     const int t = thickness_, line = px(1);
     const int x = rect.x, y = rect.y, w = rect.w, h = rect.h;
-    switch (placement) {
+    switch (placement_) {
     case Placement::Top:
         strip_   = {x, y, w, std::min(t, h)};
         content_ = {x, y + t + line, w, h - t - line};
@@ -490,7 +490,7 @@ void TabControl::render(RenderContext& ctx) {
     SDL_Renderer* renderer = ctx.renderer;
     const int line         = px(1);
     setDrawColor(renderer, ctx.theme.menuSeparator);
-    switch (placement) {
+    switch (placement_) {
     case Placement::Top:    fillRect(renderer, {bounds.x, strip_.y + strip_.h, bounds.w, line}); break;
     case Placement::Bottom: fillRect(renderer, {bounds.x, strip_.y - line, bounds.w, line}); break;
     case Placement::Left:   fillRect(renderer, {strip_.x + strip_.w, bounds.y, line, bounds.h}); break;
@@ -531,7 +531,7 @@ void TabControl::renderTab(RenderContext& ctx, int index) {
         const int x = shade.x + ends, w = std::max(shade.w - ends * 2, 1);
         const int y = shade.y + ends, h = std::max(shade.h - ends * 2, 1);
         SDL_Rect bar;
-        switch (placement) {
+        switch (placement_) {
         case Placement::Top:    bar = {x, shade.y + shade.h - thick, w, thick}; break;
         case Placement::Bottom: bar = {x, shade.y, w, thick}; break;
         case Placement::Left:   bar = {shade.x, y, thick, h}; break;

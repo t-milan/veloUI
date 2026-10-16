@@ -33,8 +33,8 @@ bool innerScrolls(const Widget& widget, int x, int y, float dx, float dy) {
 
 SDL_Point ScrollViewer::measureContent(const LayoutContext& ctx) {
     SDL_Point size = Widget::measureContent(ctx);
-    if (vertical == ScrollBar::Visible) size.x += px(kBarSize);
-    if (horizontal == ScrollBar::Visible) size.y += px(kBarSize);
+    if (vertical_ == ScrollBar::Visible) size.x += px(kBarSize);
+    if (horizontal_ == ScrollBar::Visible) size.y += px(kBarSize);
     return size;
 }
 
@@ -48,10 +48,10 @@ void ScrollViewer::layout(const SDL_Rect& rect) {
 
     // A horizontal bar takes height, which can make a vertical one necessary
     const int barSize = px(kBarSize);
-    barV_ = vertical == ScrollBar::Visible || (vertical == ScrollBar::Auto && wants.y > rect.h);
-    barH_ = horizontal == ScrollBar::Visible ||
-            (horizontal == ScrollBar::Auto && wants.x > rect.w - (barV_ ? barSize : 0));
-    if (barH_ && !barV_ && vertical == ScrollBar::Auto && wants.y > rect.h - barSize) barV_ = true;
+    barV_ = vertical_ == ScrollBar::Visible || (vertical_ == ScrollBar::Auto && wants.y > rect.h);
+    barH_ = horizontal_ == ScrollBar::Visible ||
+            (horizontal_ == ScrollBar::Auto && wants.x > rect.w - (barV_ ? barSize : 0));
+    if (barH_ && !barV_ && vertical_ == ScrollBar::Auto && wants.y > rect.h - barSize) barV_ = true;
 
     viewport_ = {rect.x, rect.y, std::max(rect.w - (barV_ ? barSize : 0), 0),
                  std::max(rect.h - (barH_ ? barSize : 0), 0)};
@@ -62,8 +62,8 @@ void ScrollViewer::layout(const SDL_Rect& rect) {
         offset_      = {static_cast<int>(SDL_lroundf(offset_.x * ratio)), static_cast<int>(SDL_lroundf(offset_.y * ratio))};
         offsetScale_ = scale();
     }
-    extent_   = {scrolls(horizontal) ? std::max(wants.x, viewport_.w) : viewport_.w,
-                 scrolls(vertical) ? std::max(wants.y, viewport_.h) : viewport_.h};
+    extent_   = {scrolls(horizontal_) ? std::max(wants.x, viewport_.w) : viewport_.w,
+                 scrolls(vertical_) ? std::max(wants.y, viewport_.h) : viewport_.h};
 
     // The content may have shrunk, or the viewport grown
     const SDL_Point most = maxOffset();
@@ -83,7 +83,7 @@ SDL_Point ScrollViewer::maxOffset() const {
 }
 
 bool ScrollViewer::scrollTo(int x, int y) {
-    SDL_Point to = {scrolls(horizontal) ? std::max(x, 0) : 0, scrolls(vertical) ? std::max(y, 0) : 0};
+    SDL_Point to = {scrolls(horizontal_) ? std::max(x, 0) : 0, scrolls(vertical_) ? std::max(y, 0) : 0};
     if (laidOut_) {
         const SDL_Point most = maxOffset();
         to                   = {std::min(to.x, most.x), std::min(to.y, most.y)};

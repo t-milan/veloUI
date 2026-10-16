@@ -234,19 +234,21 @@ void registerId(Widget& widget, const MarkupNode& node, UIDocument& doc) {
 void applyCommonAttributes(Widget& widget, const MarkupNode& node) {
     const Attributes attrs(node);
     widget.setEnabled(attrs.flag("enabled", widget.isEnabled()));
-    widget.tabStop   = attrs.flag("tabstop", widget.tabStop);
-    widget.width     = attrs.size("width", widget.width);
-    widget.height    = attrs.size("height", widget.height);
-    widget.minWidth  = attrs.number("minwidth", widget.minWidth, 0);
-    widget.minHeight = attrs.number("minheight", widget.minHeight, 0);
-    widget.margin    = attrs.thickness("margin", widget.margin);
-    widget.hAlign    = horizontalAlign(attrs, widget.hAlign);
-    widget.vAlign    = verticalAlign(attrs, widget.vAlign);
+    widget.tabStop = attrs.flag("tabstop", widget.tabStop);
+    widget.setWidth(attrs.size("width", widget.width()));
+    widget.setHeight(attrs.size("height", widget.height()));
+    widget.setMinWidth(attrs.number("minwidth", widget.minWidth(), 0));
+    widget.setMinHeight(attrs.number("minheight", widget.minHeight(), 0));
+    widget.setMargin(attrs.thickness("margin", widget.margin()));
+    widget.setHAlign(horizontalAlign(attrs, widget.hAlign()));
+    widget.setVAlign(verticalAlign(attrs, widget.vAlign()));
 
-    widget.cell.row        = attrs.number("row", 0, 0);
-    widget.cell.column     = attrs.number("column", 0, 0);
-    widget.cell.rowSpan    = attrs.number("rowspan", 1, 1);
-    widget.cell.columnSpan = attrs.number("columnspan", 1, 1);
+    GridCell cell;
+    cell.row        = attrs.number("row", 0, 0);
+    cell.column     = attrs.number("column", 0, 0);
+    cell.rowSpan    = attrs.number("rowspan", 1, 1);
+    cell.columnSpan = attrs.number("columnspan", 1, 1);
+    widget.setCell(cell);
 }
 
 } // namespace
@@ -291,30 +293,30 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
 
     if (node.tag == "StackPanel") {
         checkAttributes(node, {"orientation", "padding", "spacing"});
-        using Orientation  = StackPanel::Orientation;
-        auto panel         = std::make_unique<StackPanel>();
-        panel->orientation = attrs.keyword("orientation", Orientation::Vertical,
-                                           {{"vertical", Orientation::Vertical}, {"horizontal", Orientation::Horizontal}},
-                                           "'vertical' or 'horizontal'");
-        panel->padding     = attrs.number("padding", 24, 0);
-        panel->spacing     = attrs.number("spacing", 14, 0);
-        widget             = std::move(panel);
+        using Orientation = StackPanel::Orientation;
+        auto panel        = std::make_unique<StackPanel>();
+        panel->setOrientation(attrs.keyword("orientation", Orientation::Vertical,
+                                            {{"vertical", Orientation::Vertical}, {"horizontal", Orientation::Horizontal}},
+                                            "'vertical' or 'horizontal'"));
+        panel->setPadding(attrs.number("padding", 24, 0));
+        panel->setSpacing(attrs.number("spacing", 14, 0));
+        widget = std::move(panel);
     } else if (node.tag == "Grid") {
         checkAttributes(node, {"rows", "columns", "padding", "spacing", "rowspacing", "columnspacing"});
-        auto grid           = std::make_unique<Grid>();
-        grid->rows          = attrs.tracks("rows");
-        grid->columns       = attrs.tracks("columns");
-        grid->padding       = attrs.number("padding", 0, 0);
-        const int spacing   = attrs.number("spacing", 0, 0);
-        grid->rowSpacing    = attrs.number("rowspacing", spacing, 0);
-        grid->columnSpacing = attrs.number("columnspacing", spacing, 0);
-        widget              = std::move(grid);
+        auto grid = std::make_unique<Grid>();
+        grid->setRows(attrs.tracks("rows"));
+        grid->setColumns(attrs.tracks("columns"));
+        grid->setPadding(attrs.number("padding", 0, 0));
+        const int spacing = attrs.number("spacing", 0, 0);
+        grid->setRowSpacing(attrs.number("rowspacing", spacing, 0));
+        grid->setColumnSpacing(attrs.number("columnspacing", spacing, 0));
+        widget = std::move(grid);
     } else if (node.tag == "ScrollViewer") {
         checkAttributes(node, {"vscroll", "hscroll"});
-        auto viewer        = std::make_unique<ScrollViewer>();
-        viewer->vertical   = scrollBar(attrs, "vscroll", viewer->vertical);
-        viewer->horizontal = scrollBar(attrs, "hscroll", viewer->horizontal);
-        widget             = std::move(viewer);
+        auto viewer = std::make_unique<ScrollViewer>();
+        viewer->setVerticalScrollBar(scrollBar(attrs, "vscroll", viewer->verticalScrollBar()));
+        viewer->setHorizontalScrollBar(scrollBar(attrs, "hscroll", viewer->horizontalScrollBar()));
+        widget = std::move(viewer);
     } else if (node.tag == "Label") {
         checkAttributes(node, {"text", "color"});
         checkNoChildren(node);
@@ -331,16 +333,16 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
     } else if (node.tag == "Button") {
         checkAttributes(node, {"text", "default", "cancel"});
         checkNoChildren(node);
-        auto button       = std::make_unique<Button>(attrs.text("text"), 150, 38); // Default size; attributes override
-        button->isDefault = attrs.flag("default", false);
-        button->isCancel  = attrs.flag("cancel", false);
-        widget            = std::move(button);
+        auto button = std::make_unique<Button>(attrs.text("text"), 150, 38); // Default size; attributes override
+        button->setDefault(attrs.flag("default", false));
+        button->setCancel(attrs.flag("cancel", false));
+        widget = std::move(button);
     } else if (node.tag == "TextBox") {
         checkAttributes(node, {"text", "placeholder"});
         checkNoChildren(node);
-        auto box         = std::make_unique<TextBox>(attrs.text("text"));
-        box->placeholder = attrs.text("placeholder");
-        widget           = std::move(box);
+        auto box = std::make_unique<TextBox>(attrs.text("text"));
+        box->setPlaceholder(attrs.text("placeholder"));
+        widget = std::move(box);
     } else if (node.tag == "CheckBox") {
         checkAttributes(node, {"text", "checked"});
         checkNoChildren(node);
@@ -356,8 +358,8 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
     } else if (node.tag == "ComboBox") {
         // Its children are the items, not widgets
         checkAttributes(node, {"placeholder", "selectedindex"});
-        auto combo         = std::make_unique<ComboBox>();
-        combo->placeholder = attrs.text("placeholder");
+        auto combo = std::make_unique<ComboBox>();
+        combo->setPlaceholder(attrs.text("placeholder"));
         for (const auto& child : node.children) {
             if (child.tag != "Item") fail(child, "<ComboBox> can contain only <Item>s, found " + element(child));
             checkAttributes(child, {"text"}, false);
@@ -372,12 +374,12 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
     } else if (node.tag == "TabControl") {
         // Its children are its tabs
         checkAttributes(node, {"placement", "selectedindex", "allowreorder", "allowrename"});
-        using Placement    = TabControl::Placement;
-        auto tabs          = std::make_unique<TabControl>();
-        tabs->placement    = attrs.keyword("placement", Placement::Top,
-                                           {{"top", Placement::Top}, {"bottom", Placement::Bottom},
-                                            {"left", Placement::Left}, {"right", Placement::Right}},
-                                           "'top', 'bottom', 'left' or 'right'");
+        using Placement = TabControl::Placement;
+        auto tabs       = std::make_unique<TabControl>();
+        tabs->setPlacement(attrs.keyword("placement", Placement::Top,
+                                         {{"top", Placement::Top}, {"bottom", Placement::Bottom},
+                                          {"left", Placement::Left}, {"right", Placement::Right}},
+                                         "'top', 'bottom', 'left' or 'right'"));
         tabs->allowReorder = attrs.flag("allowreorder", false);
         tabs->allowRename  = attrs.flag("allowrename", false);
         for (const auto& child : node.children) {

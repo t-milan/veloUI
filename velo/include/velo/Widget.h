@@ -131,6 +131,11 @@ struct Thickness {
     int top    = 0;
     int right  = 0;
     int bottom = 0;
+
+    bool operator==(const Thickness& o) const {
+        return left == o.left && top == o.top && right == o.right && bottom == o.bottom;
+    }
+    bool operator!=(const Thickness& o) const { return !(*this == o); }
 };
 
 // Cell of a child inside a Grid parent (ignored by other containers)
@@ -139,6 +144,11 @@ struct GridCell {
     int column     = 0;
     int rowSpan    = 1;
     int columnSpan = 1;
+
+    bool operator==(const GridCell& o) const {
+        return row == o.row && column == o.column && rowSpan == o.rowSpan && columnSpan == o.columnSpan;
+    }
+    bool operator!=(const GridCell& o) const { return !(*this == o); }
 };
 
 class Window;
@@ -163,27 +173,38 @@ class Window;
 // A disabled widget (setEnabled(false)) and everything inside it take no mouse
 // input and can't be focused, and draw greyed out: render() checks isEnabled().
 //
-// Setters that change what a widget shows (setText(), setChecked(),
-// addChild()...) call invalidate(), so its window lays out again or repaints
-// on its own. Public fields (width, margin, placeholder...) can't: after
-// changing those in a shown window, call Window::markDirty().
+// Setters that change what a widget shows (setText(), setWidth(),
+// setChecked(), addChild()...) call invalidate(), so its window lays out
+// again or repaints on its own. The public fields (id, tabStop, callbacks...)
+// don't change what a window shows.
 class Widget {
 public:
     std::string id;
     SDL_Rect bounds = {0, 0, 0, 0}; // Final rect from the last layout, in window pixels
-
-    // In logical pixels, like all sizes set in markup
-    int width     = 0; // Explicit size; 0 sizes the widget to its content
-    int height    = 0;
-    int minWidth  = 0; // Lower bound for the desired size, explicit or content
-    int minHeight = 0;
-    Thickness margin;
-    Align hAlign  = Align::Stretch;
-    Align vAlign  = Align::Stretch;
-    GridCell cell;
-    bool tabStop  = true; // false: Tab skips the widget, though a click still focuses it
+    bool tabStop    = true;         // false: Tab skips the widget, though a click still focuses it
 
     virtual ~Widget() = default;
+
+    // Size, margin, alignment and grid cell, in logical pixels like all sizes
+    // set in markup. A width or height of 0 sizes the widget to its content;
+    // the minimum size bounds the desired size, explicit or content.
+    int width() const { return width_; }
+    int height() const { return height_; }
+    int minWidth() const { return minWidth_; }
+    int minHeight() const { return minHeight_; }
+    const Thickness& margin() const { return margin_; }
+    Align hAlign() const { return hAlign_; }
+    Align vAlign() const { return vAlign_; }
+    const GridCell& cell() const { return cell_; }
+
+    void setWidth(int width) { setField(width_, width); }
+    void setHeight(int height) { setField(height_, height); }
+    void setMinWidth(int minWidth) { setField(minWidth_, minWidth); }
+    void setMinHeight(int minHeight) { setField(minHeight_, minHeight); }
+    void setMargin(const Thickness& margin) { setField(margin_, margin); }
+    void setHAlign(Align align) { setField(hAlign_, align); }
+    void setVAlign(Align align) { setField(vAlign_, align); }
+    void setCell(const GridCell& cell) { setField(cell_, cell); }
 
     // Returns true if the event caused a visual state change requiring a redraw.
     // Mouse events only: keys go to the focused widget's handleKey().
@@ -305,6 +326,14 @@ protected:
     // the factory builds the tree. Setters skip it when nothing changed.
     void invalidate(bool layout = true);
 
+    // For setters: sets field to value and, if that changed it, invalidates
+    template <typename T>
+    void setField(T& field, const T& value, bool layout = true) {
+        if (field == value) return;
+        field = value;
+        invalidate(layout);
+    }
+
     // For a widget kept outside children (a menu's items, a tab control's
     // rename box): makes this its parent, so its invalidate() reaches the window
     void adopt(Widget& part) { part.parent_ = this; }
@@ -318,6 +347,15 @@ private:
 
     // Set by Window on the roots of its trees; invalidate() calls the root's
     std::function<void(bool layout)> invalidated_;
+
+    int width_     = 0;
+    int height_    = 0;
+    int minWidth_  = 0;
+    int minHeight_ = 0;
+    Thickness margin_;
+    Align hAlign_  = Align::Stretch;
+    Align vAlign_  = Align::Stretch;
+    GridCell cell_;
 
     SDL_Point desired_    = {0, 0};
     float scale_          = 1.0f;
