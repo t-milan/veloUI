@@ -21,6 +21,21 @@ SDL_Event pointerFarAway() {
     return e;
 }
 
+// Keys pressed on their own on the way to a character or shortcut
+bool isModifierKey(SDL_Keycode key) {
+    switch (key) {
+    case SDLK_LSHIFT: case SDLK_RSHIFT:
+    case SDLK_LCTRL:  case SDLK_RCTRL:
+    case SDLK_LALT:   case SDLK_RALT:
+    case SDLK_LGUI:   case SDLK_RGUI:
+    case SDLK_MODE:   case SDLK_CAPSLOCK:
+    case SDLK_NUMLOCKCLEAR: case SDLK_SCROLLLOCK:
+        return true;
+    default:
+        return false;
+    }
+}
+
 void setDrawColor(SDL_Renderer* renderer, const SDL_Color& c) {
     SDL_SetRenderDrawColor(renderer, c.r, c.g, c.b, c.a);
 }
@@ -427,6 +442,7 @@ bool TabControl::handleKey(const SDL_KeyboardEvent& key) {
             }
         }
         if (editor_.handleKey(key)) return true;
+        if (isModifierKey(key.key)) return false; // Shift for a capital, Ctrl for a shortcut
         endRename(true); // Keys the box doesn't use (Tab, Ctrl+Tab, menu keys) end the edit and work as usual
     }
 

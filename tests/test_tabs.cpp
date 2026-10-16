@@ -705,6 +705,13 @@ TEST_CASE(rename_box_keeps_its_keys_and_clicks) {
     CHECK(tabs.isRenaming());
     CHECK_EQ(tabs.selectedIndex(), 1);
 
+    // Modifiers pressed on their own, on the way to a capital or a shortcut, don't end it
+    tapKey(f, window, SDLK_LSHIFT, SDL_KMOD_LSHIFT);
+    tapKey(f, window, SDLK_RSHIFT, SDL_KMOD_RSHIFT);
+    tapKey(f, window, SDLK_LCTRL, SDL_KMOD_LCTRL);
+    tapKey(f, window, SDLK_CAPSLOCK);
+    CHECK(tabs.isRenaming());
+
     // A press in the box places the caret rather than ending the edit or dragging
     const SDL_Rect box = tabs.renameBox().bounds;
     mouseAt(window, SDL_EVENT_MOUSE_BUTTON_DOWN, box.x + box.w - 3, box.y + box.h / 2);
