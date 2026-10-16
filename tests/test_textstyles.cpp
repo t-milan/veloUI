@@ -42,7 +42,7 @@ public:
     }
 
 protected:
-    SDL_Point measureContent(const velo::LayoutContext& ctx) override {
+    SDL_Point measureContent(const velo::LayoutContext& ctx, SDL_Point) override {
         body = ctx.font;
         for (TextStyle style : kStyles) measured[static_cast<int>(style)] = ctx.fontFor(style);
         return {10, 10};

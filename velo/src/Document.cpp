@@ -318,7 +318,7 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
         viewer->setHorizontalScrollBar(scrollBar(attrs, "hscroll", viewer->horizontalScrollBar()));
         widget = std::move(viewer);
     } else if (node.tag == "Label") {
-        checkAttributes(node, {"text", "color", "style"});
+        checkAttributes(node, {"text", "color", "style", "wrap"});
         checkNoChildren(node);
         // "primary" (default) or "secondary" follow the theme; #RRGGBB is fixed
         const std::string text  = attrs.text("text");
@@ -338,6 +338,7 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
                                            {"subtitle", TextStyle::Subtitle},
                                            {"title", TextStyle::Title}},
                                           "'caption', 'body', 'bodystrong', 'subtitle' or 'title'"));
+        label->setWrap(attrs.flag("wrap", false));
         widget = std::move(label);
     } else if (node.tag == "Button") {
         checkAttributes(node, {"text", "default", "cancel"});

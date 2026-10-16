@@ -113,7 +113,7 @@ void TextBox::select(size_t anchor, size_t caret) {
 }
 
 // --- Measuring and layout ---
-SDL_Point TextBox::measureContent(const LayoutContext& ctx) {
+SDL_Point TextBox::measureContent(const LayoutContext& ctx, SDL_Point) {
     font_        = ctx.font;
     measureText_ = ctx.measureText;
     lineHeight_  = ctx.textSize("Ag").y;

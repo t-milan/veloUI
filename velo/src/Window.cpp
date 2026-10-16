@@ -129,13 +129,15 @@ Window::Window(Application& app, UIDocument document, Window* parent)
 
     // The document keeps its declared size; custom chrome and a menu bar add their
     // height above it. width/height="auto" take the content's own size, but never
-    // narrower than the title bar and the menu bar need.
+    // narrower than the title bar and the menu bar need. With a width, an auto
+    // height fits text wrapped to that width.
     const int chromeHeight = (customChrome ? scaled(TitleBar::kHeight, scale_) : 0) +
                              (doc_.menu ? scaled(MenuBar::kHeight, scale_) : 0);
     int width              = scaled(doc_.width, scale_);
     int height             = scaled(doc_.height, scale_);
     if (width <= 0 || height <= 0) {
-        const SDL_Point content = doc_.root ? doc_.root->measure(layoutCtx_) : SDL_Point{0, 0};
+        const SDL_Point space   = {width > 0 ? width : kUnbounded, height > 0 ? height : kUnbounded};
+        const SDL_Point content = doc_.root ? doc_.root->measure(layoutCtx_, space) : SDL_Point{0, 0};
         if (width <= 0) {
             width = content.x;
             if (titleBar_) width = std::max(width, titleBar_->minimumWidth(layoutCtx_));

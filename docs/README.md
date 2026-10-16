@@ -5,7 +5,8 @@ Start with the [README](../README.md) for building VeloUI and a first program.
 ## Guides
 
 - [Markup reference](markup.md): elements, attributes and markup errors
-- [Layout](layout.md): the two layout passes, `StackPanel`, `Grid` and margins
+- [Layout](layout.md): the two layout passes, `StackPanel`, `Grid`, margins
+  and wrapping text
 - [Scrolling](scrolling.md): `ScrollViewer`, scroll bars, the wheel and keys
 - [Menus](menus.md): the menu bar, access keys and shortcuts
 - [Windows and dialogs](windows-and-dialogs.md): several windows, modal
@@ -48,7 +49,7 @@ velo/include/velo/
                          TextStyle and the contexts' fontFor(),
                          focus/text input/tick/popup hooks, drawing helpers (incl. rounded
                          rectangles, glyphs and ClipScope),
-                         CachedText
+                         WrappedText (line breaking) and CachedText
   Widgets.h              StackPanel, Label, ButtonBase, Button
   Window.h               a window or dialog: getById<T>(), markDirty(), openDialog(), close(), focus, theme()
 velo/src/

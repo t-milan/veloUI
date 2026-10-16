@@ -232,6 +232,12 @@ SDL_Point LayoutContext::textSize(const std::string& text, TTF_Font* withFont) c
     return size;
 }
 
+int LayoutContext::lineSkip(TTF_Font* withFont) const {
+    if (measureText) return measureText("Ag").y;
+    if (!withFont) withFont = font;
+    return withFont ? TTF_GetFontLineSkip(withFont) : 0;
+}
+
 SDL_Point TextMeasureCache::measure(const LayoutContext& ctx, const std::string& text, TTF_Font* font) {
     if (ctx.measureText) return ctx.measureText(text);
     if (!font) font = ctx.font;
@@ -242,6 +248,141 @@ SDL_Point TextMeasureCache::measure(const LayoutContext& ctx, const std::string&
         valid_ = true;
     }
     return size_;
+}
+
+namespace {
+
+bool isContinuationByte(char c) { return (static_cast<unsigned char>(c) & 0xC0) == 0x80; }
+
+// How many of candidates[first...] (ascending) fits() is true for, counting
+// from first: a binary search, as text gets no narrower when it gets longer
+template <typename Fits>
+size_t countFitting(const std::vector<size_t>& candidates, size_t first, Fits fits) {
+    size_t lo = first, hi = candidates.size(); // Fits before lo, doesn't from hi
+    while (lo < hi) {
+        const size_t mid = lo + (hi - lo) / 2;
+        if (fits(candidates[mid])) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo - first;
+}
+
+// Appends the lines of paragraph, which has no '\n', broken to fit maxWidth.
+// Returns true if it had to break it.
+template <typename Width>
+bool wrapParagraph(std::string_view paragraph, int maxWidth, Width width, std::vector<std::string_view>& lines) {
+    if (maxWidth == kUnbounded || width(paragraph) <= maxWidth) {
+        lines.push_back(paragraph);
+        return false;
+    }
+
+    // Where the words end: before each run of spaces, and at the end
+    std::vector<size_t> wordEnds;
+    for (size_t i = 1; i <= paragraph.size(); ++i) {
+        if (i == paragraph.size() || (paragraph[i] == ' ' && paragraph[i - 1] != ' ')) wordEnds.push_back(i);
+    }
+
+    size_t start = 0, word = 0; // The line's start, and the first word that ends after it
+    while (start < paragraph.size()) {
+        while (wordEnds[word] <= start) ++word;
+        auto fits = [&](size_t end) { return width(paragraph.substr(start, end - start)) <= maxWidth; };
+
+        // As many words as fit or, if even the first is too wide, as many of its
+        // characters, at least one
+        size_t end       = 0;
+        const size_t fit = countFitting(wordEnds, word, fits);
+        if (fit > 0) {
+            end = wordEnds[word + fit - 1];
+        } else {
+            std::vector<size_t> chars;
+            for (size_t i = start + 1; i <= wordEnds[word]; ++i) {
+                if (i == wordEnds[word] || !isContinuationByte(paragraph[i])) chars.push_back(i);
+            }
+            end = chars[std::max<size_t>(countFitting(chars, 0, fits), 1) - 1];
+        }
+        lines.push_back(paragraph.substr(start, end - start));
+
+        const bool wordEnded = fit > 0 || end == wordEnds[word];
+        start                = end;
+        if (wordEnded) {
+            while (start < paragraph.size() && paragraph[start] == ' ') ++start; // Spaces at the break
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+// MinGW's SJLJ exceptions cost every call of a function with objects to
+// destroy, also one that returns early: WrappedText::wrap() stays out of
+// WrappedText::measure(), so a measure that changes nothing stays cheap
+#if defined(__GNUC__)
+#define VELO_NOINLINE __attribute__((noinline))
+#elif defined(_MSC_VER)
+#define VELO_NOINLINE __declspec(noinline)
+#else
+#define VELO_NOINLINE
+#endif
+
+SDL_Point WrappedText::measure(const LayoutContext& ctx, const std::string& text, int maxWidth, TTF_Font* font) {
+    if (!font) font = ctx.font;
+
+    // The last lines still fit and wrapping again would give the same ones:
+    // nothing was broken, or the width shrank (no further than the lines)
+    if (!ctx.measureText && valid_ && font_ == font && text_ == text && size_.x <= maxWidth &&
+        (maxWidth <= maxWidth_ || !broken_)) {
+        return size_;
+    }
+    valid_ = !ctx.measureText; // Like TextMeasureCache, remembers only what a font measured
+    if (valid_) {
+        text_     = text;
+        font_     = font;
+        maxWidth_ = maxWidth;
+    }
+    broken_ = false;
+
+    // Most text is a single line that fits, measured as a single line always was
+    if (text.find('\n') == std::string::npos) {
+        size_ = ctx.textSize(text, font);
+        if (maxWidth == kUnbounded || size_.x <= maxWidth) {
+            lines_ = text;
+            return size_;
+        }
+    }
+    wrap(ctx, text, maxWidth, font);
+    return size_;
+}
+
+VELO_NOINLINE void WrappedText::wrap(const LayoutContext& ctx, const std::string& text, int maxWidth,
+                                     TTF_Font* font) {
+    auto width = [&](std::string_view line) { return ctx.textSize(std::string(line), font).x; };
+    std::vector<std::string_view> lines;
+    const std::string_view all(text);
+    for (size_t start = 0;;) {
+        const size_t end           = all.find('\n', start);
+        std::string_view paragraph = all.substr(start, end == std::string_view::npos ? end : end - start);
+        if (!paragraph.empty() && paragraph.back() == '\r') paragraph.remove_suffix(1);
+        broken_ |= wrapParagraph(paragraph, maxWidth, width, lines);
+        if (end == std::string_view::npos) break;
+        start = end + 1;
+    }
+
+    if (lines.size() == 1) {
+        lines_.assign(lines[0].data(), lines[0].size());
+        size_ = ctx.textSize(lines_, font); // As a label has always measured a line
+        return;
+    }
+    lines_.clear();
+    int widest = 0;
+    for (size_t i = 0; i < lines.size(); ++i) {
+        if (i > 0) lines_ += '\n';
+        lines_ += lines[i];
+        widest = std::max(widest, width(lines[i]));
+    }
+    size_ = {widest, ctx.textSize("Ag", font).y + ctx.lineSkip(font) * static_cast<int>(lines.size() - 1)};
 }
 
 bool Widget::handleEvent(const SDL_Event& e) {
@@ -279,20 +420,27 @@ bool Widget::isEnabled() const {
     return true;
 }
 
-SDL_Point Widget::measure(const LayoutContext& ctx) {
+SDL_Point Widget::measure(const LayoutContext& ctx, SDL_Point available) {
     scale_            = ctx.scale;
-    SDL_Point content = measureContent(ctx);
+    const int marginX = px(margin_.left) + px(margin_.right);
+    const int marginY = px(margin_.top) + px(margin_.bottom);
+
+    // The content gets the space inside the margin, no more than an explicit size
+    SDL_Point space = {shrink(available.x, marginX), shrink(available.y, marginY)};
+    if (width_ > 0) space.x = std::min(space.x, px(width_));
+    if (height_ > 0) space.y = std::min(space.y, px(height_));
+
+    SDL_Point content = measureContent(ctx, space);
     const int w       = std::max(width_ > 0 ? px(width_) : content.x, px(minWidth_));
     const int h       = std::max(height_ > 0 ? px(height_) : content.y, px(minHeight_));
-    desired_          = {std::max(w + px(margin_.left) + px(margin_.right), 0),
-                         std::max(h + px(margin_.top) + px(margin_.bottom), 0)};
+    desired_          = {std::max(w + marginX, 0), std::max(h + marginY, 0)};
     return desired_;
 }
 
-SDL_Point Widget::measureContent(const LayoutContext& ctx) {
+SDL_Point Widget::measureContent(const LayoutContext& ctx, SDL_Point available) {
     SDL_Point size = {0, 0};
     for (auto& child : children) {
-        SDL_Point childSize = child->measure(ctx);
+        SDL_Point childSize = child->measure(ctx, available);
         size.x              = std::max(size.x, childSize.x);
         size.y              = std::max(size.y, childSize.y);
     }
@@ -332,7 +480,7 @@ void Widget::layout(const SDL_Rect& rect) {
 }
 
 void layoutTree(Widget& root, const SDL_Rect& area, const LayoutContext& ctx) {
-    root.measure(ctx);
+    root.measure(ctx, {area.w, area.h});
     root.arrange(area);
 }
 
@@ -370,6 +518,46 @@ void Widget::setFocused(bool focused) {
     focusChanged(focused);
 }
 
+namespace {
+
+// text in color, its lines one under the other, a line skip apart. SDL_ttf
+// draws the same with TTF_RenderText_Blended_Wrapped, but leaves out an empty
+// last line, which WrappedText counts.
+SDL_Surface* renderLines(TTF_Font* font, const std::string& text, SDL_Color color) {
+    if (text.find('\n') == std::string::npos) return TTF_RenderText_Blended(font, text.c_str(), 0, color);
+
+    std::vector<SDL_Surface*> lines; // Null for an empty line
+    int width = 0;
+    for (size_t start = 0;;) {
+        const size_t end    = text.find('\n', start);
+        const size_t length = (end == std::string::npos ? text.size() : end) - start;
+        SDL_Surface* line   = length > 0 ? TTF_RenderText_Blended(font, text.c_str() + start, length, color) : nullptr;
+        if (line) width = std::max(width, line->w);
+        lines.push_back(line);
+        if (end == std::string::npos) break;
+        start = end + 1;
+    }
+
+    // Lines blended over the color at no opacity keep their color and alpha,
+    // also where a line's descenders reach into the next
+    const int skip     = TTF_GetFontLineSkip(font);
+    const int height   = TTF_GetFontHeight(font) + skip * static_cast<int>(lines.size() - 1);
+    SDL_Surface* block = width > 0 ? SDL_CreateSurface(width, height, SDL_PIXELFORMAT_ARGB8888) : nullptr;
+    if (block) SDL_FillSurfaceRect(block, nullptr, SDL_MapSurfaceRGBA(block, color.r, color.g, color.b, 0));
+    for (size_t i = 0; i < lines.size(); ++i) {
+        if (!lines[i]) continue;
+        if (block) {
+            SDL_Rect at = {0, skip * static_cast<int>(i), lines[i]->w, lines[i]->h};
+            SDL_SetSurfaceBlendMode(lines[i], SDL_BLENDMODE_BLEND);
+            SDL_BlitSurface(lines[i], nullptr, block, &at);
+        }
+        SDL_DestroySurface(lines[i]);
+    }
+    return block;
+}
+
+} // namespace
+
 void CachedText::destroy() {
     if (texture) {
         SDL_DestroyTexture(texture);
@@ -390,7 +578,7 @@ void CachedText::update(RenderContext& ctx, const std::string& newText, SDL_Colo
     renderer = ctx.renderer;
     if (text.empty() || !font) return;
 
-    SDL_Surface* surf = TTF_RenderText_Blended(font, text.c_str(), 0, color);
+    SDL_Surface* surf = renderLines(font, text, color);
     if (surf) {
         texture = SDL_CreateTextureFromSurface(ctx.renderer, surf);
         width   = surf->w;

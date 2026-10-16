@@ -22,6 +22,7 @@ add_executable(velo_tests
     test_titlebar.cpp
     test_toggles.cpp
     test_widgets.cpp
+    test_wrap.cpp
 )
 target_link_libraries(velo_tests PRIVATE velo::velo velo_check)
 velo_copy_runtime_dlls(velo_tests)

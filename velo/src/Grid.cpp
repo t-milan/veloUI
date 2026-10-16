@@ -129,6 +129,39 @@ std::vector<int> finalSizes(const std::vector<GridLength>& tracks, const std::ve
     return sizes;
 }
 
+bool spansStar(const std::vector<GridLength>& tracks, Span span) {
+    for (int i = span.start; i < span.start + span.count; ++i) {
+        if (tracks[i].unit == GridLength::Unit::Star) return true;
+    }
+    return false;
+}
+
+bool hasStar(const std::vector<GridLength>& tracks) { return spansStar(tracks, {0, static_cast<int>(tracks.size())}); }
+
+// Each track's length before the star tracks share out the space: a fixed
+// track's size (logical pixels, scaled), unbounded for auto and star tracks
+std::vector<int> fixedLengths(const std::vector<GridLength>& tracks, float scale) {
+    std::vector<int> lengths(tracks.size(), kUnbounded);
+    for (size_t i = 0; i < tracks.size(); ++i) {
+        if (tracks[i].unit == GridLength::Unit::Pixel) {
+            lengths[i] = scaled(static_cast<int>(std::lround(tracks[i].value)), scale);
+        }
+    }
+    return lengths;
+}
+
+// The length a child spanning span can have: its tracks' lengths and the gaps
+// between them, unbounded if one of them is
+int spanLength(const std::vector<int>& lengths, Span span, int spacing) {
+    if (span.count == 1) return lengths[span.start];
+    int length = gaps(span.count, spacing);
+    for (int i = span.start; i < span.start + span.count; ++i) {
+        if (lengths[i] == kUnbounded) return kUnbounded;
+        length += lengths[i];
+    }
+    return length;
+}
+
 std::vector<int> trackOffsets(const std::vector<int>& sizes, int start, int spacing) {
     std::vector<int> offsets(sizes.size());
     for (size_t i = 0; i < sizes.size(); ++i) {
@@ -168,24 +201,67 @@ void Grid::setColumns(std::vector<GridLength> columns) {
     invalidate();
 }
 
-SDL_Point Grid::measureContent(const LayoutContext& ctx) {
+SDL_Point Grid::measureContent(const LayoutContext& ctx, SDL_Point available) {
     const auto& rowTracks    = tracksOrDefault(rows_);
     const auto& columnTracks = tracksOrDefault(columns_);
     const int rowCount       = static_cast<int>(rowTracks.size());
     const int columnCount    = static_cast<int>(columnTracks.size());
-
-    std::vector<AxisItem> rowItems, columnItems;
-    for (auto& child : children) {
-        SDL_Point size = child->measure(ctx);
-        rowItems.push_back({clampSpan(child->cell().row, child->cell().rowSpan, rowCount), size.y});
-        columnItems.push_back({clampSpan(child->cell().column, child->cell().columnSpan, columnCount), size.x});
-    }
     const int rowGap = px(rowSpacing_), columnGap = px(columnSpacing_);
+
+    // What the tracks share: the space inside the padding, less the gaps
+    const int pad       = px(padding_);
+    const int tracksW   = shrink(available.x, pad * 2 + gaps(columnCount, columnGap));
+    const int tracksH   = shrink(available.y, pad * 2 + gaps(rowCount, rowGap));
+    const bool limitedW = tracksW != kUnbounded, limitedH = tracksH != kUnbounded;
+
+    // Children outside star tracks first. A child in a star track gets the
+    // track's share of the space, known once the others have sized the auto
+    // tracks; with no limit on that axis, it may be as long as it likes.
+    const bool starColumns = limitedW && hasStar(columnTracks), starRows = limitedH && hasStar(rowTracks);
+    const std::vector<int> fixedWidths  = fixedLengths(columnTracks, scale());
+    const std::vector<int> fixedHeights = fixedLengths(rowTracks, scale());
+    auto spansOf = [&](const Widget& child) {
+        return std::make_pair(clampSpan(child.cell().row, child.cell().rowSpan, rowCount),
+                              clampSpan(child.cell().column, child.cell().columnSpan, columnCount));
+    };
+    std::vector<AxisItem> rowItems, columnItems;
+    rowItems.reserve(children.size());
+    columnItems.reserve(children.size());
+    std::vector<size_t> inStars; // Children that wait for the star tracks' share
+    for (size_t i = 0; i < children.size(); ++i) {
+        const auto [rows, columns] = spansOf(*children[i]);
+        if ((starColumns && spansStar(columnTracks, columns)) || (starRows && spansStar(rowTracks, rows))) {
+            inStars.push_back(i);
+            continue;
+        }
+        const SDL_Point space = {spanLength(fixedWidths, columns, columnGap), spanLength(fixedHeights, rows, rowGap)};
+        const SDL_Point size  = children[i]->measure(ctx, space);
+        rowItems.push_back({rows, size.y});
+        columnItems.push_back({columns, size.x});
+    }
+    if (!inStars.empty()) {
+        const std::vector<int> widths =
+            starColumns ? finalSizes(columnTracks, naturalSizes(columnTracks, columnItems, columnGap, scale()), tracksW)
+                        : fixedWidths;
+        const std::vector<int> heights =
+            starRows ? finalSizes(rowTracks, naturalSizes(rowTracks, rowItems, rowGap, scale()), tracksH)
+                     : fixedHeights;
+        for (size_t i : inStars) {
+            const auto [rows, columns] = spansOf(*children[i]);
+            const bool inStarColumn    = starColumns && spansStar(columnTracks, columns);
+            const bool inStarRow       = starRows && spansStar(rowTracks, rows);
+            const SDL_Point space      = {spanLength(inStarColumn ? widths : fixedWidths, columns, columnGap),
+                                          spanLength(inStarRow ? heights : fixedHeights, rows, rowGap)};
+            const SDL_Point size = children[i]->measure(ctx, space);
+            rowItems.push_back({rows, size.y});
+            columnItems.push_back({columns, size.x});
+        }
+    }
     naturalRows_    = naturalSizes(rowTracks, rowItems, rowGap, scale());
     naturalColumns_ = naturalSizes(columnTracks, columnItems, columnGap, scale());
 
-    return {sum(naturalColumns_, 0, columnCount) + gaps(columnCount, columnGap) + px(padding_) * 2,
-            sum(naturalRows_, 0, rowCount) + gaps(rowCount, rowGap) + px(padding_) * 2};
+    return {sum(naturalColumns_, 0, columnCount) + gaps(columnCount, columnGap) + pad * 2,
+            sum(naturalRows_, 0, rowCount) + gaps(rowCount, rowGap) + pad * 2};
 }
 
 void Grid::layout(const SDL_Rect& rect) {

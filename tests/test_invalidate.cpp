@@ -55,7 +55,7 @@ public:
     int measured = 0;
 
 protected:
-    SDL_Point measureContent(const velo::LayoutContext&) override {
+    SDL_Point measureContent(const velo::LayoutContext&, SDL_Point) override {
         ++measured;
         return {0, 0};
     }

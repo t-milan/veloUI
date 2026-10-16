@@ -67,7 +67,7 @@ for a style at the window's scale, falling back to the body font. Pass it to
 and re-render when the font changes, e.g. on a monitor with another scale:
 
 ```cpp
-SDL_Point measureContent(const velo::LayoutContext& ctx) override {
+SDL_Point measureContent(const velo::LayoutContext& ctx, SDL_Point /*available*/) override {
     return measured_.measure(ctx, text_, ctx.fontFor(velo::TextStyle::Subtitle));
 }
 

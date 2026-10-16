@@ -507,7 +507,7 @@ MenuItem* MenuBar::findShortcut(const SDL_KeyboardEvent& key) const {
     return nullptr;
 }
 
-SDL_Point MenuBar::measureContent(const LayoutContext& ctx) {
+SDL_Point MenuBar::measureContent(const LayoutContext& ctx, SDL_Point) {
     TTF_Font* font    = ctx.chromeFont();
     auto measureLabel = [&](MenuItem& item) {
         item.textSize_ = item.measuredText_.measure(ctx, item.text_, font);

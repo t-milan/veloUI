@@ -5,6 +5,7 @@
 #include <SDL3/SDL.h>
 #include <SDL3_ttf/SDL_ttf.h>
 
+#include <climits>
 #include <functional>
 #include <memory>
 #include <string>
@@ -125,6 +126,10 @@ struct LayoutContext {
     SDL_Point textSize(const std::string& text, TTF_Font* withFont = nullptr) const;
     TTF_Font* chromeFont() const { return captionFont ? captionFont : font; }
 
+    // From one line of text to the next: the font's line skip, or with
+    // measureText, the height of "Ag"
+    int lineSkip(TTF_Font* withFont = nullptr) const;
+
     // The font for style; falls back to font
     TTF_Font* fontFor(TextStyle style) const;
 };
@@ -141,6 +146,45 @@ private:
     std::string text_;
     TTF_Font* font_ = nullptr;
     SDL_Point size_ = {0, 0};
+    bool valid_     = false;
+};
+
+// An available length with no limit, such as a vertical StackPanel's height
+// for its children
+constexpr int kUnbounded = INT_MAX;
+
+// What is left of an available length after used: never negative, and
+// still unbounded if it was
+inline int shrink(int available, int used) {
+    if (available == kUnbounded) return kUnbounded;
+    return available > used ? available - used : 0;
+}
+
+// Text broken into lines for the measure pass: at each '\n' and, given a
+// width, before a word that would make the line wider than that. A word
+// wider than a line of its own is broken between characters. The spaces
+// where a line breaks are dropped. Like TextMeasureCache, it remembers the
+// last result, unless LayoutContext::measureText is set.
+class WrappedText {
+public:
+    // Breaks text into lines no wider than maxWidth (kUnbounded: only at
+    // '\n') and returns the size of the lines as CachedText draws them. A null
+    // font uses ctx.font.
+    SDL_Point measure(const LayoutContext& ctx, const std::string& text, int maxWidth, TTF_Font* font = nullptr);
+
+    // The lines from the last measure(), joined by '\n', for CachedText
+    const std::string& lines() const { return lines_; }
+
+private:
+    // Breaks text into lines_ and sets size_ and broken_
+    void wrap(const LayoutContext& ctx, const std::string& text, int maxWidth, TTF_Font* font);
+
+    std::string text_;
+    std::string lines_;
+    TTF_Font* font_ = nullptr;
+    int maxWidth_   = 0;
+    SDL_Point size_ = {0, 0};
+    bool broken_    = false; // Some line was broken to fit maxWidth_, not at '\n'
     bool valid_     = false;
 };
 
@@ -178,7 +222,11 @@ struct GridCell {
 class Window;
 
 // Layout runs in two passes, started by layoutTree():
-//   1. measure(): bottom-up, every widget computes its desired size
+//   1. measure(): every widget computes its desired size, given the space
+//      available to it. Parents tell each child what it may have (a vertical
+//      StackPanel its width, a Grid column its width...), measure their
+//      children and size themselves from the results. Most widgets ignore
+//      the available space; text that wraps fits its width.
 //   2. arrange(): top-down, each parent gives every child a slot and the child
 //      positions itself in it according to its alignment, then layout() runs
 //      with the final rect so containers can arrange their own children
@@ -308,8 +356,11 @@ public:
     virtual bool showsChild(const Widget& /*child*/) const { return true; }
 
     // Pass 1: computes and caches the desired size (explicit size wins over
-    // content), including the margin, in window pixels
-    SDL_Point measure(const LayoutContext& ctx);
+    // content), including the margin, in window pixels. available is the
+    // space the parent can give it, margin included; either length may be
+    // kUnbounded. The desired size can be larger, then the widget is clipped
+    // or overflows.
+    SDL_Point measure(const LayoutContext& ctx, SDL_Point available = {kUnbounded, kUnbounded});
     const SDL_Point& desiredSize() const { return desired_; }
 
     // Window pixels per logical pixel, from the last measure()
@@ -326,9 +377,12 @@ public:
     void addChild(std::unique_ptr<Widget> child);
 
 protected:
-    // Desired size of the content. Containers must measure all their children
-    // here. The default is the largest child.
-    virtual SDL_Point measureContent(const LayoutContext& ctx);
+    // Desired size of the content, within available: the space for it, less
+    // the margin and within an explicit width or height (either length may be
+    // kUnbounded). Containers must measure all their children here, passing
+    // on what each may have. The default is the largest child, each measured
+    // with all of available.
+    virtual SDL_Point measureContent(const LayoutContext& ctx, SDL_Point available);
 
     // A logical size in window pixels at the widget's scale()
     int px(int logical) const { return scaled(logical, scale_); }
@@ -401,7 +455,9 @@ public:
     ~CachedText() { destroy(); }
 
     void destroy();
-    // Re-renders only when text, color, font or renderer changed. A null font uses ctx.font.
+    // Re-renders only when text, color, font or renderer changed. A null font
+    // uses ctx.font. Lines separated by '\n' are drawn one under the other, a
+    // line skip apart, as WrappedText measures them.
     void update(RenderContext& ctx, const std::string& newText, SDL_Color newColor, TTF_Font* newFont = nullptr);
 
     SDL_Texture* texture = nullptr;

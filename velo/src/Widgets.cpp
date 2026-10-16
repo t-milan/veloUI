@@ -5,17 +5,22 @@
 namespace velo {
 
 // --- StackPanel ---
-SDL_Point StackPanel::measureContent(const LayoutContext& ctx) {
+SDL_Point StackPanel::measureContent(const LayoutContext& ctx, SDL_Point available) {
     const bool vertical = orientation_ == Orientation::Vertical;
+    const int pad       = px(padding_);
+
+    // Children may be as long as they like along the panel, and get its width
+    // (its height, if horizontal) less the padding across it
+    const SDL_Point space = vertical ? SDL_Point{shrink(available.x, pad * 2), kUnbounded}
+                                     : SDL_Point{kUnbounded, shrink(available.y, pad * 2)};
     int along = 0, across = 0;
     for (auto& child : children) {
-        SDL_Point size = child->measure(ctx);
+        SDL_Point size = child->measure(ctx, space);
         along += vertical ? size.y : size.x;
         across = std::max(across, vertical ? size.x : size.y);
     }
     if (children.size() > 1) along += px(spacing_) * static_cast<int>(children.size() - 1);
 
-    const int pad = px(padding_);
     return vertical ? SDL_Point{across + pad * 2, along + pad * 2} : SDL_Point{along + pad * 2, across + pad * 2};
 }
 
@@ -78,13 +83,13 @@ SDL_Color Label::colorIn(const Theme& theme) const {
     return tone == Tone::Secondary ? theme.textSecondary : theme.textPrimary;
 }
 
-SDL_Point Label::measureContent(const LayoutContext& ctx) {
-    SDL_Point size = measured.measure(ctx, text, ctx.fontFor(style));
+SDL_Point Label::measureContent(const LayoutContext& ctx, SDL_Point available) {
+    SDL_Point size = measured.measure(ctx, text, wrap_ ? available.x : kUnbounded, ctx.fontFor(style));
     return {size.x, std::max(size.y, px(kMinHeight))};
 }
 
 void Label::render(RenderContext& ctx) {
-    cache.update(ctx, text, colorIn(ctx.theme), ctx.fontFor(style));
+    cache.update(ctx, measured.lines(), colorIn(ctx.theme), ctx.fontFor(style));
     if (cache.texture) {
         SDL_Rect dst = {bounds.x, bounds.y + (bounds.h - cache.height) / 2, cache.width, cache.height};
         drawTexture(ctx.renderer, cache.texture, dst);
@@ -151,7 +156,7 @@ void Button::setText(const std::string& newText) {
     invalidate(); // Sizes the button without an explicit size
 }
 
-SDL_Point Button::measureContent(const LayoutContext& ctx) {
+SDL_Point Button::measureContent(const LayoutContext& ctx, SDL_Point) {
     SDL_Point size = measured.measure(ctx, text);
     return {size.x + px(kPaddingX) * 2, std::max(size.y, px(kMinHeight))};
 }

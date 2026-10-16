@@ -30,7 +30,7 @@ void ToggleButton::setText(const std::string& newText) {
     invalidate(); // A new text can change the size
 }
 
-SDL_Point ToggleButton::measureContent(const LayoutContext& ctx) {
+SDL_Point ToggleButton::measureContent(const LayoutContext& ctx, SDL_Point) {
     const SDL_Point size = text.empty() ? SDL_Point{0, 0} : measured.measure(ctx, text);
     return {px(kMarkSize) + (text.empty() ? 0 : px(kTextGap) + size.x), std::max(size.y, px(kMinHeight))};
 }

@@ -79,7 +79,7 @@ public:
 
 protected:
     // Wide enough for the widest item (or the placeholder) and the arrow
-    SDL_Point measureContent(const LayoutContext& ctx) override;
+    SDL_Point measureContent(const LayoutContext& ctx, SDL_Point available) override;
     void focusChanged(bool focused) override;
 
 private:

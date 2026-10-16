@@ -78,7 +78,7 @@ public:
 
 protected:
     // kDefaultWidth wide; tall enough for a line of text, at least kMinHeight
-    SDL_Point measureContent(const LayoutContext& ctx) override;
+    SDL_Point measureContent(const LayoutContext& ctx, SDL_Point available) override;
     void focusChanged(bool focused) override;
 
 private:

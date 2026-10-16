@@ -116,33 +116,34 @@ void TabControl::measureHeader(TabItem& tab) {
     tab.size_      = vertical() ? px(kTabHeight) : std::max(tab.textWidth_ + px(kPaddingX) * 2, px(kMinTabWidth));
 }
 
-SDL_Point TabControl::measureContent(const LayoutContext& ctx) {
+SDL_Point TabControl::measureContent(const LayoutContext& ctx, SDL_Point available) {
     metrics_ = ctx;
     editor_.measure(ctx);
     const int count = tabCount();
     if (selected_ >= count) selected_ = count - 1;
     if (selected_ < 0 && count > 0) selected_ = 0; // Tabs added with addChild()
 
-    // Every page is measured: the control is as large as the largest one
-    SDL_Point page = {0, 0};
+    // The strip first: the pages get the space beside it
     int length = 0, widest = 0;
     for (int i = 0; i < count; ++i) {
-        TabItem& tab         = item(i);
-        const SDL_Point size = tab.measure(ctx);
-        page                 = {std::max(page.x, size.x), std::max(page.y, size.y)};
-        measureHeader(tab);
-        length += tab.size_;
-        widest = std::max(widest, tab.textWidth_);
+        measureHeader(item(i));
+        length += item(i).size_;
+        widest = std::max(widest, item(i).textWidth_);
     }
+    thickness_ = vertical() ? std::max(widest + px(kVerticalInset) * 2, px(kMinStripWidth))
+                            : std::max(ctx.textSize("Ag").y + px(12), px(kTabHeight));
+    const int strip       = thickness_ + px(1); // With the line between strip and page
+    const SDL_Point space = vertical() ? SDL_Point{shrink(available.x, strip), available.y}
+                                       : SDL_Point{available.x, shrink(available.y, strip)};
 
-    const int lineH = ctx.textSize("Ag").y;
-    const int line  = px(1); // Between strip and page
-    if (vertical()) {
-        thickness_ = std::max(widest + px(kVerticalInset) * 2, px(kMinStripWidth));
-        return {thickness_ + line + page.x, std::max(length, page.y)};
+    // Every page is measured: the control is as large as the largest one
+    SDL_Point page = {0, 0};
+    for (int i = 0; i < count; ++i) {
+        const SDL_Point size = item(i).measure(ctx, space);
+        page                 = {std::max(page.x, size.x), std::max(page.y, size.y)};
     }
-    thickness_ = std::max(lineH + px(12), px(kTabHeight));
-    return {std::max(length, page.x), thickness_ + line + page.y};
+    if (vertical()) return {strip + page.x, std::max(length, page.y)};
+    return {std::max(length, page.x), strip + page.y};
 }
 
 void TabControl::layout(const SDL_Rect& rect) {

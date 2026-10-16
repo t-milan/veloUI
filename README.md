@@ -15,8 +15,9 @@ without a window.
   input, so an idle window with a focused text box sleeps too.
 - **Retained widget tree.** Widgets keep their geometry and hover/press state;
   `handleEvent` returns whether a redraw is needed.
-- **Two-pass layout.** Widgets measure their desired size, then parents
-  arrange them in slots with alignment. Layout only re-runs on resize or
+- **Two-pass layout.** Widgets measure their desired size in the space
+  their parent has for them, then parents arrange them in slots with
+  alignment. Layout only re-runs on resize or
   when a setter changes something that can affect sizes (a new text), not on
   every hover repaint; see [Layout](docs/layout.md).
 - **Cached text.** Each widget holds its rendered text as an `SDL_Texture`
@@ -49,7 +50,8 @@ without a window.
   changes, plus a classic and a Nord theme; see [Themes](docs/themes.md).
 - **Text styles.** Labels in caption, body, body strong, subtitle and title
   styles after Windows 11's type ramp, using a variable font's own weights
-  and optical sizes; see [Text styles](docs/text-styles.md).
+  and optical sizes; see [Text styles](docs/text-styles.md). Labels can
+  wrap their text to the width they get; see [Wrapping](docs/layout.md#wrapping).
 - **Text entry.** A single-line `TextBox` with selection, clipboard, undo and
   word movement that behaves like a native edit box; see [Text boxes](docs/text-boxes.md).
 - **Choices.** `CheckBox`, `RadioButton` groups and a `ComboBox` drop-down
@@ -74,7 +76,8 @@ examples/
   diagnostics/             demo app: Model, IView, View, Presenter + Presenter tests
   layout/                  layout showcase: Grid, horizontal StackPanel, alignment, margins, tabs
                            that can be dragged and renamed, a scrolling summary (make the window
-                           smaller), menu bar, message boxes, focus, a rename dialog with a text box
+                           smaller), wrapped text on the About tab, menu bar, message boxes, focus,
+                           a rename dialog with a text box
                            (File > Rename Window..., F2) whose Rename button is disabled while
                            the title is empty, an options dialog with vertical tabs, a
                            combo box, check box and radio buttons (View > Options..., F9)
@@ -239,7 +242,8 @@ The [docs](docs/README.md) cover each part of the library in depth:
 ## Current limitations
 
 - Widgets: `StackPanel`, `Grid`, `ScrollViewer`, `Label`, `Button`, `TextBox`,
-  `CheckBox`, `RadioButton`, `ComboBox` and `TabControl`. No text wrapping yet.
+  `CheckBox`, `RadioButton`, `ComboBox` and `TabControl`. Only labels wrap
+  their text.
 - One font family, with text sizes and weights limited to five label styles.
 - Only Windows has been tested: the build, custom chrome (on Windows 11) and
   high DPI.

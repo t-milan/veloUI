@@ -76,7 +76,7 @@ void ComboBox::focusChanged(bool focused) {
     if (!focused) close();
 }
 
-SDL_Point ComboBox::measureContent(const LayoutContext& ctx) {
+SDL_Point ComboBox::measureContent(const LayoutContext& ctx, SDL_Point) {
     measured_.resize(items_.size());
     widest_   = 0;
     int lineH = 0;

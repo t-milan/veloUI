@@ -2,13 +2,16 @@
 
 #include "velo/Widget.h"
 
+#include <utility>
+
 namespace velo {
 
 // --- ScrollViewer Widget ---
 // Shows its content (its child) through a viewport and scrolls it with scroll
 // bars, the mouse wheel and the keyboard. On an axis that scrolls, the content
 // gets its desired size, or the viewport's if that is larger; on one that
-// doesn't, it gets the viewport's size, as in any other container.
+// doesn't, it gets the viewport's size, as in any other container, and is
+// measured with it: text wraps beside a vertical bar.
 //
 // A scroll viewer wants its content's size, so it only scrolls where its
 // parent gives it less: give it a height, or put it in a "*" Grid row or as
@@ -72,12 +75,13 @@ public:
     void layout(const SDL_Rect& rect) override;
 
 protected:
-    SDL_Point measureContent(const LayoutContext& ctx) override;
+    SDL_Point measureContent(const LayoutContext& ctx, SDL_Point available) override;
 
 private:
     enum class Part { None, Vertical, Horizontal }; // A scroll bar
 
     bool scrolls(ScrollBar bar) const { return bar != ScrollBar::Disabled; }
+    std::pair<bool, bool> barsFor(SDL_Point wants, SDL_Point area) const; // {vertical, horizontal} shown
     void arrangeContent();
     int page(bool vertical) const; // Scrolled by PgUp/PgDn or a press on the track
     bool wheel(const SDL_Event& event);
@@ -96,6 +100,8 @@ private:
     SDL_Rect viewport_  = {0, 0, 0, 0};
     bool barV_          = false;
     bool barH_          = false;
+    bool measuredBarV_  = false;  // The bars the last measure found, its guess for the next one
+    bool measuredBarH_  = false;
     bool laidOut_       = false;
     float offsetScale_  = 1.0f;   // The scale offset_ is for
     SDL_FPoint wheelRest_ = {0, 0}; // Fractions of a pixel left from smooth (touchpad) scrolling

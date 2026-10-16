@@ -25,7 +25,7 @@ public:
     void layout(const SDL_Rect& rect) override;
 
 protected:
-    SDL_Point measureContent(const LayoutContext& ctx) override;
+    SDL_Point measureContent(const LayoutContext& ctx, SDL_Point available) override;
 
 private:
     Orientation orientation_ = Orientation::Vertical;
@@ -38,6 +38,10 @@ private:
 // Its color is a theme color (the theme's textPrimary or textSecondary, so it
 // follows theme changes) or a fixed one, and its text style sets the font
 // size and weight (TextStyle::Body by default).
+//
+// Each '\n' in the text starts a new line. With setWrap(true), lines also
+// wrap between words to fit the width the label's parent can give it (see
+// WrappedText); the label is then as wide as its longest line.
 class Label : public Widget {
 public:
     static constexpr int kMinHeight = 26;
@@ -57,10 +61,13 @@ public:
     void setTextStyle(TextStyle newStyle);
     TextStyle textStyle() const { return style; }
 
+    void setWrap(bool wrap) { setField(wrap_, wrap); }
+    bool wraps() const { return wrap_; }
+
     void render(RenderContext& ctx) override;
 
 protected:
-    SDL_Point measureContent(const LayoutContext& ctx) override;
+    SDL_Point measureContent(const LayoutContext& ctx, SDL_Point available) override;
 
 private:
     std::string text;
@@ -68,8 +75,9 @@ private:
     TextStyle style = TextStyle::Body;
     SDL_Color color = {0, 0, 0, 255}; // Only if fixed
     bool fixed      = false;
+    bool wrap_      = false;
     CachedText cache;
-    TextMeasureCache measured;
+    WrappedText measured;
 };
 
 // --- ButtonBase: pressing and clicking, shared by buttons, check boxes and radio buttons ---
@@ -127,7 +135,7 @@ public:
 
 protected:
     // Used when width/height are 0: the text plus kPaddingX on each side
-    SDL_Point measureContent(const LayoutContext& ctx) override;
+    SDL_Point measureContent(const LayoutContext& ctx, SDL_Point available) override;
 
 private:
     static constexpr int kPaddingX  = 16;

@@ -1,9 +1,11 @@
 # Layout
 
 Layout runs in two passes over the widget tree. First every widget measures
-its desired size (labels measure their text; panels add up their children).
-Then each parent gives every child a slot, and the child places itself in
-that slot by its alignment:
+its desired size (labels measure their text; panels add up their children),
+given the space its parent has for it: the width of a vertical `StackPanel`,
+of a `Grid` column, of a `ScrollViewer`'s viewport. Only text that wraps
+uses it (see [Wrapping](#wrapping)). Then each parent gives every child a
+slot, and the child places itself in that slot by its alignment:
 
 - `stretch` fills the slot, unless the widget has an explicit size on that
   axis, in which case it sits at the start (left/top). That's why a `Button`
@@ -69,7 +71,58 @@ the same for every child, a margin sets one child apart:
 and `margin="0,0,0,8"` gives left, top, right and bottom. From code, call
 `setMargin()` with a `velo::Thickness`: `widget->setMargin({16, 0, 16, 0})`.
 
+## Wrapping
+
+A `Label` with `wrap="true"` breaks its text into lines that fit the width
+its parent can give it, and grows taller to fit them:
+
+```xml
+<Window title="About" width="360" height="auto">
+    <StackPanel padding="16" spacing="8">
+        <Label text="About VeloUI" style="subtitle" />
+        <Label wrap="true" text="A small retained-mode GUI library for C++17 on top of SDL3, built to feel instant while staying light enough for old hardware." />
+    </StackPanel>
+</Window>
+```
+
+Lines break between words, and the spaces at a break are dropped; a word
+too long for a line of its own is broken between characters. Each `\n` in
+the text starts a new line, wrapped or not; in markup, which takes values
+as written, that is a line break inside the quotes. A wrapped label is as
+wide as its longest line, so `halign` places the block of lines; the lines
+themselves are left-aligned.
+
+What a label wraps to is the space left inside its parent's padding and its
+own margin, and no more than its own `width`:
+
+| Parent | Width the label gets |
+| ------ | -------------------- |
+| Vertical `StackPanel` | The panel's, less its padding |
+| Horizontal `StackPanel` | No limit: the text stays on one line |
+| `Grid`, fixed column | The column's |
+| `Grid`, `*` column | Its share of what the fixed and `auto` columns leave |
+| `Grid`, `auto` column | No limit, as an `auto` column fits its content |
+| `ScrollViewer` | The viewport's, beside the vertical bar if there is one; no limit with `hscroll` other than `disabled` |
+| `TabControl` | The page's, beside the strip |
+| `Window` | The window's; with `width` set and `height="auto"`, the window is as tall as the wrapped text needs |
+
+A window whose width is `auto` sizes to its content, which then has no
+limit: give it a `width` for text to wrap to.
+
+Wrapping re-runs with the window's layout, so resizing the window wraps the
+text again. Lines are measured once per width; while the window grows and
+the lines still fit, nothing is measured again.
+
+Custom widgets get the space in `measureContent(ctx, available)`, where
+either length may be `velo::kUnbounded`. A container passes each child what
+it may have with `child->measure(ctx, space)`, taking off its own padding
+with `velo::shrink()`. For text of its own, `velo::WrappedText` breaks it
+into lines and `CachedText` draws them.
+
 ## Limitations
 
-- No text wrapping yet.
+- Only `Label` wraps; check boxes, radio buttons and buttons keep their text
+  on one line, and so do message boxes.
+- Wrapped lines are left-aligned (no centered or right-aligned lines), and
+  break only at spaces, not after hyphens.
 - `padding` is the same on every side (use a child's `margin` otherwise).

@@ -1,6 +1,7 @@
 // Layout showcase: Grid, horizontal StackPanel, alignment, margins, tabs that
-// can be dragged and renamed (double-click), and a ScrollViewer (the system
-// summary scrolls in a small window), plus a menu bar, message boxes, keyboard
+// can be dragged and renamed (double-click), a ScrollViewer (the system
+// summary scrolls in a small window) and wrapped text (the About tab, which
+// wraps again as the window is resized), plus a menu bar, message boxes, keyboard
 // focus (Tab, and Enter for the default button), a dialog with a text box
 // (File > Rename Window...) and one with vertical tabs holding a combo box,
 // check box and radio buttons (View > Options...)
@@ -73,12 +74,19 @@ int main(int argc, char* argv[]) try {
                         </StackPanel>
                     </TabItem>
                     <TabItem header="About">
-                        <StackPanel padding="0" spacing="4" margin="0,12,0,0">
-                            <Label text="VeloUI" style="title" />
-                            <Label text="Layout showcase" style="subtitle" />
-                            <Label text="A retained-mode GUI library for C++17 on SDL3." margin="0,8,0,0" />
-                            <Label text="Ctrl+Tab and Ctrl+PgUp/PgDn switch tabs." style="caption" color="secondary" />
-                        </StackPanel>
+                        <ScrollViewer margin="0,12,0,0">
+                            <StackPanel padding="0" spacing="4" margin="0,0,8,0">
+                                <Label text="VeloUI" style="title" />
+                                <Label text="Layout showcase" style="subtitle" />
+                                <Label wrap="true" margin="0,8,0,0"
+                                       text="A small retained-mode GUI library for C++17 on SDL3 that sleeps until something happens and stays light on old hardware." />
+                                <Grid columns="auto,*" columnspacing="12" margin="0,8,0,0">
+                                    <Label text="Tip" style="bodystrong" valign="top" />
+                                    <Label column="1" wrap="true" style="caption" color="secondary"
+                                           text="These lines wrap to the window's width: make it narrower and they break again. Ctrl+Tab switches tabs." />
+                                </Grid>
+                            </StackPanel>
+                        </ScrollViewer>
                     </TabItem>
                 </TabControl>
 

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <climits>
+#include <tuple>
 #include <utility>
 
 namespace velo {
@@ -31,10 +32,42 @@ bool innerScrolls(const Widget& widget, int x, int y, float dx, float dy) {
 
 } // namespace
 
-SDL_Point ScrollViewer::measureContent(const LayoutContext& ctx) {
-    SDL_Point size = Widget::measureContent(ctx);
-    if (vertical_ == ScrollBar::Visible) size.x += px(kBarSize);
-    if (horizontal_ == ScrollBar::Visible) size.y += px(kBarSize);
+std::pair<bool, bool> ScrollViewer::barsFor(SDL_Point wants, SDL_Point area) const {
+    // A horizontal bar takes height, which can make a vertical one necessary
+    const int barSize = px(kBarSize);
+    bool v = vertical_ == ScrollBar::Visible || (vertical_ == ScrollBar::Auto && wants.y > area.y);
+    const bool h = horizontal_ == ScrollBar::Visible ||
+                   (horizontal_ == ScrollBar::Auto && wants.x > area.x - (v ? barSize : 0));
+    if (h && !v && vertical_ == ScrollBar::Auto && wants.y > area.y - barSize) v = true;
+    return {v, h};
+}
+
+SDL_Point ScrollViewer::measureContent(const LayoutContext& ctx, SDL_Point available) {
+    // Along an axis that scrolls, the content may be as long as it likes; across
+    // it, it gets the space beside the bar, if there is one. That takes a guess
+    // at the bars, the ones the last measure found, and a second measure if
+    // the content then needs others (text wrapped beside a bar it turns out not
+    // to need, or without one it does).
+    const int barSize = px(kBarSize);
+    bool barV = measuredBarV_, barH = measuredBarH_;
+    SDL_Point content = {0, 0};
+    for (int pass = 0; pass < 2; ++pass) {
+        const SDL_Point space = {scrolls(horizontal_) ? kUnbounded : shrink(available.x, barV ? barSize : 0),
+                                 scrolls(vertical_) ? kUnbounded : shrink(available.y, barH ? barSize : 0)};
+        content             = Widget::measureContent(ctx, space);
+        const auto [v, h]   = barsFor(content, available);
+        const bool changedW = v != barV && !scrolls(horizontal_);
+        const bool changedH = h != barH && !scrolls(vertical_);
+        barV                = v;
+        barH                = h;
+        if (!changedW && !changedH) break;
+    }
+    measuredBarV_ = barV;
+    measuredBarH_ = barH;
+
+    SDL_Point size = content;
+    if (vertical_ == ScrollBar::Visible) size.x += barSize;
+    if (horizontal_ == ScrollBar::Visible) size.y += barSize;
     return size;
 }
 
@@ -46,12 +79,8 @@ void ScrollViewer::layout(const SDL_Rect& rect) {
         wants.y = std::max(wants.y, child->desiredSize().y);
     }
 
-    // A horizontal bar takes height, which can make a vertical one necessary
-    const int barSize = px(kBarSize);
-    barV_ = vertical_ == ScrollBar::Visible || (vertical_ == ScrollBar::Auto && wants.y > rect.h);
-    barH_ = horizontal_ == ScrollBar::Visible ||
-            (horizontal_ == ScrollBar::Auto && wants.x > rect.w - (barV_ ? barSize : 0));
-    if (barH_ && !barV_ && vertical_ == ScrollBar::Auto && wants.y > rect.h - barSize) barV_ = true;
+    const int barSize      = px(kBarSize);
+    std::tie(barV_, barH_) = barsFor(wants, {rect.w, rect.h});
 
     viewport_ = {rect.x, rect.y, std::max(rect.w - (barV_ ? barSize : 0), 0),
                  std::max(rect.h - (barH_ ? barSize : 0), 0)};

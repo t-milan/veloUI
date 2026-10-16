@@ -56,7 +56,7 @@ public:
     const std::vector<int>& columnSizes() const { return columnSizes_; }
 
 protected:
-    SDL_Point measureContent(const LayoutContext& ctx) override;
+    SDL_Point measureContent(const LayoutContext& ctx, SDL_Point available) override;
 
 private:
     std::vector<GridLength> rows_;

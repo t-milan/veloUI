@@ -33,7 +33,7 @@ protected:
     explicit ToggleButton(std::string txt);
 
     // The mark and its text, at least kMinHeight tall
-    SDL_Point measureContent(const LayoutContext& ctx) override;
+    SDL_Point measureContent(const LayoutContext& ctx, SDL_Point available) override;
 
     // Draws the box or circle in rect, kMarkSize square (scaled)
     virtual void renderMark(RenderContext& ctx, const SDL_Rect& rect) = 0;

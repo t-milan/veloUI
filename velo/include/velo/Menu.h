@@ -175,7 +175,7 @@ public:
     void render(RenderContext& ctx) override;
 
 protected:
-    SDL_Point measureContent(const LayoutContext& ctx) override;
+    SDL_Point measureContent(const LayoutContext& ctx, SDL_Point available) override;
 
 private:
     bool handleKeyDown(const SDL_KeyboardEvent& key);
