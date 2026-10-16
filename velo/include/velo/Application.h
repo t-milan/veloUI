@@ -26,7 +26,8 @@ namespace velo {
 class Application {
 public:
     // A null fontPath uses defaultFontPath(). A font that can't be loaded is
-    // reported on stderr; the UI then runs without text. Without a theme, the
+    // reported on stderr; the UI then runs without text. Text styles use the
+    // font's variants if it is a variable font (see TextStyle). Without a theme, the
     // application follows the OS: Theme::dark() in dark mode, Theme::light()
     // otherwise, switching while it runs (see followSystemTheme()).
     explicit Application(const char* fontPath = nullptr, std::optional<Theme> theme = std::nullopt);
@@ -85,14 +86,32 @@ public:
 private:
     friend class Window;
 
+    static constexpr int kTextStyles = 5; // TextStyle's values
+
     // The fonts for a window scale, opened on first use and kept until the
     // application ends; a few at most, one per scale in use
     struct Fonts {
         float scale           = 1.0f;
-        TTF_Font* font        = nullptr;
+        TTF_Font* font        = nullptr; // TextStyle::Body
         TTF_Font* captionFont = nullptr; // Smaller font for window chrome and menus
+        TTF_Font* styles[kTextStyles] = {}; // By TextStyle, opened by styleFont(); null for Body
+        bool opened[kTextStyles]      = {}; // Tried already, whether or not it opened
     };
-    const Fonts& fontsFor(float scale);
+    Fonts& fontsFor(float scale);
+
+    // The font for a text style at scale, opened on first use; null if there
+    // is no font. The first call works out the style sources.
+    TTF_Font* styleFont(TextStyle style, float scale);
+
+    // Where a text style's font comes from: a variant of the font (the named
+    // instance of a variable font), another file of its family, or SDL_ttf's bold
+    struct StyleSource {
+        std::string path;
+        long face = 0; // TTF_PROP_FONT_CREATE_FACE_NUMBER
+        bool bold = false;
+    };
+    void findStyleSources(); // Probes the font's variants, once
+    std::vector<StyleSource> styleSources_; // By TextStyle; empty until findStyleSources()
 
     Window& addWindow(UIDocument document, Window* parent);
     Window* findWindow(SDL_WindowID id) const; // Also finds a window by its dropdown popup

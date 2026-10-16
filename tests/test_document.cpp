@@ -157,6 +157,9 @@ TEST_CASE(attribute_values_that_dont_parse_are_errors) {
              std::string("line 1, column 9: invalid color=\"#12\" on <Label>: expected 'primary', 'secondary' or a color as #RRGGBB"));
     CHECK_EQ(error(R"(color="#GG0000")"),
              std::string("line 1, column 9: invalid color=\"#GG0000\" on <Label>: expected 'primary', 'secondary' or a color as #RRGGBB"));
+    CHECK_EQ(error(R"(style="heading")"),
+             std::string("line 1, column 9: invalid style=\"heading\" on <Label>: expected 'caption', 'body', 'bodystrong', "
+                         "'subtitle' or 'title'"));
 
     // Margins take one, two or four numbers
     for (const char* margin : {"1,2,3", "1,2,3,4,5", "wide", "1,,2", ""}) {
@@ -195,7 +198,8 @@ TEST_CASE(attribute_values_ignore_case_and_surrounding_spaces) {
     auto doc = UIFactory::loadFromMarkup(R"(
         <Window bg=" #102030 " chrome="System" resizable=" FALSE ">
             <Grid rows=" auto , * " padding=" 4 ">
-                <Label id="a" width=" Auto " minwidth=" 10 " halign=" Center " enabled="True" color=" Secondary " />
+                <Label id="a" width=" Auto " minwidth=" 10 " halign=" Center " enabled="True" color=" Secondary "
+                       style=" BodyStrong " />
             </Grid>
         </Window>)");
     CHECK(doc.bgColor.has_value());
@@ -207,6 +211,7 @@ TEST_CASE(attribute_values_ignore_case_and_surrounding_spaces) {
     CHECK(label->hAlign() == velo::Align::Center);
     CHECK(label->isEnabled());
     CHECK(label->colorIn(velo::Theme::light()).r == velo::Theme::light().textSecondary.r);
+    CHECK(label->textStyle() == velo::TextStyle::BodyStrong);
 }
 
 TEST_CASE(misplaced_elements_are_errors) {

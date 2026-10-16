@@ -265,6 +265,9 @@ void Window::useScale(float scale) {
     ctx_.scale             = scale;
     ctx_.font              = fonts.font;
     ctx_.captionFont       = fonts.captionFont;
+    Application* app       = &app_;
+    layoutCtx_.styleFonts  = [app, scale](TextStyle style) { return app->styleFont(style, scale); };
+    ctx_.styleFonts        = layoutCtx_.styleFonts;
 }
 
 bool Window::updateScale(bool resizeWindow) {

@@ -30,13 +30,33 @@ inline int scaled(int logical, float scale) {
     return logical > 0 ? SDL_max(pixels, 1) : pixels;
 }
 
+// Named text styles, a type ramp after Windows 11's. In logical pixels:
+//
+//   Caption     13, regular        BodyStrong  16, semibold
+//   Body        16, regular        Subtitle    20, semibold
+//                                  Title       28, semibold
+//
+// With a variable font such as Segoe UI Variable, each style uses the font's
+// own variant for its weight and optical size (Small for Caption, Display for
+// Title, Text for the rest). With Segoe UI (Windows 10), the semibold styles
+// use its semibold file; with other fonts, SDL_ttf's bold.
+enum class TextStyle { Body, Caption, BodyStrong, Subtitle, Title };
+
+// The font for a text style at the context's scale, opened on first use by
+// the Application; null where there is none (no window, or no font)
+using StyleFonts = std::function<TTF_Font*(TextStyle)>;
+
 struct RenderContext {
     SDL_Renderer* renderer = nullptr;
-    TTF_Font* font         = nullptr;
+    TTF_Font* font         = nullptr; // TextStyle::Body
     Theme theme;
     TTF_Font* captionFont  = nullptr; // Smaller font for window chrome; falls back to font
     bool focusVisible      = false;   // Draw focus rings: the keyboard was used to move focus
     float scale            = 1.0f;    // Window pixels per logical pixel; the fonts are sized for it
+    StyleFonts styleFonts;
+
+    // The font for style; falls back to font
+    TTF_Font* fontFor(TextStyle style) const;
 };
 
 // SDL3 draws and reports the mouse in float coordinates; widgets lay out on
@@ -95,14 +115,18 @@ private:
 // Text metrics for the measure pass. Uses TTF_GetStringSize with font, unless
 // measureText is set (lets tests lay out deterministically without fonts).
 struct LayoutContext {
-    TTF_Font* font        = nullptr;
+    TTF_Font* font        = nullptr; // TextStyle::Body
     TTF_Font* captionFont = nullptr; // Smaller font for window chrome and menus; falls back to font
     std::function<SDL_Point(const std::string&)> measureText;
     float scale = 1.0f; // Window pixels per logical pixel; the fonts are sized for it
+    StyleFonts styleFonts;
 
     // A null withFont uses font
     SDL_Point textSize(const std::string& text, TTF_Font* withFont = nullptr) const;
     TTF_Font* chromeFont() const { return captionFont ? captionFont : font; }
+
+    // The font for style; falls back to font
+    TTF_Font* fontFor(TextStyle style) const;
 };
 
 // Remembers the size of the last measured string, so layout passes (e.g. on

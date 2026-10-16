@@ -318,18 +318,27 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
         viewer->setHorizontalScrollBar(scrollBar(attrs, "hscroll", viewer->horizontalScrollBar()));
         widget = std::move(viewer);
     } else if (node.tag == "Label") {
-        checkAttributes(node, {"text", "color"});
+        checkAttributes(node, {"text", "color", "style"});
         checkNoChildren(node);
         // "primary" (default) or "secondary" follow the theme; #RRGGBB is fixed
         const std::string text  = attrs.text("text");
         const std::string color = toLower(trim(attrs.text("color", "primary")));
+        std::unique_ptr<Label> label;
         if (color == "primary" || color == "secondary") {
-            widget = std::make_unique<Label>(text, color == "secondary" ? Label::Tone::Secondary : Label::Tone::Primary);
+            label = std::make_unique<Label>(text, color == "secondary" ? Label::Tone::Secondary : Label::Tone::Primary);
         } else if (const auto fixed = Attributes::toColor(color)) {
-            widget = std::make_unique<Label>(text, *fixed);
+            label = std::make_unique<Label>(text, *fixed);
         } else {
             attrs.invalid("color", attrs.text("color"), "'primary', 'secondary' or a color as #RRGGBB");
         }
+        label->setTextStyle(attrs.keyword("style", TextStyle::Body,
+                                          {{"caption", TextStyle::Caption},
+                                           {"body", TextStyle::Body},
+                                           {"bodystrong", TextStyle::BodyStrong},
+                                           {"subtitle", TextStyle::Subtitle},
+                                           {"title", TextStyle::Title}},
+                                          "'caption', 'body', 'bodystrong', 'subtitle' or 'title'"));
+        widget = std::move(label);
     } else if (node.tag == "Button") {
         checkAttributes(node, {"text", "default", "cancel"});
         checkNoChildren(node);

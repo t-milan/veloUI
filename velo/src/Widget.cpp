@@ -210,6 +210,20 @@ void drawGlyph(SDL_Renderer* renderer, Glyph glyph, const SDL_Rect& rect, SDL_Co
     drawTexture(renderer, texture, rect);
 }
 
+namespace {
+
+TTF_Font* styleFont(const StyleFonts& styleFonts, TextStyle style, TTF_Font* body) {
+    if (style == TextStyle::Body || !styleFonts) return body;
+    TTF_Font* font = styleFonts(style);
+    return font ? font : body;
+}
+
+} // namespace
+
+TTF_Font* RenderContext::fontFor(TextStyle style) const { return styleFont(styleFonts, style, font); }
+
+TTF_Font* LayoutContext::fontFor(TextStyle style) const { return styleFont(styleFonts, style, font); }
+
 SDL_Point LayoutContext::textSize(const std::string& text, TTF_Font* withFont) const {
     if (measureText) return measureText(text);
     if (!withFont) withFont = font;

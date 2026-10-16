@@ -66,6 +66,12 @@ void Label::setColor(SDL_Color newColor) {
     invalidate(false);
 }
 
+void Label::setTextStyle(TextStyle newStyle) {
+    if (newStyle == style) return;
+    style = newStyle;
+    invalidate(); // Another font size
+}
+
 SDL_Color Label::colorIn(const Theme& theme) const {
     if (!isEnabled()) return theme.textDisabled;
     if (fixed) return color;
@@ -73,12 +79,12 @@ SDL_Color Label::colorIn(const Theme& theme) const {
 }
 
 SDL_Point Label::measureContent(const LayoutContext& ctx) {
-    SDL_Point size = measured.measure(ctx, text);
+    SDL_Point size = measured.measure(ctx, text, ctx.fontFor(style));
     return {size.x, std::max(size.y, px(kMinHeight))};
 }
 
 void Label::render(RenderContext& ctx) {
-    cache.update(ctx, text, colorIn(ctx.theme));
+    cache.update(ctx, text, colorIn(ctx.theme), ctx.fontFor(style));
     if (cache.texture) {
         SDL_Rect dst = {bounds.x, bounds.y + (bounds.h - cache.height) / 2, cache.width, cache.height};
         drawTexture(ctx.renderer, cache.texture, dst);

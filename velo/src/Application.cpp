@@ -1,11 +1,102 @@
 #include "velo/Application.h"
 
 #include <algorithm>
+#include <cctype>
 #include <iostream>
 #include <stdexcept>
 #include <string>
 
 namespace velo {
+
+namespace {
+
+// The text styles' sizes in logical pixels, weights and optical sizes, by
+// TextStyle; see its comment
+struct StyleSpec {
+    float size;
+    int weight;
+    const char* opticalSize;
+};
+constexpr StyleSpec kStyleSpecs[] = {
+    {16.0f, 400, "text"},    // Body
+    {13.0f, 400, "small"},   // Caption
+    {16.0f, 600, "text"},    // BodyStrong
+    {20.0f, 600, "text"},    // Subtitle
+    {28.0f, 600, "display"}, // Title
+};
+
+TTF_Font* openFont(const std::string& path, long face, float size) {
+    const SDL_PropertiesID props = SDL_CreateProperties();
+    SDL_SetStringProperty(props, TTF_PROP_FONT_CREATE_FILENAME_STRING, path.c_str());
+    SDL_SetFloatProperty(props, TTF_PROP_FONT_CREATE_SIZE_FLOAT, size);
+    SDL_SetNumberProperty(props, TTF_PROP_FONT_CREATE_FACE_NUMBER, face);
+    TTF_Font* font = TTF_OpenFontWithProperties(props);
+    SDL_DestroyProperties(props);
+    return font;
+}
+
+// A variant's style name in lowercase without spaces or dashes: "Semibold
+// Small" becomes "semiboldsmall"
+std::string normalized(const std::string& name) {
+    std::string result;
+    for (char c : name) {
+        if (c != ' ' && c != '-' && c != '_') result += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return result;
+}
+
+// The weight a normalized style name stands for; names without one are regular
+int weightOf(const std::string& name) {
+    // Longer names first: "semibold" also contains "bold"
+    static const std::pair<const char*, int> kWeights[] = {
+        {"extralight", 200}, {"ultralight", 200}, {"semilight", 350}, {"light", 300},
+        {"extrabold", 800},  {"ultrabold", 800},  {"semibold", 600},  {"demibold", 600},
+        {"bold", 700},       {"thin", 100},       {"medium", 500},    {"black", 900},
+        {"heavy", 900},
+    };
+    for (const auto& [word, weight] : kWeights) {
+        if (name.find(word) != std::string::npos) return weight;
+    }
+    return 400;
+}
+
+// The face number of the variant with weight, preferring opticalSize, then a
+// name without an optical size ("Regular" is Segoe UI Variable's Regular Text);
+// -1 if no upright variant has the weight. variants holds the style names of
+// named instances 1, 2...
+long findVariant(const std::vector<std::string>& variants, int weight, const char* opticalSize) {
+    static const char* const kOpticalSizes[] = {"small", "text", "display"};
+    long best      = -1;
+    int bestScore  = -1;
+    for (size_t i = 0; i < variants.size(); ++i) {
+        const std::string name = normalized(variants[i]);
+        if (name.find("italic") != std::string::npos || name.find("oblique") != std::string::npos) continue;
+        if (weightOf(name) != weight) continue;
+        int score = 1;
+        for (const char* size : kOpticalSizes) {
+            if (name.find(size) != std::string::npos) score = 0;
+        }
+        if (name.find(opticalSize) != std::string::npos) score = 2;
+        if (score > bestScore) {
+            best      = static_cast<long>(i + 1) << 16; // FreeType takes the instance in the high 16 bits
+            bestScore = score;
+        }
+    }
+    return best;
+}
+
+// Another file of a static font's family with weight, in the font's folder;
+// empty if there is none. Covers Segoe UI, the UI font of Windows 10.
+std::string familyFile(const std::string& fontPath, const char* family, int weight) {
+    if (!family || std::string(family) != "Segoe UI") return {};
+    const char* file = weight == 600 ? "seguisb.ttf" : weight == 700 ? "segoeuib.ttf" : nullptr;
+    if (!file) return {};
+    const size_t slash = fontPath.find_last_of("/\\");
+    const std::string path = (slash == std::string::npos ? std::string() : fontPath.substr(0, slash + 1)) + file;
+    return SDL_GetPathInfo(path.c_str(), nullptr) ? path : std::string();
+}
+
+} // namespace
 
 Application::Application(const char* fontPath, std::optional<Theme> theme)
     : theme_(theme.value_or(Theme{})), followSystemTheme_(!theme), fontPath_(fontPath ? fontPath : defaultFontPath()) {
@@ -40,6 +131,9 @@ Application::~Application() {
     // Newest first: dialogs go before the windows they belong to
     while (!windows_.empty()) windows_.pop_back();
     for (const Fonts& fonts : fonts_) {
+        for (TTF_Font* font : fonts.styles) {
+            if (font) TTF_CloseFont(font);
+        }
         if (fonts.captionFont) TTF_CloseFont(fonts.captionFont);
         if (fonts.font) TTF_CloseFont(fonts.font);
     }
@@ -59,8 +153,8 @@ const char* Application::defaultFontPath() {
 #endif
 }
 
-const Application::Fonts& Application::fontsFor(float scale) {
-    for (const Fonts& fonts : fonts_) {
+Application::Fonts& Application::fontsFor(float scale) {
+    for (Fonts& fonts : fonts_) {
         if (fonts.scale == scale) return fonts;
     }
     // Text is 16 px and the chrome's 13 px in logical pixels; SDL_ttf takes
@@ -78,6 +172,51 @@ const Application::Fonts& Application::fontsFor(float scale) {
     }
     fonts_.push_back(fonts);
     return fonts_.back();
+}
+
+TTF_Font* Application::styleFont(TextStyle style, float scale) {
+    static_assert(sizeof(kStyleSpecs) / sizeof(kStyleSpecs[0]) == kTextStyles, "One spec per TextStyle");
+    Fonts& fonts = fontsFor(scale);
+    const auto index = static_cast<size_t>(style);
+    if (style == TextStyle::Body || index >= static_cast<size_t>(kTextStyles)) return fonts.font;
+    if (!fonts.opened[index]) {
+        fonts.opened[index] = true;
+        if (fonts.font) { // Not without the font itself
+            if (styleSources_.empty()) findStyleSources();
+            const StyleSource& source = styleSources_[index];
+            fonts.styles[index] = openFont(source.path, source.face, kStyleSpecs[index].size * scale);
+            if (fonts.styles[index] && source.bold) TTF_SetFontStyle(fonts.styles[index], TTF_STYLE_BOLD);
+        }
+    }
+    return fonts.styles[index];
+}
+
+void Application::findStyleSources() {
+    // Named instances 1, 2... of a variable font, until one doesn't open;
+    // a static font has none. Opening one takes under a millisecond.
+    std::vector<std::string> variants;
+    for (long i = 1; i < 256; ++i) {
+        TTF_Font* font = openFont(fontPath_, i << 16, 12.0f);
+        if (!font) break;
+        const char* name = TTF_GetFontStyleName(font);
+        variants.emplace_back(name ? name : "");
+        TTF_CloseFont(font);
+    }
+    SDL_ClearError(); // The variant that doesn't exist
+
+    const char* family = fonts_.front().font ? TTF_GetFontFamilyName(fonts_.front().font) : nullptr;
+    styleSources_.clear();
+    for (const StyleSpec& spec : kStyleSpecs) {
+        StyleSource source{fontPath_, 0, false};
+        if (const long face = findVariant(variants, spec.weight, spec.opticalSize); face >= 0) {
+            source.face = face;
+        } else if (spec.weight != 400) {
+            source.path = familyFile(fontPath_, family, spec.weight);
+            source.bold = source.path.empty();
+            if (source.bold) source.path = fontPath_;
+        }
+        styleSources_.push_back(source);
+    }
 }
 
 void Application::setScaleFactor(float factor) {

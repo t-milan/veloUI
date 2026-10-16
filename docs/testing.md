@@ -35,6 +35,9 @@ ctest --test-dir build --output-on-failure
     inside a page and nested tab controls, the focus leaving hidden pages,
     dragging tabs, renaming them
   - themes: the presets, theme colors from markup, switching themes
+  - text styles: Segoe UI Variable's variants, Segoe UI's semibold file and
+    SDL_ttf's bold (each skipped where the font isn't installed), fonts kept
+    per scale, labels sized by their style, no font at all
   - scaling: rounding, layout, widget parts and title bar hit testing at
     150% and 200%; windows opening at a scale factor, rescaling open windows,
     the scroll position, fonts sized for the scale, `VELO_SCALE`

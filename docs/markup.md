@@ -20,7 +20,7 @@ one `Menu` (see [Menus](menus.md)), before or after the content.
 | `StackPanel` | `orientation` (`vertical` or `horizontal`), `padding` (24), `spacing` (14) |
 | `Grid`       | `rows` (`*`), `columns` (`*`), `padding` (0), `spacing` (0), `rowspacing`, `columnspacing` (both default to `spacing`) |
 | `ScrollViewer` | `vscroll` (`auto`), `hscroll` (`disabled`): `auto`, `visible`, `hidden` or `disabled`; contains the content |
-| `Label`      | `text`, `color` (`primary`, `secondary` or `#RRGGBB`). Sizes to its text, at least 26 px tall. |
+| `Label`      | `text`, `color` (`primary`, `secondary` or `#RRGGBB`), `style` (`body`; also `caption`, `bodystrong`, `subtitle` or `title`, see [Text styles](text-styles.md)). Sizes to its text, at least 26 px tall. |
 | `Button`     | `text`, `width` (150), `height` (38), `default` (`false`), `cancel` (`false`) |
 | `TextBox`    | `text`, `placeholder`. 160 px wide unless stretched or given a `width`; at least 32 px tall. |
 | `CheckBox`   | `text`, `checked` (`false`). Left-aligned by default; at least 32 px tall. |

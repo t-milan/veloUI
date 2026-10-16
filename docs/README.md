@@ -13,6 +13,8 @@ Start with the [README](../README.md) for building VeloUI and a first program.
 - [Keyboard focus](keyboard-focus.md): Tab order, default and cancel buttons,
   key routing and focus in custom widgets
 - [Disabled widgets](disabled-widgets.md)
+- [Text styles](text-styles.md): caption, body, subtitle and title text, and
+  where their fonts come from
 - [Text boxes](text-boxes.md)
 - [Check boxes, radio buttons and combo boxes](choices.md)
 - [Tabs](tabs.md): `TabControl`, reordering and renaming tabs
@@ -43,6 +45,7 @@ velo/include/velo/
   TitleBar.h             custom title bar, caption buttons, window hit testing
   ToggleButton.h         CheckBox and RadioButton
   Widget.h               Widget base class, two-pass layout and margins, scaling (scaled(), px()),
+                         TextStyle and the contexts' fontFor(),
                          focus/text input/tick/popup hooks, drawing helpers (incl. rounded
                          rectangles, glyphs and ClipScope),
                          CachedText

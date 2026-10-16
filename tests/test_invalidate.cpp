@@ -94,6 +94,7 @@ TEST_CASE(invalidate_skips_unchanged_values_and_repaint_only_setters) {
     label->setText("Short");
     label->setWidth(label->width());
     label->setMargin(label->margin());
+    label->setTextStyle(label->textStyle());
     window.getById<velo::StackPanel>("panel")->setSpacing(4);
     window.getById<velo::CheckBox>("chk")->setChecked(true);
     window.getById<velo::Button>("btn")->setDefault(true);

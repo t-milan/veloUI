@@ -73,7 +73,12 @@ int main(int argc, char* argv[]) try {
                         </StackPanel>
                     </TabItem>
                     <TabItem header="About">
-                        <Label text="Ctrl+Tab and Ctrl+PgUp/PgDn switch tabs." color="secondary" margin="0,12,0,0" valign="top" />
+                        <StackPanel padding="0" spacing="4" margin="0,12,0,0">
+                            <Label text="VeloUI" style="title" />
+                            <Label text="Layout showcase" style="subtitle" />
+                            <Label text="A retained-mode GUI library for C++17 on SDL3." margin="0,8,0,0" />
+                            <Label text="Ctrl+Tab and Ctrl+PgUp/PgDn switch tabs." style="caption" color="secondary" />
+                        </StackPanel>
                     </TabItem>
                 </TabControl>
 

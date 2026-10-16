@@ -47,6 +47,9 @@ without a window.
   default and cancel buttons; see [Keyboard focus](docs/keyboard-focus.md).
 - **Themes.** Windows 11 light and dark, following the OS's dark mode as it
   changes, plus a classic and a Nord theme; see [Themes](docs/themes.md).
+- **Text styles.** Labels in caption, body, body strong, subtitle and title
+  styles after Windows 11's type ramp, using a variable font's own weights
+  and optical sizes; see [Text styles](docs/text-styles.md).
 - **Text entry.** A single-line `TextBox` with selection, clipboard, undo and
   word movement that behaves like a native edit box; see [Text boxes](docs/text-boxes.md).
 - **Choices.** `CheckBox`, `RadioButton` groups and a `ComboBox` drop-down
@@ -226,7 +229,7 @@ The [docs](docs/README.md) cover each part of the library in depth:
 - [Menus](docs/menus.md), [Windows and dialogs](docs/windows-and-dialogs.md)
   and [Keyboard focus](docs/keyboard-focus.md)
 - Widgets: [Disabled widgets](docs/disabled-widgets.md),
-  [Text boxes](docs/text-boxes.md),
+  [Text styles](docs/text-styles.md), [Text boxes](docs/text-boxes.md),
   [Check boxes, radio buttons and combo boxes](docs/choices.md) and
   [Tabs](docs/tabs.md)
 - [Themes](docs/themes.md), [High DPI](docs/high-dpi.md) and
@@ -237,7 +240,7 @@ The [docs](docs/README.md) cover each part of the library in depth:
 
 - Widgets: `StackPanel`, `Grid`, `ScrollViewer`, `Label`, `Button`, `TextBox`,
   `CheckBox`, `RadioButton`, `ComboBox` and `TabControl`. No text wrapping yet.
-- One font at a fixed 16 px size (scaled with the window).
+- One font family, with text sizes and weights limited to five label styles.
 - Only Windows has been tested: the build, custom chrome (on Windows 11) and
   high DPI.
 
