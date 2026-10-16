@@ -2,9 +2,9 @@
 // can be dragged and renamed (double-click), a ScrollViewer (the system
 // summary scrolls in a small window) and wrapped text (the About tab, which
 // wraps again as the window is resized), plus a menu bar, message boxes, keyboard
-// focus (Tab, and Enter for the default button), a dialog with a text box
-// (File > Rename Window...) and one with vertical tabs holding a combo box,
-// check box and radio buttons (View > Options...)
+// focus (Tab, and Enter for the default button), Windows 11 style tabs (untick
+// View > Folder Tabs), a dialog with a text box (File > Rename Window...) and one
+// with vertical tabs holding a combo box, check box and radio buttons (View > Options...)
 #include <velo/Application.h>
 #include <velo/ComboBox.h>
 #include <velo/Menu.h>
@@ -34,6 +34,7 @@ int main(int argc, char* argv[]) try {
                 </MenuItem>
                 <MenuItem header="_View">
                     <MenuItem id="mnuStatus" header="_Status Line" checked="true" />
+                    <MenuItem id="mnuFolderTabs" header="_Folder Tabs" checked="true" />
                     <Separator />
                     <MenuItem id="mnuOptions" header="_Options..." shortcut="F9" />
                 </MenuItem>
@@ -121,6 +122,12 @@ int main(int argc, char* argv[]) try {
     };
     tabs->onTabMoved = [&, tabs](int, int to) {
         status->setText("Moved \"" + tabs->tab(to)->header() + "\" to position " + std::to_string(to + 1));
+    };
+    // View > Folder Tabs switches the tabs between the Qt-like look and Windows 11's
+    auto* folderTabs    = window.getById<velo::MenuItem>("mnuFolderTabs");
+    folderTabs->onClick = [tabs, folderTabs]() {
+        using TabStyle = velo::TabControl::TabStyle;
+        tabs->setTabStyle(folderTabs->isChecked() ? TabStyle::Folder : TabStyle::Selector);
     };
     window.getById<velo::MenuItem>("mnuRefresh")->onClick = refresh;
 

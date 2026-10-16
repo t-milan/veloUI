@@ -232,7 +232,7 @@ TEST_CASE(label_wraps_to_its_tab_page) {
         </TabControl></Window>)");
     layout(doc, 200, 300);
     auto* label = doc.getById<Label>("lbl");
-    CHECK_EQ(label->bounds.x + label->bounds.w, 200); // The page beside the strip
+    CHECK_EQ(label->bounds.x + label->bounds.w, 200 - 9); // The page beside the strip, inside the pane
 
     WrappedText wrapped;
     CHECK_EQ(label->bounds.h, wrapped.measure(fakeText(), label->getText(), label->bounds.w).y);

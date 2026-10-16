@@ -8,6 +8,7 @@
     <TabItem id="tabAdvanced" header="Advanced"> ... </TabItem>
 </TabControl>
 <TabControl placement="left" selectedindex="1"> ... </TabControl>
+<TabControl tabstyle="selector"> ... </TabControl>
 ```
 
 ```cpp
@@ -19,17 +20,26 @@ tabs->onTabRenamed = [&](int index) { std::cout << tabs->tab(index)->header() <<
 tabs->addTab("Log", std::make_unique<velo::Label>("Nothing yet"));
 tabs->setSelectedIndex(2);  // From code: no callbacks
 tabs->moveTab(2, 0);
+tabs->setTabStyle(velo::TabControl::TabStyle::Selector);
 window.getById<velo::TabItem>("tabAdvanced")->setHeader("Expert");
 ```
 
 A `TabControl` shows one of its `TabItem`s at a time, picked with a strip of
 tabs. `placement` puts the strip at the `top` (the default) or `bottom`, with
 horizontal tabs as wide as their headers, or on the `left` or `right`, with
-vertical tabs stacked in a strip as wide as the widest header. As on Windows
-11, the selected tab is shaded and marked with an accent bar (on the page's
-side of horizontal tabs, on the outer side of vertical ones), and a line
-separates the strip from the page. The pages get no padding of their own: give
-their content a `margin`.
+vertical tabs stacked in a strip as wide as the widest header.
+
+`tabstyle` picks the look:
+
+- **`folder`** (the default, `TabStyle::Folder`): like Qt's (Fusion) tabs,
+  bordered tabs with rounded outer corners. The selected tab stands out and
+  opens into a framed pane around the page; the others sit 3 px lower in a
+  darker shade, and lighten while hovered. The pane pads the page by 8 px
+  (`kPanePadding`) inside its 1 px border.
+- **`selector`** (`TabStyle::Selector`): as on Windows 11, the selected tab is
+  shaded and marked with an accent bar (on the page's side of horizontal tabs,
+  on the outer side of vertical ones), and a line separates the strip from the
+  page. The pages get no padding: give their content a `margin`.
 
 - **Mouse**: pressing a tab selects it. The wheel scrolls a strip whose tabs
   don't fit; selecting a tab scrolls it into view.
@@ -64,9 +74,12 @@ their content a `margin`.
   at once, and the window lays out again so a vertical strip can grow to fit
   it.
 
-Tabs use the menu colors: `menuHighlight` shades the selected and hovered
-tabs, `menuSeparator` draws the line, and a dragged tab is lifted in `menuBg`
-with a `menuBorder`.
+Folder tabs fill the pane and the selected tab with `inputBg` and border
+them with `dialogBorder`; the other tabs are as far below `windowBg` as
+`inputBg` is above it (darker in both light and dark themes), with
+`menuHighlight` over them while hovered. Selector tabs use the menu colors:
+`menuHighlight` shades the selected and hovered tabs, `menuSeparator` draws
+the line, and a dragged tab is lifted in `menuBg` with a `menuBorder`.
 
 ## Limitations
 

@@ -119,7 +119,10 @@ TEST_CASE(widget_parts_scale) {
     tabs.addTab("First");
     velo::layoutTree(tabs, {0, 0, 300, 200}, fakeText(1.5f));
     CHECK_EQ(tabs.stripRect().h, 54); // kTabHeight 36
-    CHECK_EQ(tabs.pageRect().y, 56);  // Below a 2 px line
+    CHECK_EQ(tabs.pageRect().y, 68);  // Inside the pane's 2 px border and 12 px padding (kPanePadding 8)
+    tabs.setTabStyle(velo::TabControl::TabStyle::Selector);
+    velo::layoutTree(tabs, {0, 0, 300, 200}, fakeText(1.5f));
+    CHECK_EQ(tabs.pageRect().y, 56); // Below a 2 px line
 }
 
 TEST_CASE(title_bar_and_resize_edges_scale) {

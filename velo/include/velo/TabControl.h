@@ -40,9 +40,15 @@ private:
 // ============================================================================
 // Shows one TabItem at a time, picked with a strip of tabs along one side:
 // horizontal tabs at the top or bottom, vertical tabs on the left or right.
-// The selected tab is shaded and marked with an accent bar, like Windows 11's
-// selector bars. The other pages are laid out with no size, so their widgets
-// take no clicks and are no tab stops, and are not drawn.
+// Two looks (TabStyle):
+//  - Folder (the default): bordered tabs with rounded outer corners, like Qt's
+//    (Fusion) tabs. The selected tab stands out and joins a framed pane around
+//    the page; the others sit lower and darker. The pane pads the page by
+//    kPanePadding.
+//  - Selector: the selected tab is shaded and marked with an accent bar, like
+//    Windows 11's selector bars; a line separates the strip from the page.
+// The other pages are laid out with no size, so their widgets take no clicks
+// and are no tab stops, and are not drawn.
 //  - Mouse: pressing a tab selects it. With allowReorder, dragging a tab along
 //    the strip moves it, Esc cancels the drag. With allowRename, double-clicking
 //    the selected tab edits its header in place. The wheel scrolls a strip whose
@@ -70,6 +76,7 @@ private:
 class TabControl : public Widget {
 public:
     enum class Placement { Top, Bottom, Left, Right }; // Side of the tab strip
+    enum class TabStyle { Folder, Selector };          // How the tabs and page look
 
     static constexpr int kTabHeight      = 36;  // Horizontal strip, and each vertical tab
     static constexpr int kPaddingX       = 12;  // Either side of a horizontal tab's header
@@ -79,6 +86,7 @@ public:
     static constexpr int kDragThreshold  = 4;   // Pointer movement that turns a press on a tab into a drag
     static constexpr int kWheelStep      = 48;  // Strip scrolled per wheel notch
     static constexpr int kMinRenameWidth = 120; // Rename box over a narrower horizontal tab
+    static constexpr int kPanePadding    = 8;   // Folder style: inside the pane's border, around the page
 
     bool allowReorder   = false; // Tabs can be dragged to another place
     bool allowRename    = false; // Double-click or F2 edits a tab's header
@@ -92,6 +100,9 @@ public:
 
     Placement placement() const { return placement_; }
     void setPlacement(Placement placement) { setField(placement_, placement); }
+
+    TabStyle tabStyle() const { return tabStyle_; }
+    void setTabStyle(TabStyle style) { setField(tabStyle_, style); } // The folder style's pane takes room
 
     // Adds a page with content (may be null) as the last tab. The first tab added
     // is selected.
@@ -166,6 +177,12 @@ private:
     void placeEditor();
     void measureHeader(TabItem& tab); // With the metrics of the last measure pass
     void renderTab(RenderContext& ctx, int index);
+    void renderFolderTab(RenderContext& ctx, int index);
+    void renderPane(RenderContext& ctx); // The folder style's frame around the page
+    bool folder() const { return tabStyle_ == TabStyle::Folder; }
+    // r with its edge on the strip's side of the control (the top edge for Top
+    // tabs) moved out by stripSide, and the opposite edge by pageSide
+    SDL_Rect growAcross(SDL_Rect r, int stripSide, int pageSide) const;
     int along(int x, int y) const { return vertical() ? y : x; }
     int stripStart() const { return vertical() ? strip_.y : strip_.x; }
 
@@ -175,10 +192,12 @@ private:
     void movePage(int from, int to); // Reorders the children; no callbacks
 
     Placement placement_ = Placement::Top;
+    TabStyle tabStyle_   = TabStyle::Folder;
     int selected_ = -1;
     int hot_      = -1; // The tab under the pointer
     int offset_   = 0;  // How far the strip is scrolled along
     SDL_Rect strip_   = {0, 0, 0, 0};
+    SDL_Rect pane_    = {0, 0, 0, 0}; // Beside the strip: the page with its line, or the folder style's frame
     SDL_Rect content_ = {0, 0, 0, 0}; // The shown page
     int thickness_    = kTabHeight;   // Of the strip, across it, from the last measure
     bool laidOut_     = false;

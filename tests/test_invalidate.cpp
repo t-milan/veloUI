@@ -148,11 +148,17 @@ TEST_CASE(invalidate_widget_setters_lay_out_again) {
     CHECK(combo->bounds.w > before);
 
     auto* tabs = window.getById<velo::TabControl>("tabs");
-    CHECK_EQ(tabs->pageRect().x, tabs->bounds.x); // Tabs along the top, the page below
+    CHECK_EQ(tabs->stripRect().w, tabs->bounds.w); // Tabs along the top, the page below
     tabs->setPlacement(velo::TabControl::Placement::Left);
     f.app.processEvents();
-    CHECK(tabs->pageRect().x > tabs->bounds.x);
+    CHECK(tabs->stripRect().w < tabs->bounds.w);
+    CHECK(tabs->pageRect().x > tabs->stripRect().x + tabs->stripRect().w);
     CHECK_EQ(tabs->stripRect().x, tabs->bounds.x);
+
+    const SDL_Rect inPane = tabs->pageRect();
+    tabs->setTabStyle(velo::TabControl::TabStyle::Selector);
+    f.app.processEvents();
+    CHECK(tabs->pageRect().w > inPane.w); // Without the pane's border and padding
 }
 
 TEST_CASE(invalidate_grid_and_scroll_viewer_setters_lay_out_again) {

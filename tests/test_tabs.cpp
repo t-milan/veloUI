@@ -167,7 +167,7 @@ TEST_CASE(tab_control_defaults) {
 }
 
 TEST_CASE(horizontal_tabs_on_top_and_the_selected_page_below) {
-    auto doc   = layOut(threeTabs(""));
+    auto doc   = layOut(threeTabs(R"(tabstyle="selector")")); // Folder tabs: see folder_tabs_put_the_page_in_a_padded_pane
     auto* tabs = doc.getById<TabControl>("tabs");
     CHECK_EQ(str(tabs->stripRect()), std::string("0,0 400x36"));
     CHECK_EQ(str(tabs->pageRect()), std::string("0,37 400x263")); // Below the 1 px line
@@ -187,14 +187,14 @@ TEST_CASE(horizontal_tabs_on_top_and_the_selected_page_below) {
 }
 
 TEST_CASE(tabs_at_the_bottom_left_and_right) {
-    auto bottom = layOut(threeTabs(R"(placement="bottom")"));
+    auto bottom = layOut(threeTabs(R"(tabstyle="selector" placement="bottom")"));
     auto* tabs  = bottom.getById<TabControl>("tabs");
     CHECK_EQ(str(tabs->stripRect()), std::string("0,264 400x36"));
     CHECK_EQ(str(tabs->pageRect()), std::string("0,0 400x263"));
     CHECK_EQ(str(tabs->tabRect(1)), std::string("80,264 48x36"));
 
     // Vertical strips are as wide as the widest header plus 2 x 16, at least 96
-    auto left = layOut(threeTabs(R"(placement="left")"));
+    auto left = layOut(threeTabs(R"(tabstyle="selector" placement="left")"));
     tabs      = left.getById<TabControl>("tabs");
     CHECK_EQ(str(tabs->stripRect()), std::string("0,0 96x300"));
     CHECK_EQ(str(tabs->pageRect()), std::string("97,0 303x300"));
@@ -202,7 +202,7 @@ TEST_CASE(tabs_at_the_bottom_left_and_right) {
     CHECK_EQ(str(tabs->tabRect(2)), std::string("0,72 96x36"));
     CHECK_EQ(str(left.getById<Widget>("t0")->bounds), std::string("97,0 303x300"));
 
-    auto right = layOut(R"(<Window><TabControl id="tabs" placement="right">
+    auto right = layOut(R"(<Window><TabControl id="tabs" tabstyle="selector" placement="right">
             <TabItem header="A much longer header" />
             <TabItem header="B" />
         </TabControl></Window>)");
@@ -214,11 +214,11 @@ TEST_CASE(tabs_at_the_bottom_left_and_right) {
 
 TEST_CASE(tab_control_wants_its_strip_and_largest_page) {
     auto doc = velo::UIFactory::loadFromMarkup(R"(<Window><StackPanel padding="0">
-            <TabControl id="tabs" halign="left">
+            <TabControl id="tabs" tabstyle="selector" halign="left">
                 <TabItem header="Small"><Button text="S" width="100" height="40" /></TabItem>
                 <TabItem header="Large"><Button text="L" width="250" height="90" /></TabItem>
             </TabControl>
-            <TabControl id="side" placement="left" halign="left">
+            <TabControl id="side" tabstyle="selector" placement="left" halign="left">
                 <TabItem header="One" />
                 <TabItem header="Two" />
                 <TabItem header="Three" />
@@ -234,6 +234,55 @@ TEST_CASE(tab_control_wants_its_strip_and_largest_page) {
     CHECK_EQ(side->desiredSize().y, 4 * 36); // Its tabs, without pages
 }
 
+TEST_CASE(folder_tabs_put_the_page_in_a_padded_pane) {
+    auto doc   = layOut(threeTabs("")); // The default
+    auto* tabs = doc.getById<TabControl>("tabs");
+    CHECK(tabs->tabStyle() == TabControl::TabStyle::Folder);
+    CHECK_EQ(str(tabs->stripRect()), std::string("0,0 400x36"));
+    CHECK_EQ(str(tabs->tabRect(1)), std::string("80,0 48x36"));
+    CHECK_EQ(str(tabs->pageRect()), std::string("9,45 382x246")); // Inside a 1 px border and 8 px padding
+    CHECK_EQ(str(doc.getById<Widget>("t0")->bounds), std::string("9,45 382x246"));
+
+    auto right = layOut(threeTabs(R"(placement="right")"));
+    tabs       = right.getById<TabControl>("tabs");
+    CHECK_EQ(str(tabs->stripRect()), std::string("304,0 96x300"));
+    CHECK_EQ(str(tabs->pageRect()), std::string("9,9 286x282"));
+
+    // The Windows 11 look
+    tabs->setTabStyle(TabControl::TabStyle::Selector);
+    velo::layoutTree(*right.root, {0, 0, 400, 300}, fakeText());
+    CHECK_EQ(str(tabs->pageRect()), std::string("0,0 303x300"));
+
+    CHECK(velo::UIFactory::loadFromMarkup(threeTabs(R"(tabstyle="selector")"))
+              .getById<TabControl>("tabs")
+              ->tabStyle() == TabControl::TabStyle::Selector);
+    try {
+        velo::UIFactory::loadFromMarkup(threeTabs(R"(tabstyle="qt")"));
+        CHECK(false);
+    } catch (const velo::MarkupError& error) {
+        CHECK(error.message().find("'folder' or 'selector'") != std::string::npos);
+    }
+}
+
+TEST_CASE(folder_tabs_want_room_for_the_pane) {
+    auto doc = velo::UIFactory::loadFromMarkup(R"(<Window><StackPanel padding="0">
+            <TabControl id="tabs" halign="left">
+                <TabItem header="Large"><Button text="L" width="250" height="90" /></TabItem>
+            </TabControl>
+            <TabControl id="side" placement="left" halign="left">
+                <TabItem header="One"><Button text="S" width="100" height="20" /></TabItem>
+                <TabItem header="Two" />
+            </TabControl>
+        </StackPanel></Window>)");
+    velo::layoutTree(*doc.root, {0, 0, 800, 600}, fakeText());
+    auto* tabs = doc.getById<TabControl>("tabs");
+    CHECK_EQ(tabs->desiredSize().x, 250 + 2 * 9);
+    CHECK_EQ(tabs->desiredSize().y, 36 + 1 + 90 + 8 + 9);
+    auto* side = doc.getById<TabControl>("side");
+    CHECK_EQ(side->desiredSize().x, 96 + 1 + 100 + 8 + 9);
+    CHECK_EQ(side->desiredSize().y, 2 * 36); // Its tabs are longer than the pane
+}
+
 TEST_CASE(set_selected_index_and_move_tab_from_code) {
     auto doc   = layOut(threeTabs(""));
     auto* tabs = doc.getById<TabControl>("tabs");
@@ -243,7 +292,7 @@ TEST_CASE(set_selected_index_and_move_tab_from_code) {
 
     tabs->setSelectedIndex(2);
     CHECK_EQ(tabs->selectedIndex(), 2);
-    CHECK_EQ(str(doc.getById<Widget>("t2")->bounds), std::string("0,37 400x263")); // Laid out at once
+    CHECK_EQ(str(doc.getById<Widget>("t2")->bounds), std::string("9,45 382x246")); // Laid out at once
     CHECK_EQ(doc.getById<Widget>("t0")->bounds.w, 0);
 
     tabs->moveTab(2, 0); // The selection stays on the moved tab
@@ -795,42 +844,50 @@ TEST_CASE(wheel_scrolls_an_overflowing_strip) {
 TEST_CASE(tab_controls_render_in_every_theme_and_state) {
     AppFixture f;
     Window& window = f.app.createWindow(R"(
-        <Window title="Tabs" chrome="system" width="500" height="300">
-            <Grid columns="*,*" rows="*,*">
-                <TabControl id="top" allowrename="true" allowreorder="true">
+        <Window title="Tabs" chrome="system" width="500" height="420">
+            <Grid columns="*,*" rows="*,*,*">
+                <TabControl id="top" tabstyle="selector" allowrename="true" allowreorder="true">
                     <TabItem header="One"><Label text="1" /></TabItem>
                     <TabItem header="Two" />
                 </TabControl>
-                <TabControl id="bottom" placement="bottom" column="1">
+                <TabControl id="bottom" tabstyle="selector" placement="bottom" column="1">
                     <TabItem header="One" /><TabItem header="Two" />
                 </TabControl>
-                <TabControl id="left" placement="left" row="1">
+                <TabControl id="left" tabstyle="selector" placement="left" row="1">
                     <TabItem header="One" /><TabItem header="Two" />
                 </TabControl>
-                <TabControl id="right" placement="right" row="1" column="1">
+                <TabControl id="right" tabstyle="selector" placement="right" row="1" column="1">
+                    <TabItem header="One" /><TabItem header="Two" />
+                </TabControl>
+                <TabControl id="folder" allowrename="true" allowreorder="true" row="2">
+                    <TabItem header="One"><Label text="1" /></TabItem>
+                    <TabItem header="Two" enabled="false" />
+                </TabControl>
+                <TabControl id="folderLeft" placement="left" row="2" column="1">
                     <TabItem header="One" /><TabItem header="Two" />
                 </TabControl>
             </Grid>
         </Window>)");
-    auto* top = window.getById<TabControl>("top");
-    for (const velo::Theme& theme : {velo::Theme::light(), velo::Theme::dark(), velo::Theme::classic(),
-                                     velo::Theme::nord()}) {
-        f.app.setTheme(theme);
-        window.moveFocus(); // Focus rings
-        f.app.processEvents();
+    for (TabControl* top : {window.getById<TabControl>("top"), window.getById<TabControl>("folder")}) {
+        for (const velo::Theme& theme : {velo::Theme::light(), velo::Theme::dark(), velo::Theme::classic(),
+                                         velo::Theme::nord()}) {
+            f.app.setTheme(theme);
+            window.moveFocus(); // Focus rings
+            f.app.processEvents();
 
-        // Mid-drag and mid-rename draw too
-        const SDL_Point at = centerOf(top->tabRect(0));
-        mouseAt(window, SDL_EVENT_MOUSE_BUTTON_DOWN, at.x, at.y);
-        mouseAt(window, SDL_EVENT_MOUSE_MOTION, at.x + 30, at.y);
-        f.app.processEvents();
-        CHECK(top->isDragging());
-        tapKey(f, window, SDLK_ESCAPE);
-        mouseAt(window, SDL_EVENT_MOUSE_BUTTON_UP, at.x + 30, at.y);
-        f.app.processEvents();
-        CHECK(top->startRename(0));
-        f.app.processEvents();
-        top->endRename(false);
-        f.app.processEvents();
+            // Mid-drag and mid-rename draw too
+            const SDL_Point at = centerOf(top->tabRect(0));
+            mouseAt(window, SDL_EVENT_MOUSE_BUTTON_DOWN, at.x, at.y);
+            mouseAt(window, SDL_EVENT_MOUSE_MOTION, at.x + 30, at.y);
+            f.app.processEvents();
+            CHECK(top->isDragging());
+            tapKey(f, window, SDLK_ESCAPE);
+            mouseAt(window, SDL_EVENT_MOUSE_BUTTON_UP, at.x + 30, at.y);
+            f.app.processEvents();
+            CHECK(top->startRename(0));
+            f.app.processEvents();
+            top->endRename(false);
+            f.app.processEvents();
+        }
     }
 }

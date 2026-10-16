@@ -10,6 +10,8 @@ namespace {
 constexpr int kInset              = 2;  // Between a tab's slot and its shading
 constexpr int kIndicatorThickness = 2;  // The selected tab's accent bar
 constexpr int kIndicatorMinInset  = 4;  // Between the ends of the bar and the ends of the tab's shading
+constexpr int kFolderDrop         = 3;  // Folder style: how much lower than the selected tab the others sit
+constexpr int kFolderFocusInset   = 3;  // Folder style: the focus ring inside the selected tab
 
 // Far outside any content: where a hidden page is told the pointer is
 constexpr float kFarAway = -1.0e9f;
@@ -38,6 +40,19 @@ bool isModifierKey(SDL_Keycode key) {
 
 void setDrawColor(SDL_Renderer* renderer, const SDL_Color& c) {
     SDL_SetRenderDrawColor(renderer, c.r, c.g, c.b, c.a);
+}
+
+// from moved towards to by amount (past it above 1), opaque
+SDL_Color mix(SDL_Color from, SDL_Color to, float amount) {
+    auto channel = [amount](Uint8 a, Uint8 b) {
+        return static_cast<Uint8>(std::clamp(a + (b - a) * amount + 0.5f, 0.0f, 255.0f));
+    };
+    return {channel(from.r, to.r), channel(from.g, to.g), channel(from.b, to.b), 255};
+}
+
+// overlay drawn over the opaque base
+SDL_Color over(SDL_Color base, SDL_Color overlay) {
+    return mix(base, {overlay.r, overlay.g, overlay.b, 255}, overlay.a / 255.0f);
 }
 
 } // namespace
@@ -147,9 +162,12 @@ SDL_Point TabControl::measureContent(const LayoutContext& ctx, SDL_Point availab
     }
     thickness_ = vertical() ? std::max(widest + px(kVerticalInset) * 2, px(kMinStripWidth))
                             : std::max(ctx.textSize("Ag").y + px(12), px(kTabHeight));
-    const int strip       = thickness_ + px(1); // With the line between strip and page
-    const SDL_Point space = vertical() ? SDL_Point{shrink(available.x, strip), available.y}
-                                       : SDL_Point{available.x, shrink(available.y, strip)};
+    const int strip = thickness_ + px(1); // With the line between strip and page, the folder pane's border
+    // The folder style's pane also has a border on the other three sides, and padding all round
+    const int frame       = folder() ? px(1) + px(kPanePadding) : 0;
+    const int across      = folder() ? strip + px(kPanePadding) * 2 + px(1) : strip;
+    const SDL_Point space = vertical() ? SDL_Point{shrink(available.x, across), shrink(available.y, frame * 2)}
+                                       : SDL_Point{shrink(available.x, frame * 2), shrink(available.y, across)};
 
     // Every page is measured: the control is as large as the largest one
     SDL_Point page = {0, 0};
@@ -157,8 +175,8 @@ SDL_Point TabControl::measureContent(const LayoutContext& ctx, SDL_Point availab
         const SDL_Point size = item(i).measure(ctx, space);
         page                 = {std::max(page.x, size.x), std::max(page.y, size.y)};
     }
-    if (vertical()) return {strip + page.x, std::max(length, page.y)};
-    return {std::max(length, page.x), strip + page.y};
+    if (vertical()) return {across + page.x, std::max(length, page.y + frame * 2)};
+    return {std::max(length, page.x + frame * 2), across + page.y};
 }
 
 void TabControl::layout(const SDL_Rect& rect) {
@@ -168,22 +186,31 @@ void TabControl::layout(const SDL_Rect& rect) {
     const int x = rect.x, y = rect.y, w = rect.w, h = rect.h;
     switch (placement_) {
     case Placement::Top:
-        strip_   = {x, y, w, std::min(t, h)};
-        content_ = {x, y + t + line, w, h - t - line};
+        strip_ = {x, y, w, std::min(t, h)};
+        pane_  = {x, y + t, w, h - t};
         break;
     case Placement::Bottom:
-        strip_   = {x, std::max(y + h - t, y), w, std::min(t, h)};
-        content_ = {x, y, w, h - t - line};
+        strip_ = {x, std::max(y + h - t, y), w, std::min(t, h)};
+        pane_  = {x, y, w, h - t};
         break;
     case Placement::Left:
-        strip_   = {x, y, std::min(t, w), h};
-        content_ = {x + t + line, y, w - t - line, h};
+        strip_ = {x, y, std::min(t, w), h};
+        pane_  = {x + t, y, w - t, h};
         break;
     case Placement::Right:
-        strip_   = {std::max(x + w - t, x), y, std::min(t, w), h};
-        content_ = {x, y, w - t - line, h};
+        strip_ = {std::max(x + w - t, x), y, std::min(t, w), h};
+        pane_  = {x, y, w - t, h};
         break;
     }
+    if (folder()) {
+        // Inside the pane's border and padding
+        const int frame = line + px(kPanePadding);
+        content_        = {pane_.x + frame, pane_.y + frame, pane_.w - frame * 2, pane_.h - frame * 2};
+    } else {
+        content_ = growAcross(pane_, -line, 0); // Past the line
+    }
+    pane_.w    = std::max(pane_.w, 0);
+    pane_.h    = std::max(pane_.h, 0);
     content_.w = std::max(content_.w, 0);
     content_.h = std::max(content_.h, 0);
 
@@ -206,6 +233,16 @@ void TabControl::arrangePages() {
     for (int i = 0; i < tabCount(); ++i) {
         item(i).arrange(i == selected_ ? content_ : SDL_Rect{content_.x, content_.y, 0, 0});
     }
+}
+
+SDL_Rect TabControl::growAcross(SDL_Rect r, int stripSide, int pageSide) const {
+    switch (placement_) {
+    case Placement::Top:    r.y -= stripSide; r.h += stripSide + pageSide; break;
+    case Placement::Bottom: r.y -= pageSide; r.h += stripSide + pageSide; break;
+    case Placement::Left:   r.x -= stripSide; r.w += stripSide + pageSide; break;
+    case Placement::Right:  r.x -= pageSide; r.w += stripSide + pageSide; break;
+    }
+    return r;
 }
 
 int TabControl::stripLength() const {
@@ -501,29 +538,53 @@ bool TabControl::handleTextInput(std::string_view input) {
 
 // --- Rendering ---
 void TabControl::render(RenderContext& ctx) {
+    if (folder()) renderPane(ctx);
     if (TabItem* page = selectedTab()) page->render(ctx);
 
-    // A line between the strip and the page
+    // A line between the strip and the page; the folder pane has its own border
     SDL_Renderer* renderer = ctx.renderer;
     const int line         = px(1);
-    setDrawColor(renderer, ctx.theme.menuSeparator);
-    switch (placement_) {
-    case Placement::Top:    fillRect(renderer, {bounds.x, strip_.y + strip_.h, bounds.w, line}); break;
-    case Placement::Bottom: fillRect(renderer, {bounds.x, strip_.y - line, bounds.w, line}); break;
-    case Placement::Left:   fillRect(renderer, {strip_.x + strip_.w, bounds.y, line, bounds.h}); break;
-    case Placement::Right:  fillRect(renderer, {strip_.x - line, bounds.y, line, bounds.h}); break;
+    if (!folder()) {
+        setDrawColor(renderer, ctx.theme.menuSeparator);
+        switch (placement_) {
+        case Placement::Top:    fillRect(renderer, {bounds.x, strip_.y + strip_.h, bounds.w, line}); break;
+        case Placement::Bottom: fillRect(renderer, {bounds.x, strip_.y - line, bounds.w, line}); break;
+        case Placement::Left:   fillRect(renderer, {strip_.x + strip_.w, bounds.y, line, bounds.h}); break;
+        case Placement::Right:  fillRect(renderer, {strip_.x - line, bounds.y, line, bounds.h}); break;
+        }
     }
 
-    ClipScope clip(renderer, strip_);
+    // The folder style's selected tab is drawn last, over the pane's border, joining it
+    ClipScope clip(renderer, folder() ? growAcross(strip_, 0, line) : strip_);
     if (clip.empty()) return;
+    const bool onTop = dragging_ || folder();
     for (int i = 0; i < tabCount(); ++i) {
-        if (!(dragging_ && i == selected_)) renderTab(ctx, i);
+        if (!(onTop && i == selected_)) renderTab(ctx, i);
     }
-    if (dragging_) renderTab(ctx, selected_); // Over the others
+    if (onTop) renderTab(ctx, selected_); // Over the others
     if (isRenaming()) editor_.render(ctx);
 }
 
+void TabControl::renderPane(RenderContext& ctx) {
+    const Theme& theme = ctx.theme;
+    const int radius   = px(theme.cornerRadius), line = px(1);
+    fillRoundedRectWithBorder(ctx.renderer, pane_, radius, theme.inputBg, theme.dialogBorder, line);
+
+    // Square at the strip's start, under the first tab's straight side
+    const int r = std::min({radius, pane_.w, pane_.h});
+    if (r <= 0) return;
+    SDL_Rect corner = {pane_.x, pane_.y, r, r};
+    if (placement_ == Placement::Bottom) corner.y = pane_.y + pane_.h - r;
+    if (placement_ == Placement::Right) corner.x = pane_.x + pane_.w - r;
+    ClipScope clip(ctx.renderer, corner);
+    if (!clip.empty()) fillRoundedRectWithBorder(ctx.renderer, pane_, 0, theme.inputBg, theme.dialogBorder, line);
+}
+
 void TabControl::renderTab(RenderContext& ctx, int index) {
+    if (folder()) {
+        renderFolderTab(ctx, index);
+        return;
+    }
     const Theme& theme     = ctx.theme;
     SDL_Renderer* renderer = ctx.renderer;
     TabItem& tab           = item(index);
@@ -568,6 +629,50 @@ void TabControl::renderTab(RenderContext& ctx, int index) {
     const int textX     = vertical() ? slot.x + textInset : slot.x + (slot.w - tab.cache_.width) / 2;
     const SDL_Rect text = {textX, slot.y + (slot.h - tab.cache_.height) / 2, tab.cache_.width, tab.cache_.height};
     const SDL_Rect room = vertical() ? SDL_Rect{slot.x + textInset, slot.y, slot.w - textInset * 2, slot.h} : slot;
+    ClipScope scope(renderer, room);
+    if (!scope.empty()) drawTexture(renderer, tab.cache_.texture, text);
+}
+
+void TabControl::renderFolderTab(RenderContext& ctx, int index) {
+    const Theme& theme     = ctx.theme;
+    SDL_Renderer* renderer = ctx.renderer;
+    TabItem& tab           = item(index);
+    const bool selected    = index == selected_;
+    const bool enabled     = tab.isEnabled(); // Also false while the whole control is disabled
+    const int radius       = px(theme.cornerRadius), line = px(1);
+
+    // Like Qt's Fusion tabs: the selected tab has the pane's color and stands out,
+    // the others sit lower in a darker shade, lighter while hovered. Neighbours
+    // share a border: each is drawn a line longer, under the next one.
+    const SDL_Rect face = growAcross(tabRect(index), selected ? 0 : -px(kFolderDrop), 0);
+    SDL_Rect shape      = face;
+    (vertical() ? shape.h : shape.w) += line;
+    // As far below the window background as the pane is above it: darker in light and dark themes
+    SDL_Color fill = selected ? theme.inputBg : mix(theme.inputBg, theme.windowBg, 2.0f);
+    if (index == hot_ && !selected) fill = over(fill, theme.menuHighlight);
+    {
+        // Rounded on the strip's outer side only: drawn longer towards the page and
+        // cut off at the strip's edge, or for the selected tab past the pane's border
+        ClipScope clip(renderer, growAcross(shape, 0, selected ? line : 0));
+        if (!clip.empty()) {
+            fillRoundedRectWithBorder(renderer, growAcross(shape, 0, radius + line * 2), radius, fill,
+                                      theme.dialogBorder, line);
+        }
+    }
+    if (selected && isFocused() && ctx.focusVisible && !isRenaming()) {
+        const int inset = px(kFolderFocusInset);
+        strokeRoundedRect(renderer, {face.x + inset, face.y + inset, face.w - inset * 2, face.h - inset * 2},
+                          std::max(radius - line, 0), theme.focusRing, line);
+    }
+
+    if (index == renaming_) return; // The rename box covers the header
+    const SDL_Color color = enabled ? theme.textPrimary : theme.textDisabled;
+    tab.cache_.update(ctx, tab.header_, color);
+    if (!tab.cache_.texture) return;
+    const int textInset = px(kVerticalInset);
+    const int textX     = vertical() ? face.x + textInset : face.x + (face.w - tab.cache_.width) / 2;
+    const SDL_Rect text = {textX, face.y + (face.h - tab.cache_.height) / 2, tab.cache_.width, tab.cache_.height};
+    const SDL_Rect room = vertical() ? SDL_Rect{face.x + textInset, face.y, face.w - textInset * 2, face.h} : face;
     ClipScope scope(renderer, room);
     if (!scope.empty()) drawTexture(renderer, tab.cache_.texture, text);
 }
