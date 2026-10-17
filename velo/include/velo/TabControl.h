@@ -47,6 +47,9 @@ private:
 //    kPanePadding.
 //  - Selector: the selected tab is shaded and marked with an accent bar, like
 //    Windows 11's selector bars; a line separates the strip from the page.
+// Either look comes in two sizes (Sizes): kRegular, and kCompact with shorter
+// tabs, less room around their headers and the smaller caption font (13 px
+// rather than 16) for them. The page gets the same room in both.
 // The other pages are laid out with no size, so their widgets take no clicks
 // and are no tab stops, and are not drawn.
 //  - Mouse: pressing a tab selects it. With allowReorder, dragging a tab along
@@ -78,11 +81,19 @@ public:
     enum class Placement { Top, Bottom, Left, Right }; // Side of the tab strip
     enum class TabStyle { Folder, Selector };          // How the tabs and page look
 
-    static constexpr int kTabHeight      = 36;  // Horizontal strip, and each vertical tab
-    static constexpr int kPaddingX       = 12;  // Either side of a horizontal tab's header
-    static constexpr int kMinTabWidth    = 48;
-    static constexpr int kVerticalInset  = 16;  // Either side of a vertical tab's header, room for the accent bar
-    static constexpr int kMinStripWidth  = 96;  // Vertical strip
+    // The sizes of the tabs, in logical pixels
+    struct Sizes {
+        int tabHeight;     // Horizontal strip (at least), and each vertical tab
+        int textGap;       // Above and below a horizontal tab's header together, at least
+        int paddingX;      // Either side of a horizontal tab's header
+        int minTabWidth;
+        int verticalInset; // Either side of a vertical tab's header, room for the accent bar
+        int minStripWidth; // Vertical strip
+        int folderDrop;    // Folder style: how much lower than the selected tab the others sit
+    };
+    static constexpr Sizes kRegular = {36, 12, 12, 48, 16, 96, 3};
+    static constexpr Sizes kCompact = {28, 8, 8, 40, 10, 72, 2};
+
     static constexpr int kDragThreshold  = 4;   // Pointer movement that turns a press on a tab into a drag
     static constexpr int kWheelStep      = 48;  // Strip scrolled per wheel notch
     static constexpr int kMinRenameWidth = 120; // Rename box over a narrower horizontal tab
@@ -103,6 +114,10 @@ public:
 
     TabStyle tabStyle() const { return tabStyle_; }
     void setTabStyle(TabStyle style) { setField(tabStyle_, style); } // The folder style's pane takes room
+
+    bool isCompact() const { return compact_; }
+    void setCompact(bool compact) { setField(compact_, compact); } // kCompact sizes and the caption font
+    const Sizes& sizes() const { return compact_ ? kCompact : kRegular; }
 
     // Adds a page with content (may be null) as the last tab. The first tab added
     // is selected.
@@ -176,6 +191,10 @@ private:
     void scrollToTab(int index);
     void placeEditor();
     void measureHeader(TabItem& tab); // With the metrics of the last measure pass
+    // The headers' font: the caption font when compact; null for the body font
+    template <typename Context> TTF_Font* headerFont(const Context& ctx) const {
+        return compact_ ? ctx.captionFont : nullptr;
+    }
     void renderTab(RenderContext& ctx, int index);
     void renderFolderTab(RenderContext& ctx, int index);
     void renderPane(RenderContext& ctx); // The folder style's frame around the page
@@ -193,13 +212,14 @@ private:
 
     Placement placement_ = Placement::Top;
     TabStyle tabStyle_   = TabStyle::Folder;
+    bool compact_        = false;
     int selected_ = -1;
     int hot_      = -1; // The tab under the pointer
     int offset_   = 0;  // How far the strip is scrolled along
     SDL_Rect strip_   = {0, 0, 0, 0};
     SDL_Rect pane_    = {0, 0, 0, 0}; // Beside the strip: the page with its line, or the folder style's frame
     SDL_Rect content_ = {0, 0, 0, 0}; // The shown page
-    int thickness_    = kTabHeight;   // Of the strip, across it, from the last measure
+    int thickness_    = kRegular.tabHeight; // Of the strip, across it, from the last measure
     bool laidOut_     = false;
     float wheelRest_  = 0; // Fractions of a pixel left from smooth (touchpad) scrolling
 

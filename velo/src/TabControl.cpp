@@ -10,7 +10,6 @@ namespace {
 constexpr int kInset              = 2;  // Between a tab's slot and its shading
 constexpr int kIndicatorThickness = 2;  // The selected tab's accent bar
 constexpr int kIndicatorMinInset  = 4;  // Between the ends of the bar and the ends of the tab's shading
-constexpr int kFolderDrop         = 3;  // Folder style: how much lower than the selected tab the others sit
 constexpr int kFolderFocusInset   = 3;  // Folder style: the focus ring inside the selected tab
 
 // Far outside any content: where a hidden page is told the pointer is
@@ -142,8 +141,9 @@ int TabControl::nextUsable(int from, int step, bool wrap) const {
 
 // --- Measuring and layout ---
 void TabControl::measureHeader(TabItem& tab) {
-    tab.textWidth_ = tab.measured_.measure(metrics_, tab.header_).x;
-    tab.size_      = vertical() ? px(kTabHeight) : std::max(tab.textWidth_ + px(kPaddingX) * 2, px(kMinTabWidth));
+    tab.textWidth_ = tab.measured_.measure(metrics_, tab.header_, headerFont(metrics_)).x;
+    const Sizes& s = sizes();
+    tab.size_      = vertical() ? px(s.tabHeight) : std::max(tab.textWidth_ + px(s.paddingX) * 2, px(s.minTabWidth));
 }
 
 SDL_Point TabControl::measureContent(const LayoutContext& ctx, SDL_Point available) {
@@ -160,8 +160,9 @@ SDL_Point TabControl::measureContent(const LayoutContext& ctx, SDL_Point availab
         length += item(i).size_;
         widest = std::max(widest, item(i).textWidth_);
     }
-    thickness_ = vertical() ? std::max(widest + px(kVerticalInset) * 2, px(kMinStripWidth))
-                            : std::max(ctx.textSize("Ag").y + px(12), px(kTabHeight));
+    const Sizes& s = sizes();
+    thickness_     = vertical() ? std::max(widest + px(s.verticalInset) * 2, px(s.minStripWidth))
+                                : std::max(ctx.textSize("Ag", headerFont(ctx)).y + px(s.textGap), px(s.tabHeight));
     const int strip = thickness_ + px(1); // With the line between strip and page, the folder pane's border
     // The folder style's pane also has a border on the other three sides, and padding all round
     const int frame       = folder() ? px(1) + px(kPanePadding) : 0;
@@ -623,9 +624,9 @@ void TabControl::renderTab(RenderContext& ctx, int index) {
 
     if (index == renaming_) return; // The rename box covers the header
     const SDL_Color color = !enabled ? theme.textDisabled : (selected ? theme.textPrimary : theme.textSecondary);
-    tab.cache_.update(ctx, tab.header_, color);
+    tab.cache_.update(ctx, tab.header_, color, headerFont(ctx));
     if (!tab.cache_.texture) return;
-    const int textInset = px(kVerticalInset);
+    const int textInset = px(sizes().verticalInset);
     const int textX     = vertical() ? slot.x + textInset : slot.x + (slot.w - tab.cache_.width) / 2;
     const SDL_Rect text = {textX, slot.y + (slot.h - tab.cache_.height) / 2, tab.cache_.width, tab.cache_.height};
     const SDL_Rect room = vertical() ? SDL_Rect{slot.x + textInset, slot.y, slot.w - textInset * 2, slot.h} : slot;
@@ -644,7 +645,7 @@ void TabControl::renderFolderTab(RenderContext& ctx, int index) {
     // Like Qt's Fusion tabs: the selected tab has the pane's color and stands out,
     // the others sit lower in a darker shade, lighter while hovered. Neighbours
     // share a border: each is drawn a line longer, under the next one.
-    const SDL_Rect face = growAcross(tabRect(index), selected ? 0 : -px(kFolderDrop), 0);
+    const SDL_Rect face = growAcross(tabRect(index), selected ? 0 : -px(sizes().folderDrop), 0);
     SDL_Rect shape      = face;
     (vertical() ? shape.h : shape.w) += line;
     // As far below the window background as the pane is above it: darker in light and dark themes
@@ -667,9 +668,9 @@ void TabControl::renderFolderTab(RenderContext& ctx, int index) {
 
     if (index == renaming_) return; // The rename box covers the header
     const SDL_Color color = enabled ? theme.textPrimary : theme.textDisabled;
-    tab.cache_.update(ctx, tab.header_, color);
+    tab.cache_.update(ctx, tab.header_, color, headerFont(ctx));
     if (!tab.cache_.texture) return;
-    const int textInset = px(kVerticalInset);
+    const int textInset = px(sizes().verticalInset);
     const int textX     = vertical() ? face.x + textInset : face.x + (face.w - tab.cache_.width) / 2;
     const SDL_Rect text = {textX, face.y + (face.h - tab.cache_.height) / 2, tab.cache_.width, tab.cache_.height};
     const SDL_Rect room = vertical() ? SDL_Rect{face.x + textInset, face.y, face.w - textInset * 2, face.h} : face;

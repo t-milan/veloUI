@@ -283,6 +283,53 @@ TEST_CASE(folder_tabs_want_room_for_the_pane) {
     CHECK_EQ(side->desiredSize().y, 2 * 36); // Its tabs are longer than the pane
 }
 
+TEST_CASE(compact_tabs_are_smaller_in_either_style) {
+    auto doc   = layOut(threeTabs(R"(compact="true")"));
+    auto* tabs = doc.getById<TabControl>("tabs");
+    CHECK(tabs->isCompact());
+    CHECK_EQ(str(tabs->stripRect()), std::string("0,0 400x28")); // kCompact.tabHeight
+    CHECK_EQ(str(tabs->tabRect(0)), std::string("0,0 72x28"));   // "General": 56 + 2 x 8
+    CHECK_EQ(str(tabs->tabRect(1)), std::string("72,0 40x28"));  // The minimum width
+    CHECK_EQ(str(tabs->pageRect()), std::string("9,37 382x254")); // Inside a 1 px border and 8 px padding, as when regular
+    CHECK_EQ(tabs->desiredSize().y, 28 + 1 + 8 * 2 + 1 + 38);     // The pages' buttons are 38 px tall
+
+    // Vertical strips are as wide as the widest header plus 2 x 10, at least 72
+    auto left = layOut(threeTabs(R"(compact="true" tabstyle="selector" placement="left")"));
+    tabs      = left.getById<TabControl>("tabs");
+    CHECK_EQ(str(tabs->stripRect()), std::string("0,0 76x300"));
+    CHECK_EQ(str(tabs->tabRect(2)), std::string("0,56 76x28"));
+    CHECK_EQ(str(tabs->pageRect()), std::string("77,0 323x300"));
+
+    // Back to the regular sizes
+    tabs->setCompact(false);
+    velo::layoutTree(*left.root, {0, 0, 400, 300}, fakeText());
+    CHECK_EQ(str(tabs->stripRect()), std::string("0,0 96x300"));
+    CHECK(!velo::UIFactory::loadFromMarkup(threeTabs("")).getById<TabControl>("tabs")->isCompact());
+}
+
+TEST_CASE(compact_tabs_use_the_caption_font) {
+    const char* path = "C:/Windows/Fonts/segoeui.ttf";
+    if (!SDL_GetPathInfo(path, nullptr)) return;
+    AppFixture f; // Initializes SDL_ttf
+    velo::LayoutContext ctx;
+    ctx.font        = TTF_OpenFont(path, 16);
+    ctx.captionFont = TTF_OpenFont(path, 13);
+    CHECK(ctx.font && ctx.captionFont);
+    if (!ctx.font || !ctx.captionFont) return;
+
+    TabControl tabs;
+    tabs.addTab("A rather long header");
+    velo::layoutTree(tabs, {0, 0, 400, 300}, ctx);
+    CHECK_EQ(tabs.tabRect(0).w, ctx.textSize("A rather long header").x + 2 * 12);
+    tabs.setCompact(true);
+    velo::layoutTree(tabs, {0, 0, 400, 300}, ctx);
+    CHECK_EQ(tabs.tabRect(0).w, ctx.textSize("A rather long header", ctx.captionFont).x + 2 * 8);
+    CHECK_EQ(tabs.pageRect().y, 28 + 1 + 8); // The same padding as regular tabs
+
+    TTF_CloseFont(ctx.font);
+    TTF_CloseFont(ctx.captionFont);
+}
+
 TEST_CASE(set_selected_index_and_move_tab_from_code) {
     auto doc   = layOut(threeTabs(""));
     auto* tabs = doc.getById<TabControl>("tabs");
@@ -863,7 +910,7 @@ TEST_CASE(tab_controls_render_in_every_theme_and_state) {
                     <TabItem header="One"><Label text="1" /></TabItem>
                     <TabItem header="Two" enabled="false" />
                 </TabControl>
-                <TabControl id="folderLeft" placement="left" row="2" column="1">
+                <TabControl id="folderLeft" placement="left" compact="true" row="2" column="1">
                     <TabItem header="One" /><TabItem header="Two" />
                 </TabControl>
             </Grid>

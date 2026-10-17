@@ -383,7 +383,7 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
         return combo;
     } else if (node.tag == "TabControl") {
         // Its children are its tabs
-        checkAttributes(node, {"placement", "tabstyle", "selectedindex", "allowreorder", "allowrename"});
+        checkAttributes(node, {"placement", "tabstyle", "compact", "selectedindex", "allowreorder", "allowrename"});
         using Placement = TabControl::Placement;
         auto tabs       = std::make_unique<TabControl>();
         tabs->setPlacement(attrs.keyword("placement", Placement::Top,
@@ -394,6 +394,7 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
         tabs->setTabStyle(attrs.keyword("tabstyle", TabStyle::Folder,
                                         {{"folder", TabStyle::Folder}, {"selector", TabStyle::Selector}},
                                         "'folder' or 'selector'"));
+        tabs->setCompact(attrs.flag("compact", false));
         tabs->allowReorder = attrs.flag("allowreorder", false);
         tabs->allowRename  = attrs.flag("allowrename", false);
         for (const auto& child : node.children) {

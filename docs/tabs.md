@@ -9,6 +9,7 @@
 </TabControl>
 <TabControl placement="left" selectedindex="1"> ... </TabControl>
 <TabControl tabstyle="selector"> ... </TabControl>
+<TabControl compact="true"> ... </TabControl>
 ```
 
 ```cpp
@@ -21,6 +22,7 @@ tabs->addTab("Log", std::make_unique<velo::Label>("Nothing yet"));
 tabs->setSelectedIndex(2);  // From code: no callbacks
 tabs->moveTab(2, 0);
 tabs->setTabStyle(velo::TabControl::TabStyle::Selector);
+tabs->setCompact(true);
 window.getById<velo::TabItem>("tabAdvanced")->setHeader("Expert");
 ```
 
@@ -40,6 +42,15 @@ vertical tabs stacked in a strip as wide as the widest header.
   shaded and marked with an accent bar (on the page's side of horizontal tabs,
   on the outer side of vertical ones), and a line separates the strip from the
   page. The pages get no padding: give their content a `margin`.
+
+`compact="true"` (`setCompact(true)`) makes the tabs of either look smaller,
+for a denser strip: headers in the 13 px caption font (the title bar's and
+menus') rather than the 16 px body font, tabs 28 px tall rather than 36 (or
+the header's height plus 8 rather than 12, if more), 8 px either side of a
+horizontal tab's header rather than 12, and 10 px either side of a vertical
+tab's header rather than 16. `TabControl::kRegular` and `kCompact` hold the
+two sets of sizes. The page gets the same room either way, including the folder
+pane's padding.
 
 - **Mouse**: pressing a tab selects it. The wheel scrolls a strip whose tabs
   don't fit; selecting a tab scrolls it into view.

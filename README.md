@@ -62,8 +62,8 @@ without a window.
   wheel and the keyboard, and follows the keyboard focus; see
   [Margins](docs/layout.md#margins) and [Scrolling](docs/scrolling.md).
 - **Tabs.** A `TabControl` with horizontal or vertical tabs on any side,
-  Qt-like folder tabs or Windows 11 selector tabs, optionally reordered by
-  dragging and renamed by double-clicking; see
+  Qt-like folder tabs or Windows 11 selector tabs, regular or compact,
+  optionally reordered by dragging and renamed by double-clicking; see
   [Tabs](docs/tabs.md).
 
 ## Project layout

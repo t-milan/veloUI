@@ -27,7 +27,7 @@ one `Menu` (see [Menus](menus.md)), before or after the content.
 | `RadioButton` | `text`, `checked` (`false`), `group` (none: the radio buttons of the same parent) |
 | `ComboBox`   | `placeholder`, `selectedindex` (-1: none); contains `Item`s. As wide as its widest item; at least 32 px tall. |
 | `Item`       | `text`: an entry of a `ComboBox`                             |
-| `TabControl` | `placement` (`top`, `bottom`, `left` or `right`), `tabstyle` (`folder` or `selector`), `selectedindex` (0), `allowreorder` (`false`), `allowrename` (`false`); contains `TabItem`s |
+| `TabControl` | `placement` (`top`, `bottom`, `left` or `right`), `tabstyle` (`folder` or `selector`), `compact` (`false`), `selectedindex` (0), `allowreorder` (`false`), `allowrename` (`false`); contains `TabItem`s |
 | `TabItem`    | `header`; contains the page's content                         |
 | `Menu`       | Menu bar; contains top-level `MenuItem`s                      |
 | `MenuItem`   | `header`, `shortcut`, `enabled` (`true`), `checkable` (`false`), `checked` (`false`) |

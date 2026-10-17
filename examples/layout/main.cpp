@@ -3,8 +3,9 @@
 // summary scrolls in a small window) and wrapped text (the About tab, which
 // wraps again as the window is resized), plus a menu bar, message boxes, keyboard
 // focus (Tab, and Enter for the default button), Windows 11 style tabs (untick
-// View > Folder Tabs), a dialog with a text box (File > Rename Window...) and one
-// with vertical tabs holding a combo box, check box and radio buttons (View > Options...)
+// View > Folder Tabs) and compact ones (View > Compact Tabs), a dialog with a
+// text box (File > Rename Window...) and one with vertical tabs holding a combo
+// box, check box and radio buttons (View > Options...)
 #include <velo/Application.h>
 #include <velo/ComboBox.h>
 #include <velo/Menu.h>
@@ -35,6 +36,7 @@ int main(int argc, char* argv[]) try {
                 <MenuItem header="_View">
                     <MenuItem id="mnuStatus" header="_Status Line" checked="true" />
                     <MenuItem id="mnuFolderTabs" header="_Folder Tabs" checked="true" />
+                    <MenuItem id="mnuCompactTabs" header="_Compact Tabs" checkable="true" />
                     <Separator />
                     <MenuItem id="mnuOptions" header="_Options..." shortcut="F9" />
                 </MenuItem>
@@ -129,6 +131,8 @@ int main(int argc, char* argv[]) try {
         using TabStyle = velo::TabControl::TabStyle;
         tabs->setTabStyle(folderTabs->isChecked() ? TabStyle::Folder : TabStyle::Selector);
     };
+    auto* compactTabs    = window.getById<velo::MenuItem>("mnuCompactTabs");
+    compactTabs->onClick = [tabs, compactTabs]() { tabs->setCompact(compactTabs->isChecked()); };
     window.getById<velo::MenuItem>("mnuRefresh")->onClick = refresh;
 
     // Closing the last window ends app.run()
