@@ -321,9 +321,11 @@ TEST_CASE(compact_tabs_use_the_caption_font) {
     tabs.addTab("A rather long header");
     velo::layoutTree(tabs, {0, 0, 400, 300}, ctx);
     CHECK_EQ(tabs.tabRect(0).w, ctx.textSize("A rather long header").x + 2 * 12);
+    CHECK(!tabs.renameBox().usesCaptionFont());
     tabs.setCompact(true);
     velo::layoutTree(tabs, {0, 0, 400, 300}, ctx);
     CHECK_EQ(tabs.tabRect(0).w, ctx.textSize("A rather long header", ctx.captionFont).x + 2 * 8);
+    CHECK(tabs.renameBox().usesCaptionFont()); // The rename box too, so the header keeps its size
     CHECK_EQ(tabs.pageRect().y, 28 + 1 + 8); // The same padding as regular tabs
 
     TTF_CloseFont(ctx.font);
@@ -825,6 +827,41 @@ TEST_CASE(rename_box_keeps_its_keys_and_clicks) {
     CHECK(!tabs.isRenaming());
     CHECK_EQ(tabs.tab(1)->header(), std::string("Advanced!"));
     CHECK_EQ(tabs.selectedIndex(), 2);
+}
+
+TEST_CASE(rename_box_counts_clicks_afresh) {
+    AppFixture f;
+    Window& window = f.app.createWindow(windowWith(R"(allowrename="true" compact="true")"));
+    TabControl& tabs = tabsOf(window);
+    TextBox& box     = tabs.renameBox();
+    doubleClickTab(f, window, 1);
+    CHECK(tabs.isRenaming());
+    CHECK(box.hasSelection());
+
+    // SDL counts a quick click after the double-click as the third: in the box it is the first
+    const SDL_Point at = {box.bounds.x + TextBox::kPaddingX + 2, box.bounds.y + box.bounds.h / 2};
+    mouseAt(window, SDL_EVENT_MOUSE_BUTTON_DOWN, at.x, at.y, 3);
+    mouseAt(window, SDL_EVENT_MOUSE_BUTTON_UP, at.x, at.y, 3);
+    f.app.processEvents();
+    CHECK(!box.hasSelection());
+    CHECK_EQ(box.caret(), size_t{0});
+
+    // The next one is its double-click, selecting the word
+    mouseAt(window, SDL_EVENT_MOUSE_BUTTON_DOWN, at.x, at.y, 4);
+    mouseAt(window, SDL_EVENT_MOUSE_BUTTON_UP, at.x, at.y, 4);
+    f.app.processEvents();
+    CHECK(box.hasSelection());
+
+    // A new run of clicks counts as it comes
+    mouseAt(window, SDL_EVENT_MOUSE_BUTTON_DOWN, at.x, at.y, 1);
+    mouseAt(window, SDL_EVENT_MOUSE_BUTTON_UP, at.x, at.y, 1);
+    f.app.processEvents();
+    CHECK(!box.hasSelection());
+    mouseAt(window, SDL_EVENT_MOUSE_BUTTON_DOWN, at.x, at.y, 2);
+    mouseAt(window, SDL_EVENT_MOUSE_BUTTON_UP, at.x, at.y, 2);
+    f.app.processEvents();
+    CHECK(box.hasSelection());
+    CHECK(tabs.isRenaming());
 }
 
 TEST_CASE(renaming_a_tab_resizes_it) {

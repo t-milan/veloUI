@@ -43,6 +43,11 @@ public:
     const std::string& placeholder() const { return placeholder_; }
     void setPlaceholder(const std::string& placeholder) { setField(placeholder_, placeholder, false); }
 
+    // The smaller caption font (window chrome's) rather than the body font, as
+    // in a compact tab control's rename box
+    bool usesCaptionFont() const { return captionFont_; }
+    void setCaptionFont(bool caption) { setField(captionFont_, caption); }
+
     std::function<void()> onTextChanged; // After the user changed the text (not after setText)
 
     explicit TextBox(std::string txt = "");
@@ -136,6 +141,7 @@ private:
     int lineHeight_ = 0;
 
     std::string placeholder_;
+    bool captionFont_ = false;
     CachedText textCache_, placeholderCache_;
 };
 

@@ -298,8 +298,9 @@ bool TabControl::startRename(int index) {
     if (index == renaming_) return true;
     endRename(true);
     select(index, false);
-    pressed_  = -1;
-    renaming_ = index;
+    pressed_      = -1;
+    renaming_     = index;
+    renameClicks_ = 0;
     editor_.setText(item(index).header_);
     editor_.selectAll();
     setFocusOf(editor_, true);
@@ -412,13 +413,26 @@ bool TabControl::handleEvent(const SDL_Event& e) {
     case SDL_EVENT_MOUSE_BUTTON_DOWN: {
         const int x = toPixel(e.button.x), y = toPixel(e.button.y);
         if (isRenaming()) {
-            if (contains(editor_.bounds, x, y)) return editor_.handleEvent(e);
+            if (contains(editor_.bounds, x, y)) {
+                // SDL counts on from the double-click on the tab: a click right after it
+                // places the caret rather than being a triple-click that selects everything
+                SDL_Event press = e;
+                if (press.button.clicks > renameClicks_) {
+                    press.button.clicks -= static_cast<Uint8>(renameClicks_);
+                } else {
+                    renameClicks_ = 0; // A new run of clicks
+                }
+                return editor_.handleEvent(press);
+            }
             endRename(true); // A press anywhere else keeps the new name
             dirty = true;
         }
         const int index = e.button.button == SDL_BUTTON_LEFT ? usableTabAt(x, y) : -1;
         if (index >= 0) {
-            if (e.button.clicks >= 2 && index == selected_ && startRename(index)) return true;
+            if (e.button.clicks >= 2 && index == selected_ && startRename(index)) {
+                renameClicks_ = e.button.clicks;
+                return true;
+            }
             select(index, true);
             pressed_ = index;
             pressAt_ = along(x, y);

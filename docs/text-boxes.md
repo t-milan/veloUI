@@ -37,6 +37,9 @@ A `TextBox` edits one line of UTF-8 text and behaves like a native edit box:
   Only the focused text box of an active window has a caret.
 - `onTextChanged` runs after every change by the user, not after `setText()`.
   The selection only shows while the box has focus.
+- `setCaptionFont(true)` uses the smaller caption font (13 px, the title
+  bar's and menus') rather than the body font, as a compact tab control's
+  rename box does.
 
 While a text box is focused, its window turns on SDL text input, so typed
 characters (including those from input methods) arrive as text rather than

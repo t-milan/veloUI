@@ -45,7 +45,7 @@ vertical tabs stacked in a strip as wide as the widest header.
 
 `compact="true"` (`setCompact(true)`) makes the tabs of either look smaller,
 for a denser strip: headers in the 13 px caption font (the title bar's and
-menus') rather than the 16 px body font, tabs 28 px tall rather than 36 (or
+menus') rather than the 16 px body font, also in the rename box, tabs 28 px tall rather than 36 (or
 the header's height plus 8 rather than 12, if more), 8 px either side of a
 horizontal tab's header rather than 12, and 10 px either side of a vertical
 tab's header rather than 16. `TabControl::kRegular` and `kCompact` hold the
@@ -64,7 +64,8 @@ pane's padding.
   move the selected tab back or forward.
 - **Renaming** (`allowrename="true"`, `allowRename`): double-clicking the
   selected tab, or F2 while the tab control is focused, edits its header in a
-  text box over the tab, with all the text selected. Enter, or moving the focus
+  text box over the tab, with all the text selected. A click in the box right
+  after the double-click places the caret: the box counts clicks afresh. Enter, or moving the focus
   away (clicking elsewhere, Tab, switching windows), keeps the new name; Esc
   keeps the old one, and an empty name is ignored. Keys the box doesn't use
   end the edit and then work as usual, apart from Up/Down, which do nothing.

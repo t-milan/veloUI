@@ -114,9 +114,9 @@ void TextBox::select(size_t anchor, size_t caret) {
 
 // --- Measuring and layout ---
 SDL_Point TextBox::measureContent(const LayoutContext& ctx, SDL_Point) {
-    font_        = ctx.font;
+    font_        = captionFont_ ? ctx.chromeFont() : ctx.font;
     measureText_ = ctx.measureText;
-    lineHeight_  = ctx.textSize("Ag").y;
+    lineHeight_  = ctx.textSize("Ag", font_).y;
     return {px(kDefaultWidth), std::max(lineHeight_ + px(kPaddingY) * 2, px(kMinHeight))};
 }
 
@@ -451,6 +451,7 @@ void TextBox::render(RenderContext& ctx) {
     SDL_Renderer* renderer = ctx.renderer;
     const bool focused     = isFocused();
     const bool enabled     = isEnabled();
+    TTF_Font* font         = captionFont_ ? ctx.captionFont : nullptr; // Null for the body font
 
     const int border = px(1), padding = px(kPaddingX);
     const SDL_Color& edge = focused ? theme.inputBorderFocus : (enabled ? theme.inputBorder : theme.borderDisabled);
@@ -475,13 +476,14 @@ void TextBox::render(RenderContext& ctx) {
     }
 
     if (!text_.empty()) {
-        textCache_.update(ctx, text_, enabled ? theme.textPrimary : theme.textDisabled);
+        textCache_.update(ctx, text_, enabled ? theme.textPrimary : theme.textDisabled, font);
         if (textCache_.texture) {
             drawTexture(renderer, textCache_.texture, {originX, bounds.y + (bounds.h - textCache_.height) / 2,
                                                        textCache_.width, textCache_.height});
         }
     } else if (!placeholder_.empty()) {
-        placeholderCache_.update(ctx, placeholder_, enabled ? theme.inputPlaceholder : theme.textDisabled);
+        placeholderCache_.update(ctx, placeholder_, enabled ? theme.inputPlaceholder : theme.textDisabled,
+                                 font);
         if (placeholderCache_.texture) {
             drawTexture(renderer, placeholderCache_.texture,
                         {view.x, bounds.y + (bounds.h - placeholderCache_.height) / 2, placeholderCache_.width,

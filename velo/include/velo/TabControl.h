@@ -63,7 +63,9 @@ private:
 //    Ctrl+PgDn select the next tab, Ctrl+Shift+Tab and Ctrl+PgUp the previous one,
 //    wrapping around. With allowReorder, Ctrl+Shift+PgUp/PgDn move the selected
 //    tab back or forward.
-//  - Renaming: a text box over the tab edits the header. Enter or moving the
+//  - Renaming: a text box over the tab edits the header, in the caption font
+//    when compact. A click in it right after the double-click places the caret
+//    (it doesn't count as a third click). Enter or moving the
 //    focus away (a click elsewhere, Tab, another window) keeps the new name, Esc
 //    keeps the old one; an empty name is ignored. Keys the box doesn't use end
 //    the edit and then work as usual, except Up/Down, which do nothing.
@@ -116,7 +118,10 @@ public:
     void setTabStyle(TabStyle style) { setField(tabStyle_, style); } // The folder style's pane takes room
 
     bool isCompact() const { return compact_; }
-    void setCompact(bool compact) { setField(compact_, compact); } // kCompact sizes and the caption font
+    void setCompact(bool compact) { // kCompact sizes and the caption font, also in the rename box
+        setField(compact_, compact);
+        editor_.setCaptionFont(compact);
+    }
     const Sizes& sizes() const { return compact_ ? kCompact : kRegular; }
 
     // Adds a page with content (may be null) as the last tab. The first tab added
@@ -233,7 +238,8 @@ private:
 
     // Renaming
     TextBox editor_;
-    int renaming_ = -1;
+    int renaming_     = -1;
+    int renameClicks_ = 0; // Of the double-click that started renaming: not the box's clicks
 
     LayoutContext metrics_; // From the last measure pass, to re-measure a renamed header
 };
