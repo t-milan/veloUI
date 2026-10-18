@@ -267,6 +267,16 @@ TEST_CASE(textbox_double_click_selects_a_word_and_triple_click_all) {
     CHECK_EQ(f.box.selectedText(), std::string("big"));
     f.mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, f.xOf(7), 3);
     CHECK_EQ(f.box.selectedText(), std::string("hello big world"));
+
+    // Clicking on goes round again: the caret, a word, everything
+    f.mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, f.xOf(7), 4);
+    f.mouse(SDL_EVENT_MOUSE_BUTTON_UP, f.xOf(7), 4);
+    CHECK(!f.box.hasSelection());
+    CHECK_EQ(f.box.caret(), size_t(7));
+    f.mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, f.xOf(7), 5);
+    CHECK_EQ(f.box.selectedText(), std::string("big"));
+    f.mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, f.xOf(7), 6);
+    CHECK_EQ(f.box.selectedText(), std::string("hello big world"));
 }
 
 TEST_CASE(textbox_scrolls_to_keep_the_caret_visible) {

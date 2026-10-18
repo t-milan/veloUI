@@ -24,7 +24,8 @@ namespace velo {
 //  - Enter, Esc, Tab, Up/Down and other Ctrl shortcuts are left to the window,
 //    so default and cancel buttons, Tab and menu shortcuts keep working
 // With the mouse, a click places the caret, Shift+click and dragging select,
-// a double-click selects a word and a triple-click everything.
+// a double-click selects a word and a triple-click everything; clicking on
+// goes round again from the caret.
 //
 // Text wider than the box scrolls to keep the caret in view. The caret blinks
 // for kBlinkTimeoutMs after the last input and then stays on, so an idle window

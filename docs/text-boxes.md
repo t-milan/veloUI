@@ -29,7 +29,8 @@ A `TextBox` edits one line of UTF-8 text and behaves like a native edit box:
   including Ctrl+A/C/X/V/Z/Y, win over menu shortcuts. Characters typed with
   AltGr work; Left Alt is left to menu access keys.
 - **Mouse**: a click places the caret, Shift+click and dragging select, a
-  double-click selects a word and a triple-click everything. The pointer is
+  double-click selects a word and a triple-click everything; a fourth fast
+  click places the caret again, and so on round. The pointer is
   an I-beam over the box.
 - Text wider than the box scrolls to keep the caret in view.
 - The caret blinks every 530 ms (Windows' default) for 10 s after the last

@@ -418,9 +418,11 @@ bool TextBox::handleEvent(const SDL_Event& e) {
         const int x = toPixel(e.button.x), y = toPixel(e.button.y);
         const bool inside = x >= bounds.x && x < bounds.x + bounds.w && y >= bounds.y && y < bounds.y + bounds.h;
         if (e.button.button != SDL_BUTTON_LEFT || !inside) return false;
-        if (e.button.clicks >= 3) {
+        // Fast clicks cycle: caret, word, everything, then the caret again
+        const int click = (e.button.clicks - 1) % 3 + 1;
+        if (click == 3) {
             selectAll();
-        } else if (e.button.clicks == 2) {
+        } else if (click == 2) {
             selectWordAt(indexAt(x));
         } else {
             moveCaret(indexAt(x), (SDL_GetModState() & SDL_KMOD_SHIFT) != 0);
