@@ -73,7 +73,8 @@ without a window.
 - **Tabs.** A `TabControl` with horizontal or vertical tabs on any side,
   Qt-like folder tabs or Windows 11 selector tabs, regular or compact,
   optionally reordered by dragging, renamed by double-clicking and closed
-  with close buttons; see
+  with close buttons, with a strip that can hide while there is only one
+  tab; see
   [Tabs](docs/tabs.md).
 
 ## Project layout

@@ -483,7 +483,7 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
     } else if (node.tag == "TabControl") {
         // Its children are its tabs
         checkAttributes(node, {"placement", "tabstyle", "compact", "selectedindex", "allowreorder", "allowrename",
-                               "closebuttons"});
+                               "closebuttons", "strip"});
         using Placement = TabControl::Placement;
         auto tabs       = std::make_unique<TabControl>();
         tabs->setPlacement(attrs.keyword("placement", Placement::Top,
@@ -495,6 +495,12 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
                                         {{"folder", TabStyle::Folder}, {"selector", TabStyle::Selector}},
                                         "'folder' or 'selector'"));
         tabs->setCompact(attrs.flag("compact", false));
+        using StripVisibility = TabControl::StripVisibility;
+        tabs->setStripVisibility(attrs.keyword("strip", StripVisibility::Always,
+                                               {{"always", StripVisibility::Always},
+                                                {"multiple", StripVisibility::Multiple},
+                                                {"never", StripVisibility::Never}},
+                                               "'always', 'multiple' or 'never'"));
         tabs->allowReorder = attrs.flag("allowreorder", false);
         tabs->allowRename  = attrs.flag("allowrename", false);
         tabs->setCloseButtons(attrs.flag("closebuttons", false));

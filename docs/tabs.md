@@ -10,6 +10,7 @@
 <TabControl placement="left" selectedindex="1"> ... </TabControl>
 <TabControl tabstyle="selector"> ... </TabControl>
 <TabControl compact="true"> ... </TabControl>
+<TabControl strip="multiple"> ... </TabControl>
 <TabControl closebuttons="true">
     <TabItem header="Home" closable="false"> ... </TabItem>
     <TabItem header="Report.pdf"> ... </TabItem>
@@ -27,6 +28,7 @@ tabs->setSelectedIndex(2);  // From code: no callbacks
 tabs->moveTab(2, 0);
 tabs->setTabStyle(velo::TabControl::TabStyle::Selector);
 tabs->setCompact(true);
+tabs->setStripVisibility(velo::TabControl::StripVisibility::Multiple);
 window.getById<velo::TabItem>("tabAdvanced")->setHeader("Expert");
 
 tabs->setCloseButtons(true);
@@ -63,6 +65,25 @@ horizontal tab's header rather than 12, and 10 px either side of a vertical
 tab's header rather than 16. `TabControl::kRegular` and `kCompact` hold the
 two sets of sizes. The page gets the same room either way, including the folder
 pane's padding.
+
+`strip` (`setStripVisibility()`) says when the strip shows: `always` (the
+default, `StripVisibility::Always`), only with two or more tabs (`multiple`),
+e.g. for a document view that needs tabs only once a second document is
+open, or `never`, for pages switched from code. `isStripShown()` tells
+whether it shows with the current tabs; adding or removing a tab lays the
+window out again, so the strip comes and goes with them. While it is hidden:
+
+- The selected page takes the whole control: no line, and with the folder
+  style, no pane or padding. The control is as large as its largest page.
+- `stripRect()`, `tabRect()` and `closeButtonRect()` are empty, and
+  `tabAt()` finds nothing.
+- Ctrl+Tab, Ctrl+PgUp/PgDn and, with reordering, Ctrl+Shift+PgUp/PgDn still
+  work from a widget on the page (with one tab they do nothing). The tab
+  control is no tab stop, and while it has the focus (when the focused widget's
+  page was hidden, or the strip went while it was focused) the keys for its
+  strip, the arrows, Home, End and F2, do nothing; Tab moves on into the page.
+- A rename or drag in progress when the strip is hidden from code ends,
+  keeping the new name or place, and `startRename()` returns `false`.
 
 - **Mouse**: pressing a tab selects it. The wheel scrolls a strip whose tabs
   don't fit; selecting a tab scrolls it into view.
@@ -114,8 +135,8 @@ pane's padding.
   selected tab's menu below it. A menu on the tab control itself serves every
   tab: `ContextMenu::target()` is the `TabItem` that was right-clicked (see
   [Context menus](context-menus.md)).
-- It is as large as its strip plus its largest page, so switching tabs never
-  resizes it.
+- It is as large as its strip (if shown) plus its largest page, so switching
+  tabs never resizes it.
 - `onSelectionChanged`, `onTabMoved` and `onTabRenamed` run after the user's
   changes (a drag is reported once, on release), not after
   `setSelectedIndex()`, `moveTab()` or `setHeader()`. A renamed tab is resized

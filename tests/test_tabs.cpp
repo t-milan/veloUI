@@ -284,6 +284,88 @@ TEST_CASE(folder_tabs_want_room_for_the_pane) {
     CHECK_EQ(side->desiredSize().y, 2 * 36); // Its tabs are longer than the pane
 }
 
+TEST_CASE(a_hidden_strip_gives_the_page_the_whole_control) {
+    auto doc   = layOut(threeTabs(R"(strip="never")")); // Folder tabs: no pane either
+    auto* tabs = doc.getById<TabControl>("tabs");
+    CHECK(tabs->stripVisibility() == TabControl::StripVisibility::Never);
+    CHECK(!tabs->isStripShown());
+    CHECK_EQ(str(tabs->stripRect()), std::string("0,0 0x0"));
+    CHECK_EQ(str(tabs->pageRect()), std::string("0,0 400x300"));
+    CHECK_EQ(str(doc.getById<Widget>("t0")->bounds), std::string("0,0 400x300"));
+    CHECK_EQ(doc.getById<Widget>("b1")->bounds.w, 0); // The other pages stay hidden
+    CHECK_EQ(str(tabs->tabRect(0)), std::string("0,0 0x0"));
+    CHECK_EQ(tabs->tabAt(10, 10), -1);
+    tabs->setSelectedIndex(2);
+    CHECK_EQ(str(doc.getById<Widget>("t2")->bounds), std::string("0,0 400x300"));
+
+    auto selector = layOut(threeTabs(R"(strip="never" tabstyle="selector" placement="left")")); // No line
+    CHECK_EQ(str(selector.getById<TabControl>("tabs")->pageRect()), std::string("0,0 400x300"));
+
+    // Shown again from code
+    tabs->setStripVisibility(TabControl::StripVisibility::Always);
+    velo::layoutTree(*doc.root, {0, 0, 400, 300}, fakeText());
+    CHECK_EQ(str(tabs->stripRect()), std::string("0,0 400x36"));
+    CHECK_EQ(str(tabs->pageRect()), std::string("9,45 382x246"));
+
+    // The default, and only valid values
+    CHECK(velo::UIFactory::loadFromMarkup(threeTabs("")).getById<TabControl>("tabs")->stripVisibility() ==
+          TabControl::StripVisibility::Always);
+    try {
+        velo::UIFactory::loadFromMarkup(threeTabs(R"(strip="hidden")"));
+        CHECK(false);
+    } catch (const velo::MarkupError& error) {
+        CHECK(error.message().find("'always', 'multiple' or 'never'") != std::string::npos);
+    }
+}
+
+TEST_CASE(strip_multiple_shows_the_strip_with_two_tabs_or_more) {
+    auto doc   = layOut(threeTabs(R"(strip="multiple")"));
+    auto* tabs = doc.getById<TabControl>("tabs");
+    CHECK(tabs->stripVisibility() == TabControl::StripVisibility::Multiple);
+    CHECK(tabs->isStripShown());
+    CHECK_EQ(str(tabs->stripRect()), std::string("0,0 400x36"));
+
+    tabs->removeTab(0);
+    tabs->removeTab(0);
+    CHECK(!tabs->isStripShown());
+    velo::layoutTree(*doc.root, {0, 0, 400, 300}, fakeText());
+    CHECK_EQ(str(tabs->stripRect()), std::string("0,0 0x0"));
+    CHECK_EQ(str(tabs->pageRect()), std::string("0,0 400x300"));
+    CHECK_EQ(str(doc.getById<Widget>("t2")->bounds), std::string("0,0 400x300"));
+
+    tabs->addTab("Second");
+    CHECK(tabs->isStripShown());
+    velo::layoutTree(*doc.root, {0, 0, 400, 300}, fakeText());
+    CHECK_EQ(str(tabs->stripRect()), std::string("0,0 400x36"));
+    CHECK_EQ(str(tabs->pageRect()), std::string("9,45 382x246"));
+    CHECK_EQ(str(doc.getById<Widget>("t2")->bounds), std::string("9,45 382x246"));
+
+    tabs->removeTab(0);
+    tabs->removeTab(0);
+    CHECK(!tabs->isStripShown()); // None
+    velo::layoutTree(*doc.root, {0, 0, 400, 300}, fakeText());
+    CHECK_EQ(str(tabs->pageRect()), std::string("0,0 400x300"));
+}
+
+TEST_CASE(a_hidden_strip_takes_no_room) {
+    auto doc = velo::UIFactory::loadFromMarkup(R"(<Window><StackPanel padding="0">
+            <TabControl id="tabs" strip="never" halign="left">
+                <TabItem header="Small"><Button text="S" width="100" height="40" /></TabItem>
+                <TabItem header="Large"><Button text="L" width="250" height="90" /></TabItem>
+            </TabControl>
+            <TabControl id="side" strip="multiple" tabstyle="selector" placement="left" halign="left">
+                <TabItem header="A much longer header"><Button text="S" width="100" height="20" /></TabItem>
+            </TabControl>
+        </StackPanel></Window>)");
+    velo::layoutTree(*doc.root, {0, 0, 800, 600}, fakeText());
+    auto* tabs = doc.getById<TabControl>("tabs");
+    CHECK_EQ(tabs->desiredSize().x, 250); // The largest page alone, without the pane
+    CHECK_EQ(tabs->desiredSize().y, 90);
+    auto* side = doc.getById<TabControl>("side");
+    CHECK_EQ(side->desiredSize().x, 100); // Not the long header's strip
+    CHECK_EQ(side->desiredSize().y, 20);
+}
+
 TEST_CASE(compact_tabs_are_smaller_in_either_style) {
     auto doc   = layOut(threeTabs(R"(compact="true")"));
     auto* tabs = doc.getById<TabControl>("tabs");
@@ -524,6 +606,62 @@ TEST_CASE(tab_order_skips_hidden_pages_and_set_focus_shows_the_page) {
     tabs.setSelectedIndex(0);
     f.app.processEvents();
     CHECK(window.focusedWidget() == &tabs);
+}
+
+TEST_CASE(tab_keys_switch_pages_behind_a_hidden_strip) {
+    AppFixture f;
+    Window& window   = f.app.createWindow(windowWith(R"(strip="never" allowrename="true" allowreorder="true")"));
+    TabControl& tabs = tabsOf(window);
+    auto* name = window.getById<TextBox>("name");
+
+    // No tab stop: Tab goes straight to the page
+    tapKey(f, window, SDLK_TAB);
+    CHECK(window.focusedWidget() == name);
+
+    tapKey(f, window, SDLK_TAB, SDL_KMOD_LCTRL);
+    CHECK_EQ(tabs.selectedIndex(), 1);
+    CHECK(window.focusedWidget() == &tabs); // The text box is hidden: Ctrl+Tab goes on working from here
+    tapKey(f, window, SDLK_PAGEDOWN, SDL_KMOD_LCTRL);
+    CHECK_EQ(tabs.selectedIndex(), 2);
+    tapKey(f, window, SDLK_PAGEUP, SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT); // Moves the tab, from code's point of view
+    CHECK_EQ(headers(tabs), std::string("General|About|Advanced"));
+
+    // The keys for the strip do nothing, nor does renaming
+    tapKey(f, window, SDLK_RIGHT);
+    tapKey(f, window, SDLK_HOME);
+    CHECK_EQ(tabs.selectedIndex(), 1);
+    tapKey(f, window, SDLK_F2);
+    CHECK(!tabs.isRenaming());
+    CHECK(!tabs.startRename(1));
+
+    // Tab from the tab control moves on into the page
+    tapKey(f, window, SDLK_TAB);
+    CHECK(window.focusedWidget() == window.getById<Button>("b2"));
+}
+
+TEST_CASE(hiding_the_strip_ends_a_rename) {
+    AppFixture f;
+    Window& window   = f.app.createWindow(windowWith(R"(strip="multiple" allowrename="true")"));
+    TabControl& tabs = tabsOf(window);
+    f.app.processEvents();
+    window.setFocus(&tabs);
+    CHECK(tabs.startRename(0));
+    tabs.renameBox().setText("Renamed");
+    tabs.setStripVisibility(TabControl::StripVisibility::Never);
+    CHECK(!tabs.isRenaming());
+    CHECK_EQ(tabs.tab(0)->header(), std::string("Renamed"));
+    f.app.processEvents(); // Lays out and draws without the strip
+    CHECK_EQ(str(tabs.pageRect()), str(tabs.bounds));
+
+    // Closing down to one tab hides a strip shown only for several
+    tabs.setStripVisibility(TabControl::StripVisibility::Multiple);
+    f.app.processEvents();
+    CHECK(tabs.stripRect().h > 0);
+    CHECK(tabs.closeTab(2));
+    CHECK(tabs.closeTab(1));
+    f.app.processEvents();
+    CHECK_EQ(str(tabs.stripRect()), std::string("0,0 0x0"));
+    CHECK_EQ(str(tabs.pageRect()), str(tabs.bounds));
 }
 
 TEST_CASE(nested_tab_controls_take_ctrl_tab_innermost_first) {

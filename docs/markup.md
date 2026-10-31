@@ -29,7 +29,7 @@ one `Menu` (see [Menus](menus.md)), before or after the content.
 | `Item`       | `text`: an entry of a `ComboBox`                             |
 | `IconButton` | `icon` (a PNG, BMP or SVG file; none), `iconsize` (16), `monochrome` (`false`), `checkable` (`false`), `checked` (`false`), `group` (none). The icon plus 4 px on every side; left-aligned and vertically centered by default. See [Icon buttons](toolbars.md#icon-buttons). |
 | `Slider`     | `orientation` (`horizontal` or `vertical`), `minimum` (0), `maximum` (100), `value` (the minimum), `step` (1; 0: any value), `pagestep` (10), `tickfrequency` (0: none), `ticks` (values such as `25,50`). Wants 120 px along and 32 px across. See [Sliders](toolbars.md#sliders). |
-| `TabControl` | `placement` (`top`, `bottom`, `left` or `right`), `tabstyle` (`folder` or `selector`), `compact` (`false`), `selectedindex` (0), `allowreorder` (`false`), `allowrename` (`false`), `closebuttons` (`false`); contains `TabItem`s |
+| `TabControl` | `placement` (`top`, `bottom`, `left` or `right`), `tabstyle` (`folder` or `selector`), `compact` (`false`), `strip` (`always`, `multiple` or `never`), `selectedindex` (0), `allowreorder` (`false`), `allowrename` (`false`), `closebuttons` (`false`); contains `TabItem`s |
 | `TabItem`    | `header`, `closable` (`true`); contains the page's content    |
 | `Menu`       | Menu bar; contains top-level `MenuItem`s                      |
 | `MenuItem`   | `header`, `shortcut`, `enabled` (`true`), `checkable` (`false`), `checked` (`false`) |

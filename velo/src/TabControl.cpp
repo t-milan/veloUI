@@ -82,6 +82,27 @@ void TabControl::setSelectedIndex(int index) {
     select(std::clamp(index, 0, tabCount() - 1), false);
 }
 
+bool TabControl::isStripShown() const {
+    switch (stripVisibility_) {
+    case StripVisibility::Always:   return true;
+    case StripVisibility::Multiple: return tabCount() >= 2;
+    case StripVisibility::Never:    return false;
+    }
+    return true;
+}
+
+void TabControl::setStripVisibility(StripVisibility visibility) {
+    if (visibility == stripVisibility_) return;
+    stripVisibility_ = visibility;
+    if (!isStripShown()) {
+        // Nothing goes on with tabs that aren't there
+        endDrag(true);
+        endRename(true);
+        pressed_ = hot_ = closeHot_ = closePressed_ = middlePressed_ = -1;
+    }
+    invalidate();
+}
+
 void TabControl::select(int index, bool byUser) {
     if (index == selected_ || !tab(index)) return;
     endRename(true);
@@ -198,9 +219,11 @@ SDL_Point TabControl::measureContent(const LayoutContext& ctx, SDL_Point availab
     thickness_     = vertical() ? std::max(widest + px(s.verticalInset) * 2, px(s.minStripWidth))
                                 : std::max(ctx.textSize("Ag", headerFont(ctx)).y + px(s.textGap), px(s.tabHeight));
     const int strip = thickness_ + px(1); // With the line between strip and page, the folder pane's border
-    // The folder style's pane also has a border on the other three sides, and padding all round
-    const int frame       = folder() ? px(1) + px(kPanePadding) : 0;
-    const int across      = folder() ? strip + px(kPanePadding) * 2 + px(1) : strip;
+    // The folder style's pane also has a border on the other three sides, and
+    // padding all round. A hidden strip takes no room, nor does the pane then.
+    const bool shown      = isStripShown();
+    const int frame       = shown && folder() ? px(1) + px(kPanePadding) : 0;
+    const int across      = !shown ? 0 : folder() ? strip + px(kPanePadding) * 2 + px(1) : strip;
     const SDL_Point space = vertical() ? SDL_Point{shrink(available.x, across), shrink(available.y, frame * 2)}
                                        : SDL_Point{shrink(available.x, frame * 2), shrink(available.y, across)};
 
@@ -210,6 +233,7 @@ SDL_Point TabControl::measureContent(const LayoutContext& ctx, SDL_Point availab
         const SDL_Point size = item(i).measure(ctx, space);
         page                 = {std::max(page.x, size.x), std::max(page.y, size.y)};
     }
+    if (!shown) return page;
     if (vertical()) return {across + page.x, std::max(length, page.y + frame * 2)};
     return {std::max(length, page.x + frame * 2), across + page.y};
 }
@@ -217,6 +241,15 @@ SDL_Point TabControl::measureContent(const LayoutContext& ctx, SDL_Point availab
 void TabControl::layout(const SDL_Rect& rect) {
     bounds   = rect;
     laidOut_ = true;
+    if (!isStripShown()) {
+        // The page takes the whole control
+        strip_   = {0, 0, 0, 0};
+        pane_    = {rect.x, rect.y, std::max(rect.w, 0), std::max(rect.h, 0)};
+        content_ = pane_;
+        placeTabs();
+        arrangePages();
+        return;
+    }
     const int t = thickness_, line = px(1);
     const int x = rect.x, y = rect.y, w = rect.w, h = rect.h;
     switch (placement_) {
@@ -299,7 +332,7 @@ bool TabControl::scrollStrip(int to) {
 
 void TabControl::scrollToTab(int index) {
     const TabItem* tab = this->tab(index);
-    if (!tab) return;
+    if (!tab || !isStripShown()) return;
     // The least movement that shows the tab; its start if it is longer than the strip
     const int past = tab->pos_ + tab->size_ - (offset_ + stripView());
     if (tab->pos_ < offset_) {
@@ -311,7 +344,7 @@ void TabControl::scrollToTab(int index) {
 
 SDL_Rect TabControl::tabRect(int index) const {
     const TabItem* tab = this->tab(index);
-    if (!tab) return {0, 0, 0, 0};
+    if (!tab || !isStripShown()) return {0, 0, 0, 0};
     const int pos   = dragging_ && index == selected_ ? dragStart_ : tab->pos_;
     const int start = stripStart() + pos - offset_;
     return vertical() ? SDL_Rect{strip_.x, start, strip_.w, tab->size_} : SDL_Rect{start, strip_.y, tab->size_, strip_.h};
@@ -333,7 +366,7 @@ SDL_Rect TabControl::tabFace(int index) const {
 
 SDL_Rect TabControl::closeButtonRect(int index) const {
     const TabItem* tab = this->tab(index);
-    if (!tab || !hasCloseButton(*tab)) return {0, 0, 0, 0};
+    if (!tab || !hasCloseButton(*tab) || !isStripShown()) return {0, 0, 0, 0};
     // At the tab's end, half its header's padding from it
     const SDL_Rect face = tabFace(index);
     const int size      = px(sizes().closeButton);
@@ -360,7 +393,7 @@ SDL_Rect TabControl::contextAnchor() const {
 
 // --- Renaming ---
 bool TabControl::startRename(int index) {
-    if (!allowRename || !isFocused() || !usable(index) || dragging_) return false;
+    if (!allowRename || !isFocused() || !usable(index) || dragging_ || !isStripShown()) return false;
     if (index == renaming_) return true;
     endRename(true);
     select(index, false);
@@ -601,7 +634,7 @@ bool TabControl::handleKey(const SDL_KeyboardEvent& key) {
     if (handleTabKey(key)) return true;
     if (key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI)) return false;
     const int count = tabCount();
-    if (count == 0) return false;
+    if (count == 0 || !isStripShown()) return false; // The keys for the strip
     int to = -1; // Disabled tabs are skipped; with none left that way, the selection stays
     if (key.key == (vertical() ? SDLK_UP : SDLK_LEFT)) {
         to = nextUsable(selected_, -1, false);
@@ -652,6 +685,10 @@ bool TabControl::handleTextInput(std::string_view input) {
 
 // --- Rendering ---
 void TabControl::render(RenderContext& ctx) {
+    if (!isStripShown()) {
+        if (TabItem* page = selectedTab()) page->render(ctx);
+        return;
+    }
     if (folder()) renderPane(ctx);
     if (TabItem* page = selectedTab()) page->render(ctx);
 

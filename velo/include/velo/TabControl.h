@@ -89,15 +89,21 @@ private:
 // click on a close button doesn't select the tab or take the focus.
 // A TabItem's tooltip and context menu show over its tab, not over its page;
 // Shift+F10 opens the selected tab's menu (or the tab control's) below it.
+// The strip can be hidden (StripVisibility), always or while there is only one
+// tab: the selected page then takes the whole control, without the line or the
+// folder style's pane. Ctrl+Tab and the other keys that work anywhere inside
+// still switch pages, but the tab control is no tab stop, and the keys for its
+// strip (arrows, Home, End, F2) do nothing.
 //
 // Its children are its TabItems, in tab order: add them with addTab() or in
 // markup and remove them with removeTab(), not with addChild() and
-// removeChild(). It is as large as its strip and its largest
+// removeChild(). It is as large as its strip (if shown) and its largest
 // page, so switching tabs doesn't resize it.
 class TabControl : public Widget {
 public:
     enum class Placement { Top, Bottom, Left, Right }; // Side of the tab strip
     enum class TabStyle { Folder, Selector };          // How the tabs and page look
+    enum class StripVisibility { Always, Multiple, Never }; // Multiple: only with two or more tabs
 
     // The sizes of the tabs, in logical pixels
     struct Sizes {
@@ -148,6 +154,12 @@ public:
     }
     const Sizes& sizes() const { return compact_ ? kCompact : kRegular; }
 
+    // Whether the strip shows: Always (the default), only with two or more tabs
+    // (Multiple), or Never, e.g. for pages switched from code
+    StripVisibility stripVisibility() const { return stripVisibility_; }
+    void setStripVisibility(StripVisibility visibility);
+    bool isStripShown() const; // With the current tabs; the layout follows
+
     // A close button at the end of each closable tab (TabItem::setClosable())
     bool hasCloseButtons() const { return closeButtons_; }
     void setCloseButtons(bool show) { setField(closeButtons_, show); }
@@ -195,6 +207,7 @@ public:
     // The tab strip, the page area and a tab's rect, in window coordinates, from
     // the last layout. A tab can be partly or wholly outside the strip while the
     // strip scrolls; a dragged tab's rect is where it is drawn, following the pointer.
+    // While the strip is hidden, its rect and the tabs' and close buttons' are empty.
     const SDL_Rect& stripRect() const { return strip_; }
     const SDL_Rect& pageRect() const { return content_; }
     SDL_Rect tabRect(int index) const;
@@ -207,7 +220,10 @@ public:
     bool handleTabKey(const SDL_KeyboardEvent& key);
 
     bool showsChild(const Widget& child) const override { return &child == selectedTab(); }
+    // Also with the strip hidden: the focus from a page that is hidden comes here,
+    // where Ctrl+Tab still works, though Tab skips it
     bool acceptsFocus() const override { return true; }
+    bool inTabOrder() const override { return isStripShown(); }
     bool takesFocusAt(int x, int y) const override { return usable(tabAt(x, y)) && closeButtonAt(x, y) < 0; }
     Widget* contextTargetAt(int x, int y) override; // The TabItem of the tab at x, y
     SDL_Rect contextAnchor() const override;        // The selected tab, where it is visible
@@ -270,6 +286,7 @@ private:
     TabStyle tabStyle_   = TabStyle::Folder;
     bool compact_        = false;
     bool closeButtons_   = false;
+    StripVisibility stripVisibility_ = StripVisibility::Always;
     int selected_ = -1;
     int hot_      = -1; // The tab under the pointer
     int offset_   = 0;  // How far the strip is scrolled along
