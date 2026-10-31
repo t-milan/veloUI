@@ -725,25 +725,10 @@ void Window::reveal(Widget& widget) {
         }
     }
 
-    // A little room around it for focus rings drawn past the bounds; each outer
-    // scroll viewer shows the part an inner one shows
-    const int room    = scaled(4, scale_);
-    const SDL_Rect& b = widget.bounds;
-    SDL_Rect rect     = {b.x - room, b.y - room, b.w + room * 2, b.h + room * 2};
-    bool scrolled     = false;
-    for (Widget* parent = widget.parent(); parent; parent = parent->parent()) {
-        auto* viewer = dynamic_cast<ScrollViewer*>(parent);
-        if (!viewer) continue;
-        const SDL_Point before = viewer->offset();
-        if (viewer->bringIntoView(rect)) {
-            scrolled = true;
-            rect.x -= viewer->offset().x - before.x; // It moved with the content
-            rect.y -= viewer->offset().y - before.y;
-        }
-        SDL_Rect visible;
-        if (SDL_GetRectIntersection(&rect, &viewer->viewport(), &visible)) rect = visible;
-    }
-    if (scrolled) {
+    // A little room around it for focus rings drawn past the bounds
+    const int room   = scaled(4, scale_);
+    const SDL_Rect b = widget.focusRect();
+    if (scrollIntoView(widget, {b.x - room, b.y - room, b.w + room * 2, b.h + room * 2})) {
         refreshHover();
         dirty_ = true;
     }

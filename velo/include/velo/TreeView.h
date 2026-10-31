@@ -1,0 +1,250 @@
+#pragma once
+
+#include "velo/Image.h"
+#include "velo/Widget.h"
+
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace velo {
+
+class TreeView;
+
+// --- TreeViewItem ---
+// One node of a TreeView: a text, an optional icon, and the items under it,
+// its children, shown below it, indented, while it is expanded. Add and remove
+// them with addItem() and removeItem(), not with addChild() and removeChild().
+// Its bounds cover its row and the rows of the items shown under it; items
+// under a collapsed one have no size, so they take no clicks.
+//
+// Items are widgets for what widgets share: an id for getById(), a tooltip
+// and context menu that show over its row (not over the items under it), and
+// setEnabled(): a disabled item, and the items under it, are greyed out and
+// can't be selected, expanded or collapsed by the user.
+class TreeViewItem : public Widget {
+public:
+    explicit TreeViewItem(std::string text = "") : text_(std::move(text)) {}
+
+    const std::string& text() const { return text_; }
+    void setText(const std::string& text) { setField(text_, text); }
+
+    // Drawn before the text, kIconSize square; null for none. In its own
+    // colors, or in the text's color with TreeView::setMonochromeIcons().
+    const std::shared_ptr<Image>& icon() const { return icon_; }
+    void setIcon(std::shared_ptr<Image> icon);
+
+    // Collapsing an item that holds the selected item selects it instead.
+    // From code, no callbacks run (see TreeView).
+    bool isExpanded() const { return expanded_; }
+    void setExpanded(bool expanded);
+    void expandAll();   // It and every item under it
+    void collapseAll(); // It and every item under it
+
+    // Shows an expand chevron although it has no items yet, for items whose
+    // children are added when the user first expands it, in
+    // TreeView::onExpanding (e.g. a folder's contents). Expanding it by the
+    // user clears it; if no items were added then, the chevron goes.
+    bool hasUnrealizedChildren() const { return unrealized_; }
+    void setHasUnrealizedChildren(bool unrealized) { setField(unrealized_, unrealized); }
+
+    // Whether it shows an expand chevron: it has items, or unrealized children
+    bool isExpandable() const { return !children.empty() || unrealized_; }
+
+    // Items under it. addItem() returns the item it added; removeItem() takes
+    // the item at index out and returns it (null if there is none), the window
+    // letting go of its widgets first (see Widget::removeChild()). If the
+    // selected item was in it, the next item at its level is selected, or else
+    // the one before, or else its parent; no callbacks run.
+    TreeViewItem& addItem(std::string text);
+    TreeViewItem& addItem(std::unique_ptr<TreeViewItem> item);
+    TreeViewItem& insertItem(int index, std::unique_ptr<TreeViewItem> item); // index clamped to 0..itemCount()
+    std::unique_ptr<TreeViewItem> removeItem(int index);
+    void clearItems();
+    int itemCount() const { return static_cast<int>(children.size()); }
+    TreeViewItem* item(int index) const; // Null if index is out of range
+    int indexOf(const TreeViewItem& item) const; // -1 if it isn't one of its items
+
+    TreeViewItem* parentItem() const;           // Null for a top-level item
+    TreeView* treeView() const { return tree_; } // Null until it is in one
+    int depth() const;                          // 0 for a top-level item
+
+    bool showsChild(const Widget&) const override { return expanded_; }
+    bool contextCoversChildren() const override { return false; } // Its tooltip and menu are its row's
+    void render(RenderContext&) override {}                       // The tree view draws its row
+
+protected:
+    SDL_Point measureContent(const LayoutContext&, SDL_Point) override { return {0, 0}; }
+
+private:
+    friend class TreeView;
+
+    std::string text_;
+    std::shared_ptr<Image> icon_;
+    bool expanded_   = false;
+    bool unrealized_ = false;
+
+    TreeView* tree_ = nullptr; // The tree view it is in, set for the whole subtree
+    int row_        = 0;       // Its row, from the last time the shown rows were listed
+    int depth_      = 0;
+    TextMeasureCache measured_;
+    CachedText cache_;
+};
+
+// ============================================================================
+// TREE VIEW (Collapsible Hierarchy)
+// ============================================================================
+// A hierarchy of TreeViewItems, one row each, like Windows 11's tree view: an
+// item's items show below it, indented, while it is expanded, and a chevron
+// before its text expands or collapses it. One item at a time is selected:
+// shaded and marked with an accent bar.
+//
+// It is as tall as its shown rows and as wide as the widest, so put it in a
+// ScrollViewer to scroll a long tree (keyboard moves scroll the selected row
+// into view). It draws only the rows in view, so large trees stay cheap.
+//  - Mouse: pressing a row selects it; pressing its chevron expands or
+//    collapses it without selecting it. Double-clicking a row expands or
+//    collapses it and calls onItemInvoked.
+//  - Keys while focused: Up/Down select the previous or next row, Home/End
+//    the first or last, PgUp/PgDn a page of rows up or down. Right expands
+//    the selected item, or if it is expanded selects its first item; Left
+//    collapses it, or if it is collapsed selects its parent. + and - (also on
+//    the keypad) expand and collapse it, * on the keypad expands it and every
+//    item under it. A letter or digit selects the next row starting with it.
+//    Enter calls onItemInvoked, if set (otherwise Enter is left for the
+//    default button). The keys skip disabled rows.
+// Collapsing an item that holds the selected item selects it.
+// Shift+F10 and the Menu key open the selected item's context menu below its
+// row, or the tree view's.
+//
+// Its children are its top-level items: add them with addItem() or in markup.
+class TreeView : public Widget {
+public:
+    static constexpr int kRowHeight    = 32; // Of each row
+    static constexpr int kIndent       = 20; // Per level
+    static constexpr int kChevronWidth = 24; // Room for the chevron, before every item's icon or text
+    static constexpr int kChevronSize  = 12; // The chevron glyph
+    static constexpr int kIconSize     = 16;
+    static constexpr int kIconGap      = 8;  // Between an icon and the text
+    static constexpr int kPaddingX     = 8;  // Before the chevron of a top-level row, and after the text
+
+    // After the user changed it, not after setSelectedItem() or a removal
+    std::function<void()> onSelectionChanged;
+
+    // Enter on the selected item, or a double-click on a row
+    std::function<void(TreeViewItem& item)> onItemInvoked;
+
+    // Before the user expands item, e.g. to add its items when it has
+    // unrealized children. Not for setExpanded() from code.
+    std::function<void(TreeViewItem& item)> onExpanding;
+
+    // After the user expanded or collapsed item (see TreeViewItem::isExpanded())
+    std::function<void(TreeViewItem& item)> onExpandedChanged;
+
+    TreeView() = default;
+
+    // Its top-level items, as for TreeViewItem
+    TreeViewItem& addItem(std::string text);
+    TreeViewItem& addItem(std::unique_ptr<TreeViewItem> item);
+    TreeViewItem& insertItem(int index, std::unique_ptr<TreeViewItem> item);
+    std::unique_ptr<TreeViewItem> removeItem(int index);
+    void clearItems();
+    int itemCount() const { return static_cast<int>(children.size()); }
+    TreeViewItem* item(int index) const;
+    int indexOf(const TreeViewItem& item) const;
+
+    void expandAll();
+    void collapseAll();
+
+    // Null while nothing is selected. setSelectedItem() expands the items around
+    // item and scrolls it into view; null, or an item of another tree, selects
+    // nothing. No callbacks run.
+    TreeViewItem* selectedItem() const { return selected_; }
+    void setSelectedItem(TreeViewItem* item);
+
+    // Expands the items around item and scrolls the scroll viewers around the
+    // tree view to its row, once the tree view is laid out
+    void bringIntoView(TreeViewItem& item);
+
+    // Icons drawn in the text's color, following the theme, like
+    // IconButton::setMonochrome()
+    bool monochromeIcons() const { return monochrome_; }
+    void setMonochromeIcons(bool monochrome) { setField(monochrome_, monochrome, false); }
+
+    // The shown items, top to bottom, as of now (a change from code shows at
+    // once, before the next layout)
+    int rowCount() const;
+    TreeViewItem* rowItem(int row) const; // Null if row is out of range
+
+    // In window coordinates, from the last layout: an item's row (empty while it
+    // is hidden), its chevron (empty if it has none), and the item whose row is
+    // at x, y (null if none)
+    SDL_Rect rowRect(const TreeViewItem& item) const;
+    SDL_Rect chevronRect(const TreeViewItem& item) const;
+    TreeViewItem* itemAt(int x, int y) const;
+
+    bool acceptsFocus() const override { return true; }
+    bool handleEvent(const SDL_Event& e) override;
+    bool handleKey(const SDL_KeyboardEvent& key) override;
+    void layout(const SDL_Rect& rect) override;
+    void render(RenderContext& ctx) override;
+    Widget* contextTargetAt(int x, int y) override; // The item at x, y
+    SDL_Rect contextAnchor() const override;        // The selected row
+    SDL_Rect focusRect() const override;            // The selected row
+
+protected:
+    SDL_Point measureContent(const LayoutContext& ctx, SDL_Point available) override;
+    void focusChanged(bool) override { invalidate(false); }
+
+private:
+    friend class TreeViewItem;
+
+    using Items = std::vector<std::unique_ptr<Widget>>;
+
+    // Shared by TreeView and TreeViewItem, which both hold items in their children
+    static TreeViewItem& insertInto(Widget& owner, Items& items, TreeView* tree, int index,
+                                    std::unique_ptr<TreeViewItem> item);
+    static std::unique_ptr<TreeViewItem> removeFrom(Widget& owner, Items& items, TreeView* tree, int index);
+    static void attach(TreeViewItem& item, TreeView* tree); // Sets the tree of the whole subtree, which has no size yet
+    static void hideSubtree(TreeViewItem& item);            // No size for the items under item
+    static void listRows(const Items& items, int depth, std::vector<TreeViewItem*>& rows); // The shown ones
+
+    void changed();                       // The shown rows may have changed
+    void ensureRows() const;              // Lists the shown rows again if they changed
+    bool isShown(const TreeViewItem& item) const; // In this tree, with every item around it expanded
+    int rowOf(const TreeViewItem& item) const;    // -1 while hidden
+    int placeSubtree(TreeViewItem& item, int rowHeight); // Sets the bounds; returns its last shown row
+    void removing(TreeViewItem& item);    // Before item leaves the tree: moves the selection off it
+    bool collapsing(TreeViewItem& item);  // Before item collapses: true if that moved the selection to it
+
+    // By the user, with callbacks
+    void select(TreeViewItem* item);
+    void toggle(TreeViewItem& item);
+    void expand(TreeViewItem& item);
+    void collapse(TreeViewItem& item);
+    void expandSubtree(TreeViewItem& item);
+
+    void scrollToRow(int row);
+    int caretRow() const;   // The selected row, or the first while nothing is selected; -1 without rows
+    int pageRows() const;   // Rows in a page, for PgUp/PgDn
+    bool usable(int row) const { return rows_[row]->isEnabled(); }
+    int nextUsableRow(int from, int step) const; // After from, that way; -1 if none
+    int usableRowNear(int row, int step) const;  // row or the next usable one that way, else the other way
+    int rowStartingWith(char c, int after) const; // Wrapping; -1 if none
+    int rowAt(int x, int y) const;
+    int indentOf(const TreeViewItem& item) const; // From the row's left edge to its chevron
+    bool updateHot();                             // From pointer_; true if that changed it
+
+    mutable std::vector<TreeViewItem*> rows_;
+    mutable bool rowsDirty_ = true;
+
+    TreeViewItem* selected_ = nullptr;
+    TreeViewItem* hot_      = nullptr; // Under the pointer
+    TreeViewItem* reveal_   = nullptr; // To scroll into view after the next layout
+    SDL_Point pointer_      = {-1, -1};
+    bool monochrome_        = false;
+    bool layoutPending_     = true;    // The rows changed since the last layout
+};
+
+} // namespace velo

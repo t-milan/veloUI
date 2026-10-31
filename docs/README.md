@@ -24,6 +24,8 @@ Start with the [README](../README.md) for building VeloUI and a first program.
 - [Text boxes](text-boxes.md)
 - [Check boxes, radio buttons and combo boxes](choices.md)
 - [Tabs](tabs.md): `TabControl`, reordering, renaming and closing tabs
+- [Tree views](tree-view.md): `TreeView`, expanding, selecting, items loaded
+  on demand
 - [Icon buttons, images and sliders](toolbars.md): toolbar buttons with PNG,
   BMP or SVG icons, button groups and `Slider`
 - [Themes](themes.md): the built-in themes and making your own
@@ -48,12 +50,13 @@ velo/include/velo/
   Markup.h               XAML-lite parser
   Menu.h                 MenuBar, MenuItem, ContextMenu and keyboard Shortcut parsing
   MessageBox.h           showMessageBox(): modal message box with buttons
-  ScrollViewer.h         scrolling container with scroll bars
+  ScrollViewer.h         scrolling container with scroll bars; scrollIntoView() for the viewers around a widget
   Slider.h               slider: a value picked by dragging a thumb along a track
   TabControl.h           TabControl and TabItem: pages behind horizontal or vertical tabs
   TextBox.h              single-line text entry
   Theme.h                themes (light, dark, classic, nord, system), parseHexColor, parseInt
   TitleBar.h             custom title bar, caption buttons, window hit testing
+  TreeView.h             TreeView and TreeViewItem: a collapsible hierarchy of items
   ToggleButton.h         CheckBox and RadioButton
   Widget.h               Widget base class, two-pass layout and margins, scaling (scaled(), px()),
                          tooltips and context menus (setToolTip(), setContextMenu()),

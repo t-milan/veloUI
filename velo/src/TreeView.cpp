@@ -1,0 +1,599 @@
+#include "velo/TreeView.h"
+
+#include "velo/ScrollViewer.h"
+
+#include <algorithm>
+#include <cctype>
+#include <utility>
+
+namespace velo {
+
+namespace {
+
+constexpr Uint8 kDisabledAlpha = 100; // Of an icon in its own colors, while disabled
+
+// The lowercase letter or digit a key types; 0 for any other key
+char typedChar(SDL_Keycode key) {
+    if (key >= 128 || !std::isalnum(static_cast<int>(key))) return 0;
+    return static_cast<char>(std::tolower(static_cast<int>(key)));
+}
+
+TreeViewItem& itemOf(const std::unique_ptr<Widget>& child) { return static_cast<TreeViewItem&>(*child); }
+
+// True if widget is item or inside it
+bool isInside(const Widget* widget, const Widget& item) {
+    for (; widget; widget = widget->parent()) {
+        if (widget == &item) return true;
+    }
+    return false;
+}
+
+} // namespace
+
+// --- TreeViewItem ---
+
+void TreeViewItem::setIcon(std::shared_ptr<Image> icon) {
+    if (icon == icon_) return;
+    icon_ = std::move(icon);
+    invalidate(); // An icon makes the row wider
+}
+
+void TreeViewItem::setExpanded(bool expanded) {
+    if (expanded == expanded_) return;
+    if (!expanded && tree_) tree_->collapsing(*this);
+    expanded_ = expanded;
+    if (!expanded) TreeView::hideSubtree(*this);
+    if (tree_) tree_->changed();
+    invalidate();
+}
+
+void TreeViewItem::expandAll() {
+    if (!children.empty()) setExpanded(true);
+    for (const auto& child : children) itemOf(child).expandAll();
+}
+
+void TreeViewItem::collapseAll() {
+    for (const auto& child : children) itemOf(child).collapseAll();
+    setExpanded(false);
+}
+
+TreeViewItem& TreeViewItem::addItem(std::string text) { return addItem(std::make_unique<TreeViewItem>(std::move(text))); }
+
+TreeViewItem& TreeViewItem::addItem(std::unique_ptr<TreeViewItem> item) { return insertItem(itemCount(), std::move(item)); }
+
+TreeViewItem& TreeViewItem::insertItem(int index, std::unique_ptr<TreeViewItem> item) {
+    return TreeView::insertInto(*this, children, tree_, index, std::move(item));
+}
+
+std::unique_ptr<TreeViewItem> TreeViewItem::removeItem(int index) {
+    return TreeView::removeFrom(*this, children, tree_, index);
+}
+
+void TreeViewItem::clearItems() {
+    while (!children.empty()) removeItem(itemCount() - 1);
+}
+
+TreeViewItem* TreeViewItem::item(int index) const {
+    return index >= 0 && index < itemCount() ? &itemOf(children[index]) : nullptr;
+}
+
+int TreeViewItem::indexOf(const TreeViewItem& item) const {
+    for (int i = 0; i < itemCount(); ++i) {
+        if (children[i].get() == &item) return i;
+    }
+    return -1;
+}
+
+TreeViewItem* TreeViewItem::parentItem() const { return dynamic_cast<TreeViewItem*>(parent()); }
+
+int TreeViewItem::depth() const {
+    int depth = 0;
+    for (const TreeViewItem* item = parentItem(); item; item = item->parentItem()) ++depth;
+    return depth;
+}
+
+// --- Items, shared by TreeView and TreeViewItem ---
+
+TreeViewItem& TreeView::insertInto(Widget& owner, Items& items, TreeView* tree, int index,
+                                   std::unique_ptr<TreeViewItem> item) {
+    TreeViewItem& added = *item;
+    index               = std::clamp(index, 0, static_cast<int>(items.size()));
+    attach(added, tree);
+    owner.addChild(std::move(item)); // Appends it
+    std::rotate(items.begin() + index, items.end() - 1, items.end());
+    if (tree) tree->changed();
+    return added;
+}
+
+std::unique_ptr<TreeViewItem> TreeView::removeFrom(Widget& owner, Items& items, TreeView* tree, int index) {
+    if (index < 0 || index >= static_cast<int>(items.size())) return nullptr;
+    TreeViewItem& item = itemOf(items[index]);
+    if (tree) tree->removing(item);
+    std::unique_ptr<Widget> removed = owner.removeChild(item);
+    attach(item, nullptr);
+    return std::unique_ptr<TreeViewItem>(static_cast<TreeViewItem*>(removed.release()));
+}
+
+void TreeView::attach(TreeViewItem& item, TreeView* tree) {
+    item.tree_  = tree;
+    item.bounds = {0, 0, 0, 0}; // Until a layout shows it
+    for (const auto& child : item.children) attach(itemOf(child), tree);
+}
+
+void TreeView::hideSubtree(TreeViewItem& item) {
+    for (const auto& child : item.children) {
+        child->bounds = {0, 0, 0, 0};
+        hideSubtree(itemOf(child));
+    }
+}
+
+TreeViewItem& TreeView::addItem(std::string text) { return addItem(std::make_unique<TreeViewItem>(std::move(text))); }
+
+TreeViewItem& TreeView::addItem(std::unique_ptr<TreeViewItem> item) { return insertItem(itemCount(), std::move(item)); }
+
+TreeViewItem& TreeView::insertItem(int index, std::unique_ptr<TreeViewItem> item) {
+    return insertInto(*this, children, this, index, std::move(item));
+}
+
+std::unique_ptr<TreeViewItem> TreeView::removeItem(int index) { return removeFrom(*this, children, this, index); }
+
+void TreeView::clearItems() {
+    while (!children.empty()) removeItem(itemCount() - 1);
+}
+
+TreeViewItem* TreeView::item(int index) const {
+    return index >= 0 && index < itemCount() ? &itemOf(children[index]) : nullptr;
+}
+
+int TreeView::indexOf(const TreeViewItem& item) const {
+    for (int i = 0; i < itemCount(); ++i) {
+        if (children[i].get() == &item) return i;
+    }
+    return -1;
+}
+
+void TreeView::expandAll() {
+    for (const auto& child : children) itemOf(child).expandAll();
+}
+
+void TreeView::collapseAll() {
+    for (const auto& child : children) itemOf(child).collapseAll();
+}
+
+// --- Rows ---
+
+void TreeView::changed() {
+    rowsDirty_     = true;
+    layoutPending_ = true;
+    invalidate();
+}
+
+void TreeView::listRows(const Items& items, int depth, std::vector<TreeViewItem*>& rows) {
+    for (const auto& child : items) {
+        TreeViewItem& item = itemOf(child);
+        item.row_          = static_cast<int>(rows.size());
+        item.depth_        = depth;
+        rows.push_back(&item);
+        if (item.expanded_) listRows(item.children, depth + 1, rows);
+    }
+}
+
+void TreeView::ensureRows() const {
+    if (!rowsDirty_) return;
+    rows_.clear();
+    listRows(children, 0, rows_);
+    rowsDirty_ = false;
+}
+
+int TreeView::rowCount() const {
+    ensureRows();
+    return static_cast<int>(rows_.size());
+}
+
+TreeViewItem* TreeView::rowItem(int row) const {
+    ensureRows();
+    return row >= 0 && row < static_cast<int>(rows_.size()) ? rows_[row] : nullptr;
+}
+
+bool TreeView::isShown(const TreeViewItem& item) const {
+    if (item.tree_ != this) return false;
+    for (const Widget* around = item.parent(); around != this; around = around->parent()) {
+        if (!static_cast<const TreeViewItem*>(around)->expanded_) return false;
+    }
+    return true;
+}
+
+int TreeView::rowOf(const TreeViewItem& item) const {
+    if (!isShown(item)) return -1;
+    ensureRows();
+    return item.row_;
+}
+
+int TreeView::indentOf(const TreeViewItem& item) const {
+    ensureRows(); // For its depth
+    return px(kPaddingX) + px(kIndent) * item.depth_;
+}
+
+SDL_Rect TreeView::rowRect(const TreeViewItem& item) const {
+    const int row = rowOf(item);
+    if (row < 0) return {0, 0, 0, 0};
+    const int h = px(kRowHeight);
+    return {bounds.x, bounds.y + row * h, bounds.w, h};
+}
+
+SDL_Rect TreeView::chevronRect(const TreeViewItem& item) const {
+    const SDL_Rect row = rowRect(item);
+    if (row.h == 0 || !item.isExpandable()) return {0, 0, 0, 0};
+    return {row.x + indentOf(item), row.y, px(kChevronWidth), row.h};
+}
+
+int TreeView::rowAt(int x, int y) const {
+    if (!contains(bounds, x, y)) return -1;
+    ensureRows();
+    const int row = (y - bounds.y) / px(kRowHeight);
+    return row < static_cast<int>(rows_.size()) ? row : -1;
+}
+
+TreeViewItem* TreeView::itemAt(int x, int y) const {
+    const int row = rowAt(x, y);
+    return row >= 0 ? rows_[row] : nullptr;
+}
+
+// --- Selection and expansion ---
+
+void TreeView::setSelectedItem(TreeViewItem* item) {
+    if (item && item->tree_ != this) item = nullptr;
+    if (item != selected_) {
+        selected_ = item;
+        invalidate(false);
+    }
+    if (item) bringIntoView(*item);
+}
+
+void TreeView::bringIntoView(TreeViewItem& item) {
+    if (item.tree_ != this) return;
+    for (TreeViewItem* around = item.parentItem(); around; around = around->parentItem()) around->setExpanded(true);
+    if (layoutPending_) {
+        reveal_ = &item; // Its row isn't placed yet, nor the scroll viewers' extent
+        return;
+    }
+    scrollToRow(rowOf(item));
+}
+
+void TreeView::scrollToRow(int row) {
+    if (row < 0) return;
+    const int h = px(kRowHeight);
+    scrollIntoView(*this, {bounds.x, bounds.y + row * h, bounds.w, h});
+}
+
+void TreeView::removing(TreeViewItem& item) {
+    if (isInside(selected_, item)) {
+        // The next item at its level, or else the one before, or else its parent
+        Widget* owner    = item.parent();
+        const auto& list = owner->getChildren();
+        const auto it    = std::find_if(list.begin(), list.end(), [&](const auto& c) { return c.get() == &item; });
+        if (it + 1 != list.end()) {
+            selected_ = &itemOf(*(it + 1));
+        } else if (it != list.begin()) {
+            selected_ = &itemOf(*(it - 1));
+        } else {
+            selected_ = owner != this ? static_cast<TreeViewItem*>(owner) : nullptr;
+        }
+    }
+    if (isInside(hot_, item)) hot_ = nullptr;
+    if (isInside(reveal_, item)) reveal_ = nullptr;
+    changed();
+}
+
+bool TreeView::collapsing(TreeViewItem& item) {
+    if (hot_ != &item && isInside(hot_, item)) hot_ = nullptr;
+    if (selected_ == &item || !isInside(selected_, item)) return false;
+    selected_ = &item;
+    invalidate(false);
+    return true;
+}
+
+void TreeView::select(TreeViewItem* item) {
+    if (item == selected_) {
+        if (item) bringIntoView(*item);
+        return;
+    }
+    selected_ = item;
+    invalidate(false);
+    if (item) bringIntoView(*item);
+    if (onSelectionChanged) onSelectionChanged();
+}
+
+void TreeView::toggle(TreeViewItem& item) {
+    if (item.expanded_) {
+        collapse(item);
+    } else {
+        expand(item);
+    }
+}
+
+void TreeView::expand(TreeViewItem& item) {
+    if (item.expanded_ || !item.isExpandable() || !item.isEnabled()) return;
+    if (onExpanding) onExpanding(item); // May add its items
+    if (item.tree_ != this || item.expanded_) return;
+    if (item.unrealized_) {
+        item.unrealized_ = false;
+        item.invalidate(false);
+    }
+    if (item.children.empty()) return; // Nothing came: the chevron goes
+    item.setExpanded(true);
+    if (onExpandedChanged) onExpandedChanged(item);
+}
+
+void TreeView::collapse(TreeViewItem& item) {
+    if (!item.expanded_ || !item.isEnabled()) return;
+    const bool moved = selected_ != &item && isInside(selected_, item);
+    item.setExpanded(false);
+    if (onExpandedChanged) onExpandedChanged(item);
+    if (moved && onSelectionChanged) onSelectionChanged();
+}
+
+void TreeView::expandSubtree(TreeViewItem& item) {
+    expand(item);
+    if (!item.expanded_) return;
+    for (int i = 0; i < item.itemCount(); ++i) expandSubtree(*item.item(i)); // Callbacks may add items
+}
+
+// --- Keys ---
+
+int TreeView::caretRow() const {
+    ensureRows();
+    if (rows_.empty()) return -1;
+    const int row = selected_ ? rowOf(*selected_) : -1;
+    return row >= 0 ? row : 0;
+}
+
+int TreeView::pageRows() const {
+    // The part of the tree view in view, inside the clips of the widgets around it
+    SDL_Rect visible = bounds;
+    for (const Widget* around = parent(); around; around = around->parent()) {
+        const SDL_Rect clip = around->childClip();
+        if (!SDL_GetRectIntersection(&visible, &clip, &visible)) return 1;
+    }
+    return std::max(visible.h / px(kRowHeight) - 1, 1);
+}
+
+int TreeView::nextUsableRow(int from, int step) const {
+    for (int row = from + step; row >= 0 && row < static_cast<int>(rows_.size()); row += step) {
+        if (usable(row)) return row;
+    }
+    return -1;
+}
+
+int TreeView::usableRowNear(int row, int step) const {
+    if (row >= 0 && row < static_cast<int>(rows_.size()) && usable(row)) return row;
+    const int found = nextUsableRow(row, step);
+    return found >= 0 ? found : nextUsableRow(row, -step);
+}
+
+int TreeView::rowStartingWith(char c, int after) const {
+    const int count = static_cast<int>(rows_.size());
+    for (int i = 1; i <= count; ++i) {
+        const int row           = ((after + i) % count + count) % count;
+        const std::string& text = rows_[row]->text_;
+        if (usable(row) && !text.empty() && std::tolower(static_cast<unsigned char>(text[0])) == c) return row;
+    }
+    return -1;
+}
+
+bool TreeView::handleKey(const SDL_KeyboardEvent& key) {
+    if (!key.down || (key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI))) return false;
+    ensureRows();
+    const int count = static_cast<int>(rows_.size());
+    if (count == 0) return false;
+
+    const int caret        = caretRow();
+    TreeViewItem* current  = selected_ && rowOf(*selected_) >= 0 ? selected_ : nullptr;
+    auto go                = [this](int row) {
+        if (row >= 0) select(rows_[row]);
+        return true; // Also at either end: the scroll viewers around don't scroll instead
+    };
+    switch (key.key) {
+    case SDLK_UP:       return go(current ? nextUsableRow(caret, -1) : usableRowNear(0, 1));
+    case SDLK_DOWN:     return go(current ? nextUsableRow(caret, 1) : usableRowNear(0, 1));
+    case SDLK_HOME:     return go(usableRowNear(0, 1));
+    case SDLK_END:      return go(usableRowNear(count - 1, -1));
+    case SDLK_PAGEUP:   return go(usableRowNear(std::max(caret - pageRows(), 0), -1));
+    case SDLK_PAGEDOWN: return go(usableRowNear(std::min(caret + pageRows(), count - 1), 1));
+    case SDLK_RIGHT:
+        if (!current) return go(usableRowNear(0, 1));
+        if (!current->expanded_) {
+            expand(*current);
+        } else if (current->itemCount() > 0 && usable(caret + 1)) {
+            select(rows_[caret + 1]);
+        }
+        return true;
+    case SDLK_LEFT:
+        if (!current) return go(usableRowNear(0, 1));
+        if (current->expanded_) {
+            collapse(*current);
+        } else if (TreeViewItem* up = current->parentItem()) {
+            select(up);
+        }
+        return true;
+    case SDLK_EQUALS: // Shift+= types + on US keyboards
+        if (!(key.mod & SDL_KMOD_SHIFT)) return false;
+        [[fallthrough]];
+    case SDLK_KP_PLUS:
+    case SDLK_PLUS:
+        if (current) expand(*current);
+        return current != nullptr;
+    case SDLK_KP_MINUS:
+    case SDLK_MINUS:
+        if (current) collapse(*current);
+        return current != nullptr;
+    case SDLK_KP_MULTIPLY:
+    case SDLK_ASTERISK:
+        if (current) expandSubtree(*current);
+        return current != nullptr;
+    case SDLK_RETURN:
+    case SDLK_KP_ENTER:
+        if (!current || !onItemInvoked) return false; // Left for the default button
+        if (!key.repeat) onItemInvoked(*current);
+        return true;
+    default:
+        if (const char c = typedChar(key.key)) {
+            const int row = rowStartingWith(c, caret - (current ? 0 : 1));
+            if (row >= 0) select(rows_[row]);
+            return row >= 0;
+        }
+        return false;
+    }
+}
+
+// --- Mouse ---
+
+bool TreeView::updateHot() {
+    TreeViewItem* hot = itemAt(pointer_.x, pointer_.y);
+    if (hot && !hot->isEnabled()) hot = nullptr;
+    if (hot == hot_) return false;
+    hot_ = hot;
+    return true;
+}
+
+bool TreeView::handleEvent(const SDL_Event& e) {
+    switch (e.type) {
+    case SDL_EVENT_MOUSE_MOTION:
+        pointer_ = {toPixel(e.motion.x), toPixel(e.motion.y)};
+        return updateHot();
+    case SDL_EVENT_MOUSE_BUTTON_DOWN: {
+        if (e.button.button != SDL_BUTTON_LEFT) return false;
+        const int x = toPixel(e.button.x), y = toPixel(e.button.y);
+        TreeViewItem* item = itemAt(x, y);
+        if (!item || !item->isEnabled()) return false;
+        if (contains(chevronRect(*item), x, y)) {
+            toggle(*item); // Without selecting it
+            return true;
+        }
+        select(item);
+        if (e.button.clicks == 2) {
+            toggle(*item);
+            if (onItemInvoked) onItemInvoked(*item);
+        }
+        return true;
+    }
+    default:
+        return false;
+    }
+}
+
+// --- Layout and drawing ---
+
+SDL_Point TreeView::measureContent(const LayoutContext& ctx, SDL_Point) {
+    ensureRows();
+    int widest = 0;
+    for (TreeViewItem* item : rows_) {
+        int width = indentOf(*item) + px(kChevronWidth) + item->measured_.measure(ctx, item->text_).x + px(kPaddingX);
+        if (item->icon_) width += px(kIconSize) + px(kIconGap);
+        widest = std::max(widest, width);
+    }
+    return {widest, static_cast<int>(rows_.size()) * px(kRowHeight)};
+}
+
+int TreeView::placeSubtree(TreeViewItem& item, int rowHeight) {
+    int last = item.row_;
+    if (item.expanded_) {
+        for (const auto& child : item.children) last = placeSubtree(itemOf(child), rowHeight);
+    }
+    item.bounds = {bounds.x, bounds.y + item.row_ * rowHeight, bounds.w, (last - item.row_ + 1) * rowHeight};
+    return last;
+}
+
+void TreeView::layout(const SDL_Rect& rect) {
+    bounds         = rect;
+    layoutPending_ = false;
+    ensureRows();
+    const int rowHeight = px(kRowHeight);
+    for (const auto& child : children) placeSubtree(itemOf(child), rowHeight);
+    updateHot(); // The rows may have moved under the pointer
+
+    // Once it has a place on screen (not on a hidden tab page)
+    if (reveal_ && bounds.w > 0 && bounds.h > 0) {
+        TreeViewItem* item = std::exchange(reveal_, nullptr);
+        scrollToRow(rowOf(*item)); // Lays it out again if a scroll viewer moves it
+    }
+}
+
+Widget* TreeView::contextTargetAt(int x, int y) {
+    // Over a row, the window finds its item itself; this is for the keyboard,
+    // which asks at the selected row
+    if (selected_ && contains(rowRect(*selected_), x, y)) return selected_;
+    return this;
+}
+
+SDL_Rect TreeView::contextAnchor() const {
+    const SDL_Rect row = selected_ ? rowRect(*selected_) : SDL_Rect{0, 0, 0, 0};
+    return row.h > 0 ? row : bounds;
+}
+
+SDL_Rect TreeView::focusRect() const {
+    const TreeViewItem* caret = rowItem(caretRow());
+    return caret ? rowRect(*caret) : bounds;
+}
+
+void TreeView::render(RenderContext& ctx) {
+    ensureRows();
+    if (rows_.empty()) return;
+    SDL_Renderer* renderer = ctx.renderer;
+    const Theme& theme     = ctx.theme;
+    ClipScope scope(renderer, bounds);
+    if (scope.empty()) return;
+
+    // Only the rows in view
+    SDL_Rect visible;
+    SDL_GetRenderClipRect(renderer, &visible);
+    const int rowHeight = px(kRowHeight);
+    const int count     = static_cast<int>(rows_.size());
+    const int first     = std::max((visible.y - bounds.y) / rowHeight, 0);
+    const int last      = std::min((visible.y + visible.h - 1 - bounds.y) / rowHeight, count - 1);
+
+    const bool treeEnabled = isEnabled();
+    const int caret        = isFocused() && ctx.focusVisible ? caretRow() : -1;
+    const int radius = px(theme.cornerRadius), chevronSize = px(kChevronSize), iconSize = px(kIconSize);
+    for (int row = first; row <= last; ++row) {
+        TreeViewItem& item = *rows_[row];
+        const bool enabled = treeEnabled && item.isEnabled();
+        const int top = bounds.y + row * rowHeight, cy = top + rowHeight / 2;
+        const SDL_Rect face = {bounds.x + px(4), top + px(2), bounds.w - px(8), rowHeight - px(4)};
+
+        // As in the combo box list: the selected item is shaded and marked
+        // with an accent bar, the hovered one shaded on top
+        if (&item == selected_) fillRoundedRect(renderer, face, radius, theme.menuHighlight);
+        if (&item == hot_ && enabled) fillRoundedRect(renderer, face, radius, theme.menuHighlight);
+        if (&item == selected_) {
+            fillRoundedRect(renderer, {face.x, cy - px(8), px(3), px(16)}, px(1),
+                            treeEnabled ? theme.accentNormal : theme.accentDisabled);
+        }
+        if (row == caret) strokeRoundedRect(renderer, face, radius, theme.focusRing, px(1));
+
+        int x = bounds.x + indentOf(item);
+        if (item.isExpandable()) {
+            const int cx = x + px(kChevronWidth) / 2;
+            drawGlyph(renderer, item.expanded_ ? Glyph::ChevronDown : Glyph::ChevronRight,
+                      {cx - chevronSize / 2, cy - chevronSize / 2, chevronSize, chevronSize},
+                      enabled ? theme.textSecondary : theme.textDisabled);
+        }
+        x += px(kChevronWidth);
+        if (item.icon_) {
+            const SDL_Rect dst = {x, cy - iconSize / 2, iconSize, iconSize};
+            if (monochrome_) {
+                item.icon_->drawMask(renderer, dst, enabled ? theme.textPrimary : theme.textDisabled);
+            } else {
+                item.icon_->draw(renderer, dst, enabled ? 255 : kDisabledAlpha);
+            }
+            x += iconSize + px(kIconGap);
+        }
+        item.cache_.update(ctx, item.text_, enabled ? theme.textPrimary : theme.textDisabled);
+        if (item.cache_.texture) {
+            drawTexture(renderer, item.cache_.texture,
+                        {x, cy - item.cache_.height / 2, item.cache_.width, item.cache_.height});
+        }
+    }
+}
+
+} // namespace velo

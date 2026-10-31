@@ -55,7 +55,9 @@ towards the pointer.
   an override doesn't need to skip Ctrl.
 - **Focus**: moving the focus with the keyboard (Tab, arrows between radio
   buttons) or `Window::setFocus()` scrolls the focused widget into view, in
-  every scroll viewer around it. Clicking a partly hidden widget focuses it
+  every scroll viewer around it (for a tree view, its selected row).
+  `velo::scrollIntoView(widget, rect)` does the same for any rect, as a
+  tree view does for its selected row. Clicking a partly hidden widget focuses it
   without scrolling, so the click lands where it was aimed.
 - Content scrolled out of view takes no clicks and isn't hovered; content
   that a press started on keeps the mouse until the release, so dragging a

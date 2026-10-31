@@ -161,6 +161,23 @@ bool ScrollViewer::bringIntoView(const SDL_Rect& rect) {
                     axis(offset_.y, rect.y, rect.h, viewport_.y, viewport_.h));
 }
 
+bool scrollIntoView(Widget& widget, SDL_Rect rect) {
+    bool scrolled = false;
+    for (Widget* parent = widget.parent(); parent; parent = parent->parent()) {
+        auto* viewer = dynamic_cast<ScrollViewer*>(parent);
+        if (!viewer) continue;
+        const SDL_Point before = viewer->offset();
+        if (viewer->bringIntoView(rect)) {
+            scrolled = true;
+            rect.x -= viewer->offset().x - before.x; // It moved with the content
+            rect.y -= viewer->offset().y - before.y;
+        }
+        SDL_Rect visible;
+        if (SDL_GetRectIntersection(&rect, &viewer->viewport(), &visible)) rect = visible;
+    }
+    return scrolled;
+}
+
 int ScrollViewer::page(bool vertical) const {
     // A page less a step, so a little of what was in view stays in view
     const int view = vertical ? viewport_.h : viewport_.w;

@@ -13,6 +13,8 @@
 
 namespace velo {
 
+class TreeViewItem;
+
 // ============================================================================
 // UI DOCUMENT & FACTORY (Builds Widget Tree + ID Registry from Markup)
 // ============================================================================
@@ -50,13 +52,16 @@ public:
     // from the theme of the window that shows the document, when drawing.
     // Throws MarkupError for malformed markup, an unknown element or
     // attribute, an element where it can't go (a <TabItem> outside a
-    // <TabControl>, children of a <Label> other than a <ContextMenu>), an id
+    // <TabControl>, a <TreeViewItem> outside a <TreeView>, children of a <Label> other than a <ContextMenu>), an id
     // used twice, or an attribute
     // value that doesn't parse or is out of range (width="wide", rowspan="0").
     static UIDocument loadFromMarkup(std::string_view markup);
 
 private:
     static std::unique_ptr<Widget> buildWidget(const MarkupNode& node, UIDocument& doc);
+    static std::unique_ptr<Widget> buildTabItem(const MarkupNode& node, UIDocument& doc);
+    static std::unique_ptr<TreeViewItem> buildTreeItem(const MarkupNode& node, UIDocument& doc, TreeViewItem*& selected);
+    static void addContent(Widget& widget, const MarkupNode& node, UIDocument& doc); // Its child elements, as children
     static std::unique_ptr<MenuBar> buildMenu(const MarkupNode& node, UIDocument& doc);
     static std::unique_ptr<MenuItem> buildMenuItem(const MarkupNode& node, UIDocument& doc, bool topLevel);
     static void addContextMenu(Widget& widget, const MarkupNode& node, UIDocument& doc); // From its <ContextMenu>, if any

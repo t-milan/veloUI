@@ -1,0 +1,628 @@
+// TreeView: markup and its errors, rows and their layout, expanding and
+// collapsing from code and by the user, selection, keys, mouse, lazy items,
+// removal, then in windows scrolling the selected row into view, the focus
+// and context menus of items.
+#include <velo/Application.h>
+#include <velo/Document.h>
+#include <velo/Menu.h>
+#include <velo/ScrollViewer.h>
+#include <velo/TreeView.h>
+#include <velo/Widgets.h>
+
+#include <check.h>
+#include <sdl_events.h>
+
+#include <string>
+#include <vector>
+
+using velo::TreeView;
+using velo::TreeViewItem;
+using velo::Window;
+using namespace sdltest;
+
+namespace {
+
+constexpr int kCharWidth = 8; // Fake metrics: every byte is 8 px wide, 16 px tall
+constexpr int kRow       = TreeView::kRowHeight;
+
+velo::LayoutContext fakeMetrics() {
+    velo::LayoutContext ctx;
+    ctx.measureText = [](const std::string& s) { return SDL_Point{static_cast<int>(s.size()) * kCharWidth, 16}; };
+    return ctx;
+}
+
+// Documents
+//   Letters
+//     Draft
+//   Reports
+// Music        (disabled)
+//   Jazz
+// Pictures
+//
+// laid out at (10, 100), 300 wide, as tall as it wants
+struct TreeFixture {
+    TreeView tree;
+    TreeViewItem *documents, *letters, *draft, *reports, *music, *jazz, *pictures;
+    int selections = 0;
+    std::vector<std::string> log; // Expanded/collapsed/invoked items
+
+    TreeFixture() {
+        documents = &tree.addItem("Documents");
+        letters   = &documents->addItem("Letters");
+        draft     = &letters->addItem("Draft");
+        reports   = &documents->addItem("Reports");
+        music     = &tree.addItem("Music");
+        jazz      = &music->addItem("Jazz");
+        pictures  = &tree.addItem("Pictures");
+        music->setEnabled(false);
+        tree.onSelectionChanged = [this] { ++selections; };
+        tree.onExpandedChanged  = [this](TreeViewItem& item) {
+            log.push_back((item.isExpanded() ? "+" : "-") + item.text());
+        };
+        tree.onItemInvoked = [this](TreeViewItem& item) { log.push_back("!" + item.text()); };
+        layOut();
+    }
+
+    void layOut() {
+        const SDL_Point size = tree.measure(fakeMetrics());
+        tree.arrange({10, 100, 300, size.y});
+    }
+
+    bool key(SDL_Keycode code, SDL_Keymod mod = SDL_KMOD_NONE) {
+        SDL_KeyboardEvent e{};
+        e.type = SDL_EVENT_KEY_DOWN;
+        e.key  = code;
+        e.mod  = mod;
+        e.down = true;
+        return tree.handleKey(e);
+    }
+
+    bool press(int x, int y, int clicks = 1) {
+        SDL_Event e{};
+        e.type          = SDL_EVENT_MOUSE_BUTTON_DOWN;
+        e.button.button = SDL_BUTTON_LEFT;
+        e.button.down   = true;
+        e.button.clicks = static_cast<Uint8>(clicks);
+        e.button.x      = static_cast<float>(x);
+        e.button.y      = static_cast<float>(y);
+        return tree.handleEvent(e);
+    }
+
+    // Presses an item's row past its chevron, or its chevron
+    bool pressRow(TreeViewItem& item, int clicks = 1) {
+        const SDL_Rect r = tree.rowRect(item);
+        return press(r.x + r.w - 10, r.y + r.h / 2, clicks);
+    }
+    bool pressChevron(TreeViewItem& item) {
+        const SDL_Rect r = tree.chevronRect(item);
+        return press(r.x + r.w / 2, r.y + r.h / 2);
+    }
+
+    std::string rows() const {
+        std::string out;
+        for (int i = 0; i < tree.rowCount(); ++i) out += (i ? "," : "") + tree.rowItem(i)->text();
+        return out;
+    }
+    std::string selected() const { return tree.selectedItem() ? tree.selectedItem()->text() : "(none)"; }
+};
+
+std::string joined(const std::vector<std::string>& parts) {
+    std::string out;
+    for (const auto& part : parts) out += (out.empty() ? "" : " ") + part;
+    return out;
+}
+
+} // namespace
+
+// --- Markup ---
+
+TEST_CASE(tree_view_is_built_from_markup) {
+    velo::UIDocument doc = velo::UIFactory::loadFromMarkup(R"(
+        <Window title="T">
+            <TreeView id="tree" monochromeicons="true">
+                <TreeViewItem id="docs" text="Documents" expanded="true" tooltip="Your files">
+                    <TreeViewItem text="Letters" />
+                    <TreeViewItem id="reports" text="Reports" selected="true" enabled="false">
+                        <ContextMenu><MenuItem header="Open" /></ContextMenu>
+                    </TreeViewItem>
+                </TreeViewItem>
+                <TreeViewItem id="lazy" text="Network" hasunrealizedchildren="true" />
+            </TreeView>
+        </Window>)");
+    auto* tree = doc.getById<TreeView>("tree");
+    CHECK(tree != nullptr);
+    if (!tree) return;
+    CHECK(tree->monochromeIcons());
+    CHECK_EQ(tree->itemCount(), 2);
+    auto* docs = doc.getById<TreeViewItem>("docs");
+    CHECK(docs == tree->item(0));
+    CHECK(docs->isExpanded());
+    CHECK_EQ(docs->toolTip(), std::string("Your files"));
+    CHECK_EQ(docs->itemCount(), 2);
+    CHECK(docs->treeView() == tree);
+    auto* reports = doc.getById<TreeViewItem>("reports");
+    CHECK(tree->selectedItem() == reports);
+    CHECK(!reports->isEnabled());
+    CHECK(reports->contextMenu() != nullptr);
+    CHECK(reports->parentItem() == docs);
+    CHECK_EQ(reports->depth(), 1);
+    CHECK(doc.getById<TreeViewItem>("lazy")->hasUnrealizedChildren());
+    CHECK(doc.getById<TreeViewItem>("lazy")->isExpandable());
+    CHECK(!docs->item(0)->isExpandable());
+}
+
+TEST_CASE(tree_view_markup_errors) {
+    auto error = [](const char* markup) {
+        try {
+            velo::UIFactory::loadFromMarkup(markup);
+        } catch (const velo::MarkupError& e) {
+            return std::string(e.what());
+        }
+        return std::string("no error");
+    };
+    CHECK_EQ(error(R"(<Window><TreeViewItem text="A" /></Window>)"),
+             std::string("line 1, column 9: <TreeViewItem> must be inside a <TreeView>"));
+    CHECK_EQ(error(R"(<Window><StackPanel><TreeViewItem text="A" /></StackPanel></Window>)"),
+             std::string("line 1, column 21: <TreeViewItem> must be inside a <TreeView>"));
+    CHECK_EQ(error(R"(<Window><TreeView><Label text="A" /></TreeView></Window>)"),
+             std::string("line 1, column 19: <TreeView> can contain only <TreeViewItem>s, found <Label>"));
+    CHECK_EQ(error(R"(<Window><TreeView><TreeViewItem><Button /></TreeViewItem></TreeView></Window>)"),
+             std::string("line 1, column 33: <TreeViewItem> can contain only <TreeViewItem>s, found <Button>"));
+    CHECK_EQ(error(R"(<Window><TreeView><TreeViewItem selected="true" /><TreeViewItem selected="true" /></TreeView></Window>)"),
+             std::string("line 1, column 51: only one <TreeViewItem> of a <TreeView> can be selected"));
+    CHECK_EQ(error(R"(<Window><TreeView><TreeViewItem width="20" /></TreeView></Window>)"),
+             std::string("line 1, column 19: unknown attribute 'width' on <TreeViewItem>"));
+    CHECK_EQ(error(R"(<Window><TreeView><TreeViewItem expanded="yes" /></TreeView></Window>)"),
+             std::string("line 1, column 19: invalid expanded=\"yes\" on <TreeViewItem>: expected 'true' or 'false'"));
+    CHECK_EQ(error(R"(<Window><TabItem header="A" /></Window>)"),
+             std::string("line 1, column 9: <TabItem> must be inside a <TabControl>"));
+}
+
+// --- Rows and layout ---
+
+TEST_CASE(tree_view_lists_the_shown_rows) {
+    TreeFixture f;
+    CHECK_EQ(f.rows(), std::string("Documents,Music,Pictures"));
+    f.documents->setExpanded(true);
+    CHECK_EQ(f.rows(), std::string("Documents,Letters,Reports,Music,Pictures")); // At once, before a layout
+    f.tree.expandAll();
+    CHECK_EQ(f.rows(), std::string("Documents,Letters,Draft,Reports,Music,Jazz,Pictures"));
+    CHECK(!f.draft->isExpanded()); // Only items with items expand
+    f.tree.collapseAll();
+    CHECK_EQ(f.rows(), std::string("Documents,Music,Pictures"));
+    CHECK(!f.letters->isExpanded());
+    CHECK(f.tree.rowItem(3) == nullptr);
+    CHECK_EQ(f.log.size(), size_t{0}); // From code: no callbacks
+}
+
+TEST_CASE(tree_view_sizes_to_its_rows) {
+    TreeFixture f;
+    // "Documents": padding, chevron, 9 characters, padding
+    const int top = TreeView::kPaddingX + TreeView::kChevronWidth + 9 * kCharWidth + TreeView::kPaddingX;
+    CHECK_EQ(f.tree.measure(fakeMetrics()).x, top);
+    CHECK_EQ(f.tree.measure(fakeMetrics()).y, 3 * kRow);
+    f.tree.expandAll();
+    // The widest row is now "Draft", two levels in
+    const int draft = TreeView::kPaddingX + 2 * TreeView::kIndent + TreeView::kChevronWidth + 5 * kCharWidth +
+                      TreeView::kPaddingX;
+    CHECK(draft > top);
+    CHECK_EQ(f.tree.measure(fakeMetrics()).x, draft);
+    CHECK_EQ(f.tree.measure(fakeMetrics()).y, 7 * kRow);
+}
+
+TEST_CASE(tree_view_lays_out_rows_and_item_bounds) {
+    TreeFixture f;
+    f.documents->setExpanded(true);
+    f.letters->setExpanded(true);
+    f.layOut();
+    // Documents, Letters, Draft, Reports, Music, Pictures
+    const SDL_Rect row = f.tree.rowRect(*f.reports);
+    CHECK_EQ(row.x, 10);
+    CHECK_EQ(row.y, 100 + 3 * kRow);
+    CHECK_EQ(row.w, 300);
+    CHECK_EQ(row.h, kRow);
+    // An item's bounds cover its row and the rows under it
+    CHECK_EQ(f.documents->bounds.y, 100);
+    CHECK_EQ(f.documents->bounds.h, 4 * kRow);
+    CHECK_EQ(f.letters->bounds.h, 2 * kRow);
+    CHECK_EQ(f.pictures->bounds.y, 100 + 5 * kRow);
+    CHECK_EQ(f.jazz->bounds.w, 0); // Hidden: no size
+    CHECK_EQ(f.tree.rowRect(*f.jazz).h, 0);
+    CHECK(f.tree.itemAt(20, 100 + 2 * kRow + 5) == f.draft);
+    CHECK(f.tree.itemAt(20, 100 + 6 * kRow + 5) == nullptr);
+
+    // Chevrons, indented per level; none for items without items
+    const SDL_Rect chevron = f.tree.chevronRect(*f.letters);
+    CHECK_EQ(chevron.x, 10 + TreeView::kPaddingX + TreeView::kIndent);
+    CHECK_EQ(chevron.w, TreeView::kChevronWidth);
+    CHECK_EQ(f.tree.chevronRect(*f.draft).w, 0);
+
+    // Collapsing takes the size of the items under it at once
+    f.documents->setExpanded(false);
+    CHECK_EQ(f.letters->bounds.w, 0);
+    CHECK_EQ(f.draft->bounds.w, 0);
+    f.layOut();
+    CHECK_EQ(f.music->bounds.y, 100 + kRow);
+}
+
+// --- Selection, expanding and collapsing ---
+
+TEST_CASE(tree_view_selection_from_code) {
+    TreeFixture f;
+    f.tree.setSelectedItem(f.draft); // Expands the items around it
+    CHECK(f.tree.selectedItem() == f.draft);
+    CHECK(f.documents->isExpanded());
+    CHECK(f.letters->isExpanded());
+    TreeView other;
+    TreeViewItem& stray = other.addItem("Stray");
+    f.tree.setSelectedItem(&stray); // Not one of its items: selects nothing
+    CHECK(f.tree.selectedItem() == nullptr);
+    f.tree.setSelectedItem(f.draft);
+    f.documents->setExpanded(false); // Collapsing around the selection selects the collapsed item
+    CHECK(f.tree.selectedItem() == f.documents);
+    CHECK_EQ(f.selections, 0);
+}
+
+TEST_CASE(tree_view_arrow_keys_move_the_selection) {
+    TreeFixture f;
+    CHECK(f.key(SDLK_DOWN)); // Nothing selected: the first row
+    CHECK_EQ(f.selected(), std::string("Documents"));
+    CHECK(f.key(SDLK_DOWN)); // Skips the disabled Music
+    CHECK_EQ(f.selected(), std::string("Pictures"));
+    CHECK(f.key(SDLK_DOWN)); // At the end: stays, but keeps the key from the scroll viewers
+    CHECK_EQ(f.selected(), std::string("Pictures"));
+    CHECK(f.key(SDLK_UP));
+    CHECK_EQ(f.selected(), std::string("Documents"));
+    CHECK(f.key(SDLK_END));
+    CHECK_EQ(f.selected(), std::string("Pictures"));
+    CHECK(f.key(SDLK_HOME));
+    CHECK_EQ(f.selected(), std::string("Documents"));
+    CHECK_EQ(f.selections, 5);
+    CHECK(!f.key(SDLK_DOWN, SDL_KMOD_CTRL)); // Ctrl+arrows are left to the scroll viewers
+}
+
+TEST_CASE(tree_view_right_and_left_expand_collapse_and_move) {
+    TreeFixture f;
+    f.tree.setSelectedItem(f.documents);
+    CHECK(f.key(SDLK_RIGHT)); // Expands
+    CHECK(f.documents->isExpanded());
+    CHECK_EQ(f.selected(), std::string("Documents"));
+    CHECK(f.key(SDLK_RIGHT)); // Into its first item
+    CHECK_EQ(f.selected(), std::string("Letters"));
+    CHECK(f.key(SDLK_RIGHT));
+    CHECK(f.key(SDLK_RIGHT));
+    CHECK_EQ(f.selected(), std::string("Draft"));
+    CHECK(f.key(SDLK_RIGHT)); // A leaf: nothing
+    CHECK_EQ(f.selected(), std::string("Draft"));
+    CHECK(f.key(SDLK_LEFT)); // To its parent
+    CHECK_EQ(f.selected(), std::string("Letters"));
+    CHECK(f.key(SDLK_LEFT)); // Collapses
+    CHECK(!f.letters->isExpanded());
+    CHECK_EQ(f.selected(), std::string("Letters"));
+    CHECK(f.key(SDLK_LEFT));
+    CHECK_EQ(f.selected(), std::string("Documents"));
+    CHECK_EQ(joined(f.log), std::string("+Documents +Letters -Letters"));
+}
+
+TEST_CASE(tree_view_plus_minus_and_star_keys) {
+    TreeFixture f;
+    f.tree.setSelectedItem(f.documents);
+    CHECK(f.key(SDLK_KP_MULTIPLY)); // Everything under it
+    CHECK(f.documents->isExpanded());
+    CHECK(f.letters->isExpanded());
+    CHECK(f.key(SDLK_KP_MINUS));
+    CHECK(!f.documents->isExpanded());
+    CHECK(f.letters->isExpanded()); // Kept for next time
+    CHECK(f.key(SDLK_KP_PLUS));
+    CHECK_EQ(f.rows(), std::string("Documents,Letters,Draft,Reports,Music,Pictures"));
+    CHECK(f.key(SDLK_MINUS)); // The main keyboard's, + typed as Shift+= on US keyboards
+    CHECK(!f.key(SDLK_EQUALS));
+    CHECK(f.key(SDLK_EQUALS, SDL_KMOD_LSHIFT));
+    CHECK_EQ(joined(f.log), std::string("+Documents +Letters -Documents +Documents -Documents +Documents"));
+}
+
+TEST_CASE(tree_view_page_keys_and_typing) {
+    TreeView tree;
+    for (int i = 0; i < 20; ++i) tree.addItem((i % 2 ? "Beta " : "Alpha ") + std::to_string(i));
+    const SDL_Point size = tree.measure(fakeMetrics());
+    tree.arrange({0, 0, 200, size.y});
+    SDL_KeyboardEvent e{};
+    e.type = SDL_EVENT_KEY_DOWN;
+    e.down = true;
+    auto key = [&](SDL_Keycode code) {
+        e.key = code;
+        return tree.handleKey(e);
+    };
+    auto selected = [&] { return tree.selectedItem() ? tree.selectedItem()->text() : std::string("(none)"); };
+
+    // Not in a scroll viewer: the whole tree is a page
+    CHECK(key(SDLK_PAGEDOWN));
+    CHECK_EQ(selected(), std::string("Beta 19"));
+    CHECK(key(SDLK_PAGEUP));
+    CHECK_EQ(selected(), std::string("Alpha 0"));
+
+    // A letter selects the next row starting with it, wrapping
+    CHECK(key(SDLK_B));
+    CHECK_EQ(selected(), std::string("Beta 1"));
+    CHECK(key(SDLK_B));
+    CHECK_EQ(selected(), std::string("Beta 3"));
+    CHECK(key(SDLK_A));
+    CHECK_EQ(selected(), std::string("Alpha 4"));
+    CHECK(!key(SDLK_Z)); // None: not used
+    CHECK_EQ(selected(), std::string("Alpha 4"));
+}
+
+TEST_CASE(tree_view_enter_invokes_only_with_a_handler) {
+    TreeFixture f;
+    CHECK(!f.key(SDLK_RETURN)); // Nothing selected
+    f.tree.setSelectedItem(f.reports);
+    CHECK(f.key(SDLK_RETURN));
+    CHECK_EQ(joined(f.log), std::string("!Reports"));
+    f.tree.onItemInvoked = nullptr;
+    CHECK(!f.key(SDLK_RETURN)); // Left for the default button
+}
+
+TEST_CASE(tree_view_mouse_selects_toggles_and_invokes) {
+    TreeFixture f;
+    CHECK(f.pressChevron(*f.documents)); // Expands without selecting
+    CHECK(f.documents->isExpanded());
+    CHECK(f.tree.selectedItem() == nullptr);
+    f.layOut();
+    CHECK(f.pressRow(*f.reports));
+    CHECK_EQ(f.selected(), std::string("Reports"));
+    CHECK_EQ(f.selections, 1);
+    CHECK(!f.pressRow(*f.music)); // Disabled
+    CHECK_EQ(f.selected(), std::string("Reports"));
+    CHECK(!f.press(20, 100 + 10 * kRow)); // Below the rows
+
+    // Double-click: toggles and invokes
+    CHECK(f.pressRow(*f.letters, 1));
+    CHECK(f.pressRow(*f.letters, 2));
+    CHECK(f.letters->isExpanded());
+    CHECK_EQ(joined(f.log), std::string("+Documents +Letters !Letters"));
+
+    // The chevron of an expanded item around the selection collapses it and selects it
+    f.layOut();
+    f.tree.setSelectedItem(f.draft);
+    const int before = f.selections;
+    CHECK(f.pressChevron(*f.documents));
+    CHECK_EQ(f.selected(), std::string("Documents"));
+    CHECK_EQ(f.selections, before + 1);
+}
+
+TEST_CASE(tree_view_hover_follows_the_pointer_and_the_rows) {
+    TreeFixture f;
+    SDL_Event e{};
+    e.type     = SDL_EVENT_MOUSE_MOTION;
+    e.motion.x = 50;
+    e.motion.y = static_cast<float>(100 + kRow + 5); // Music, disabled: no hover
+    CHECK(!f.tree.handleEvent(e));
+    e.motion.y = static_cast<float>(100 + 2 * kRow + 5); // Pictures
+    CHECK(f.tree.handleEvent(e));
+    CHECK(!f.tree.handleEvent(e)); // Same row: no repaint
+}
+
+TEST_CASE(tree_view_lazy_items_load_on_expanding) {
+    TreeView tree;
+    TreeViewItem& folder = tree.addItem("Folder");
+    TreeViewItem& empty  = tree.addItem("Empty");
+    folder.setHasUnrealizedChildren(true);
+    empty.setHasUnrealizedChildren(true);
+    int loads = 0;
+    tree.onExpanding = [&](TreeViewItem& item) {
+        ++loads;
+        if (&item == &folder) {
+            item.addItem("a.txt");
+            item.addItem("b.txt");
+        }
+    };
+    const SDL_Point size = tree.measure(fakeMetrics());
+    tree.arrange({0, 0, 200, size.y});
+    CHECK(tree.chevronRect(folder).w > 0);
+
+    tree.setSelectedItem(&folder);
+    SDL_KeyboardEvent e{};
+    e.type = SDL_EVENT_KEY_DOWN;
+    e.down = true;
+    e.key  = SDLK_RIGHT;
+    CHECK(tree.handleKey(e));
+    CHECK_EQ(loads, 1);
+    CHECK(folder.isExpanded());
+    CHECK(!folder.hasUnrealizedChildren());
+    CHECK_EQ(tree.rowCount(), 4);
+
+    tree.setSelectedItem(&empty); // Nothing comes: the chevron goes
+    CHECK(tree.handleKey(e));
+    CHECK_EQ(loads, 2);
+    CHECK(!empty.isExpanded());
+    CHECK(!empty.isExpandable());
+
+    folder.setExpanded(false); // Collapsing and expanding again doesn't load again
+    folder.setExpanded(true);
+    CHECK_EQ(loads, 2);
+}
+
+TEST_CASE(tree_view_removing_items_moves_the_selection) {
+    TreeFixture f;
+    f.tree.setSelectedItem(f.letters);
+    std::unique_ptr<TreeViewItem> letters = f.documents->removeItem(0); // The next item at its level
+    CHECK(letters.get() == f.letters);
+    CHECK(letters->treeView() == nullptr);
+    CHECK(letters->item(0)->treeView() == nullptr);
+    CHECK_EQ(f.selected(), std::string("Reports"));
+    f.documents->removeItem(0); // Then its parent
+    CHECK_EQ(f.selected(), std::string("Documents"));
+    f.tree.setSelectedItem(f.pictures);
+    f.tree.removeItem(2); // The one before
+    CHECK_EQ(f.selected(), std::string("Music"));
+    f.tree.clearItems();
+    CHECK(f.tree.selectedItem() == nullptr);
+    CHECK_EQ(f.tree.rowCount(), 0);
+    CHECK(f.tree.removeItem(0) == nullptr);
+    CHECK_EQ(f.selections, 0); // No callbacks
+
+    // Put back elsewhere
+    TreeViewItem& back = f.tree.insertItem(5, std::move(letters)); // Clamped
+    CHECK(back.treeView() == &f.tree);
+    CHECK(back.item(0)->treeView() == &f.tree);
+    f.tree.insertItem(0, std::make_unique<TreeViewItem>("First"));
+    CHECK_EQ(f.rows(), std::string("First,Letters"));
+    CHECK_EQ(f.tree.indexOf(back), 1);
+}
+
+// --- In windows ---
+
+namespace {
+
+constexpr const char* kScrollingTree = R"(
+    <Window title="Tree" width="300" height="200" chrome="system">
+        <ScrollViewer id="sv">
+            <TreeView id="tree">
+                <TreeViewItem id="i0" text="Item 0" />
+                <TreeViewItem id="i1" text="Item 1" />
+                <TreeViewItem id="i2" text="Item 2" />
+                <TreeViewItem id="i3" text="Item 3" />
+                <TreeViewItem id="i4" text="Item 4" />
+                <TreeViewItem id="i5" text="Item 5" />
+                <TreeViewItem id="i6" text="Item 6" />
+                <TreeViewItem id="folder" text="Folder">
+                    <TreeViewItem id="f0" text="File 0" />
+                    <TreeViewItem id="f1" text="File 1" />
+                    <TreeViewItem id="f2" text="File 2">
+                        <ContextMenu><MenuItem header="Open" /></ContextMenu>
+                    </TreeViewItem>
+                </TreeViewItem>
+                <ContextMenu><MenuItem header="Refresh" /></ContextMenu>
+            </TreeView>
+        </ScrollViewer>
+    </Window>)";
+
+} // namespace
+
+TEST_CASE(tree_view_keys_scroll_the_selected_row_into_view) {
+    AppFixture f;
+    Window& window          = f.app.createWindow(kScrollingTree);
+    auto& sv                = *window.getById<velo::ScrollViewer>("sv");
+    auto& tree              = *window.getById<TreeView>("tree");
+    window.setFocus(&tree);
+    tap(window, SDLK_END); // Folder, row 7: 224..256 in a 200 px viewport
+    f.app.processEvents();
+    CHECK(tree.selectedItem() == window.getById<TreeViewItem>("folder"));
+    CHECK_EQ(sv.offset().y, 8 * kRow - 200);
+
+    // Expanding makes room below; Down then scrolls to the new row after the layout
+    tap(window, SDLK_RIGHT);
+    tap(window, SDLK_DOWN);
+    f.app.processEvents();
+    CHECK(tree.selectedItem() == window.getById<TreeViewItem>("f0"));
+    CHECK_EQ(sv.offset().y, 9 * kRow - 200);
+
+    tap(window, SDLK_HOME);
+    f.app.processEvents();
+    CHECK_EQ(sv.offset().y, 0);
+
+    // From code, an item under a collapsed one: expanded, then scrolled to once laid out
+    window.getById<TreeViewItem>("folder")->setExpanded(false);
+    tree.setSelectedItem(window.getById<TreeViewItem>("f2"));
+    window.updateLayout();
+    CHECK_EQ(sv.offset().y, 11 * kRow - 200);
+}
+
+TEST_CASE(tree_view_page_keys_move_by_the_rows_in_view) {
+    AppFixture f;
+    Window& window = f.app.createWindow(kScrollingTree);
+    auto& tree     = *window.getById<TreeView>("tree");
+    window.setFocus(&tree);
+    tap(window, SDLK_HOME);
+    tap(window, SDLK_PAGEDOWN); // 200 px show 6 rows: 5 down
+    f.app.processEvents();
+    CHECK(tree.selectedItem() == window.getById<TreeViewItem>("i5"));
+}
+
+TEST_CASE(tree_view_tab_scrolls_to_the_selected_row_not_the_top) {
+    AppFixture f;
+    Window& window = f.app.createWindow(R"(
+        <Window title="Tree" width="300" height="200" chrome="system">
+            <StackPanel padding="0" spacing="0">
+                <Button id="before" text="Before" height="40" />
+                <ScrollViewer id="sv" height="120">
+                    <TreeView id="tree">
+                        <TreeViewItem text="Item 0" />
+                        <TreeViewItem text="Item 1" />
+                        <TreeViewItem text="Item 2" />
+                        <TreeViewItem text="Item 3" />
+                        <TreeViewItem id="last" text="Item 4" selected="true" />
+                    </TreeView>
+                </ScrollViewer>
+            </StackPanel>
+        </Window>)");
+    auto& sv = *window.getById<velo::ScrollViewer>("sv");
+    f.app.processEvents();
+    CHECK_EQ(sv.offset().y, 5 * kRow - 120); // Selected in markup: scrolled to on the first layout
+    sv.scrollTo(0, 0);
+    window.setFocus(window.getById<velo::Widget>("before"));
+    tap(window, SDLK_TAB);
+    f.app.processEvents();
+    CHECK(window.focusedWidget() == window.getById<velo::Widget>("tree"));
+    CHECK_EQ(sv.offset().y, 5 * kRow - 120);
+}
+
+TEST_CASE(tree_view_context_menus_of_items) {
+    AppFixture f;
+    Window& window = f.app.createWindow(kScrollingTree);
+    auto& tree     = *window.getById<TreeView>("tree");
+    auto* f2       = window.getById<TreeViewItem>("f2");
+    tree.setSelectedItem(f2);
+    window.setFocus(&tree);
+    tap(window, SDLK_F10, SDL_KMOD_LSHIFT); // The selected item's own menu
+    f.app.processEvents();
+    CHECK(f2->contextMenu()->isOpen());
+    CHECK(f2->contextMenu()->target() == f2);
+    tap(window, SDLK_ESCAPE);
+    f.app.processEvents();
+
+    // An item without one: the tree view's, for that item
+    auto* f1 = window.getById<TreeViewItem>("f1");
+    tree.setSelectedItem(f1);
+    tap(window, SDLK_F10, SDL_KMOD_LSHIFT);
+    f.app.processEvents();
+    CHECK(tree.contextMenu()->isOpen());
+    CHECK(tree.contextMenu()->target() == f1);
+    tap(window, SDLK_ESCAPE);
+    f.app.processEvents();
+
+    // Right-clicking a row: its menu, without selecting it
+    const SDL_Rect row = tree.rowRect(*f2);
+    rightClick(window, row.x + 40, row.y + row.h / 2);
+    f.app.processEvents();
+    CHECK(f2->contextMenu()->isOpen());
+    CHECK(tree.selectedItem() == f1);
+    tap(window, SDLK_ESCAPE);
+    f.app.processEvents();
+
+    // Collapsing the folder closes a menu open for an item in it
+    rightClick(window, row.x + 40, row.y + row.h / 2);
+    f.app.processEvents();
+    CHECK(f2->contextMenu()->isOpen());
+    window.getById<TreeViewItem>("folder")->setExpanded(false);
+    f.app.processEvents();
+    CHECK(!f2->contextMenu()->isOpen());
+}
+
+TEST_CASE(tree_view_clicks_in_a_window) {
+    AppFixture f;
+    Window& window = f.app.createWindow(kScrollingTree);
+    auto& tree     = *window.getById<TreeView>("tree");
+    f.app.processEvents();
+    const SDL_Rect row = tree.rowRect(*window.getById<TreeViewItem>("i2"));
+    click(window, row.x + 80, row.y + row.h / 2);
+    f.app.processEvents();
+    CHECK(window.focusedWidget() == &tree); // Items don't take the focus; the tree view does
+    CHECK(tree.selectedItem() == window.getById<TreeViewItem>("i2"));
+
+    // Removing the selected item while the window shows it
+    window.getById<TreeView>("tree")->removeItem(2);
+    f.app.processEvents();
+    CHECK(tree.selectedItem() == window.getById<TreeViewItem>("i3"));
+    CHECK(window.getById<TreeViewItem>("i2") == nullptr);
+}

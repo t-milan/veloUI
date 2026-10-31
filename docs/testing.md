@@ -57,6 +57,11 @@ ctest --test-dir build --output-on-failure
     inside a page and nested tab controls, the focus leaving hidden pages,
     dragging tabs, renaming them, close buttons, `onTabCloseRequested`,
     `removeTab()` and `closeTab()`
+  - tree views: markup and its errors, the shown rows and their layout,
+    expanding and collapsing from code and by the user, selection, keys,
+    mouse, items loaded on expanding, removing items; in windows scrolling
+    the selected row into view (also after expanding, and on Tab), page
+    keys, item context menus, clicks
   - themes: the presets, theme colors from markup, switching themes
   - text styles: Segoe UI Variable's variants, Segoe UI's semibold file and
     SDL_ttf's bold (each skipped where the font isn't installed), fonts kept

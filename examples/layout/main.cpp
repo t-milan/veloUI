@@ -8,6 +8,7 @@
 // box, check box and radio buttons (View > Options...). Tooltips explain the
 // buttons and tabs; right-clicking a tab offers to rename or move it, the system
 // summary to copy it, and the note's text box has its standard Cut/Copy/Paste menu.
+// The Devices tab holds a tree view whose USB devices load when first expanded.
 #include <velo/Application.h>
 #include <velo/ComboBox.h>
 #include <velo/Grid.h>
@@ -16,6 +17,7 @@
 #include <velo/TabControl.h>
 #include <velo/TextBox.h>
 #include <velo/ToggleButton.h>
+#include <velo/TreeView.h>
 #include <velo/Widgets.h>
 
 #include <SDL3/SDL_main.h> // Entry point: WinMain on Windows
@@ -82,6 +84,28 @@ int main(int argc, char* argv[]) try {
                             <Label text="Double-click a tab to rename it, or right-click it." color="secondary" />
                             <TextBox placeholder="Type a note" tooltip="Right-click for Cut, Copy and Paste" />
                         </StackPanel>
+                    </TabItem>
+                    <TabItem header="Devices" tooltip="The devices of this PC, as a tree">
+                        <ScrollViewer margin="0,12,0,0">
+                            <TreeView id="treeDevices">
+                                <TreeViewItem text="Computer" expanded="true">
+                                    <TreeViewItem text="Display adapters" expanded="true">
+                                        <TreeViewItem text="GeForce 9600 GT" tooltip="Driver 340.52" />
+                                    </TreeViewItem>
+                                    <TreeViewItem text="Disk drives">
+                                        <TreeViewItem text="250 GB SATA" />
+                                    </TreeViewItem>
+                                    <TreeViewItem text="Network adapters">
+                                        <TreeViewItem text="Gigabit Ethernet" />
+                                    </TreeViewItem>
+                                    <TreeViewItem text="Sound devices">
+                                        <TreeViewItem text="Realtek HD Audio" />
+                                    </TreeViewItem>
+                                    <TreeViewItem id="usbDevices" text="USB devices" hasunrealizedchildren="true"
+                                                  tooltip="Looked for when expanded" />
+                                </TreeViewItem>
+                            </TreeView>
+                        </ScrollViewer>
                     </TabItem>
                     <TabItem header="About">
                         <ScrollViewer margin="0,12,0,0">
@@ -163,6 +187,18 @@ int main(int argc, char* argv[]) try {
         moveRight->onClick = [move]() { move(1); };
         tab->setContextMenu(std::move(menu));
     }
+
+    // The device tree reports the selection and double-clicks (or Enter) on the
+    // status line, and finds the USB devices when they are first expanded
+    auto* devices               = window.getById<velo::TreeView>("treeDevices");
+    devices->onSelectionChanged = [&, devices]() { status->setText("Selected " + devices->selectedItem()->text()); };
+    devices->onItemInvoked      = [&](velo::TreeViewItem& item) { status->setText("Opened " + item.text()); };
+    devices->onExpanding        = [](velo::TreeViewItem& item) {
+        if (item.id != "usbDevices" || item.itemCount() > 0) return;
+        item.addItem("USB keyboard");
+        item.addItem("USB optical mouse");
+        item.addItem("USB flash drive");
+    };
 
     // The system summary's context menu copies it, a line per row of its grid
     window.getById<velo::MenuItem>("mnuCopySummary")->onClick = [&]() {

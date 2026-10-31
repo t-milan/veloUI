@@ -132,4 +132,9 @@ private:
     bool contentPressed_ = false;      // A press began in the viewport: the content gets the mouse until release
 };
 
+// Scrolls the scroll viewers around widget, innermost first, as little as
+// possible to show rect (window coordinates); each outer one shows the part
+// an inner one shows. Returns true if any of them scrolled.
+bool scrollIntoView(Widget& widget, SDL_Rect rect);
+
 } // namespace velo

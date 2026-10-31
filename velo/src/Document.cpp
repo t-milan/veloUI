@@ -9,6 +9,7 @@
 #include "velo/TabControl.h"
 #include "velo/TextBox.h"
 #include "velo/ToggleButton.h"
+#include "velo/TreeView.h"
 #include "velo/Widgets.h"
 
 #include <algorithm>
@@ -348,7 +349,6 @@ UIDocument UIFactory::loadFromMarkup(std::string_view markup) {
             if (doc.root) {
                 fail(child, "a <Window> can have only one content element; put them in a panel such as <StackPanel>");
             }
-            if (child.tag == "TabItem") fail(child, "<TabItem> must be inside a <TabControl>");
             doc.root = buildWidget(child, doc);
         }
     }
@@ -507,18 +507,35 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
         for (const auto& child : node.children) {
             if (isContextMenu(child)) continue;
             if (child.tag != "TabItem") fail(child, "<TabControl> can contain only <TabItem>s, found " + element(child));
-            tabs->addChild(buildWidget(child, doc));
+            tabs->addChild(buildTabItem(child, doc));
         }
         tabs->setSelectedIndex(attrs.number("selectedindex", 0, 0, std::max(tabs->tabCount() - 1, 0)));
         applyCommonAttributes(*tabs, node);
         registerId(*tabs, node, doc);
         addContextMenu(*tabs, node, doc);
         return tabs;
+    } else if (node.tag == "TreeView") {
+        // Its children are its top-level items
+        checkAttributes(node, {"monochromeicons"});
+        auto tree = std::make_unique<TreeView>();
+        tree->setMonochromeIcons(attrs.flag("monochromeicons", false));
+        TreeViewItem* selected = nullptr;
+        for (const auto& child : node.children) {
+            if (isContextMenu(child)) continue;
+            if (child.tag != "TreeViewItem") {
+                fail(child, "<TreeView> can contain only <TreeViewItem>s, found " + element(child));
+            }
+            tree->addItem(buildTreeItem(child, doc, selected));
+        }
+        tree->setSelectedItem(selected);
+        applyCommonAttributes(*tree, node);
+        registerId(*tree, node, doc);
+        addContextMenu(*tree, node, doc);
+        return tree;
     } else if (node.tag == "TabItem") {
-        checkAttributes(node, {"header", "closable"});
-        auto tab = std::make_unique<TabItem>(attrs.text("header"));
-        tab->setClosable(attrs.flag("closable", true));
-        widget = std::move(tab);
+        fail(node, "<TabItem> must be inside a <TabControl>");
+    } else if (node.tag == "TreeViewItem") {
+        fail(node, "<TreeViewItem> must be inside a <TreeView>");
     } else if (node.tag == "Item") {
         fail(node, "<Item> must be inside a <ComboBox>");
     } else if (node.tag == "MenuItem" || node.tag == "Separator") {
@@ -535,12 +552,56 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
     registerId(*widget, node, doc);
     addContextMenu(*widget, node, doc);
 
+    addContent(*widget, node, doc);
+    return widget;
+}
+
+void UIFactory::addContent(Widget& widget, const MarkupNode& node, UIDocument& doc) {
     for (const auto& childNode : node.children) {
         if (isContextMenu(childNode)) continue;
-        if (childNode.tag == "TabItem") fail(childNode, "<TabItem> must be inside a <TabControl>");
-        widget->addChild(buildWidget(childNode, doc));
+        widget.addChild(buildWidget(childNode, doc));
     }
-    return widget;
+}
+
+std::unique_ptr<Widget> UIFactory::buildTabItem(const MarkupNode& node, UIDocument& doc) {
+    checkAttributes(node, {"header", "closable"});
+    const Attributes attrs(node);
+    auto tab = std::make_unique<TabItem>(attrs.text("header"));
+    tab->setClosable(attrs.flag("closable", true));
+    applyCommonAttributes(*tab, node);
+    registerId(*tab, node, doc);
+    addContextMenu(*tab, node, doc);
+    addContent(*tab, node, doc);
+    return tab;
+}
+
+std::unique_ptr<TreeViewItem> UIFactory::buildTreeItem(const MarkupNode& node, UIDocument& doc,
+                                                       TreeViewItem*& selected) {
+    // Only the common attributes that make sense for a row
+    checkAttributes(node, {"id", "enabled", "tooltip", "text", "icon", "expanded", "selected", "hasunrealizedchildren"},
+                    false);
+    const Attributes attrs(node);
+    auto item = std::make_unique<TreeViewItem>(attrs.text("text"));
+    item->setEnabled(attrs.flag("enabled", true));
+    item->setToolTip(attrs.text("tooltip"));
+    const std::string icon = attrs.text("icon");
+    if (!icon.empty()) item->setIcon(iconAt(node, icon));
+    item->setExpanded(attrs.flag("expanded", false));
+    item->setHasUnrealizedChildren(attrs.flag("hasunrealizedchildren", false));
+    if (attrs.flag("selected", false)) {
+        if (selected) fail(node, "only one <TreeViewItem> of a <TreeView> can be selected");
+        selected = item.get();
+    }
+    registerId(*item, node, doc);
+    addContextMenu(*item, node, doc);
+    for (const auto& child : node.children) {
+        if (isContextMenu(child)) continue;
+        if (child.tag != "TreeViewItem") {
+            fail(child, "<TreeViewItem> can contain only <TreeViewItem>s, found " + element(child));
+        }
+        item->addItem(buildTreeItem(child, doc, selected));
+    }
+    return item;
 }
 
 std::unique_ptr<MenuBar> UIFactory::buildMenu(const MarkupNode& node, UIDocument& doc) {

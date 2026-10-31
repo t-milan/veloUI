@@ -130,8 +130,9 @@ enabled item for the key wins.
 Custom widgets can take part: `contextTargetAt(x, y)` names a part of the
 widget that is a widget of its own (a tab control returns the `TabItem` of the
 tab at x, y), `contextCoversChildren()` returning false keeps the widget's
-menu and tooltip off its children (a `TabItem`'s page), `contextAnchor()` is
-where the keyboard opens the menu (a tab control's selected tab), and
+menu and tooltip off its children (a `TabItem`'s page, a `TreeViewItem`'s
+items), `contextAnchor()` is where the keyboard opens the menu (a tab
+control's selected tab, a tree view's selected row), and
 `takesFocusOnRightClick()` makes a right-click focus the widget, as a text box
 does. A widget can offer a menu without one being set by overriding
 `standardContextMenu()`.

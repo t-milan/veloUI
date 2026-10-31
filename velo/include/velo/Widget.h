@@ -84,6 +84,7 @@ enum class Glyph {
     CheckMark,   // Check box mark
     ChevronDown, // Combo box arrow
     Cross,       // Close button, corner to corner
+    ChevronRight, // Tree view's collapsed item
 };
 void drawGlyph(SDL_Renderer* renderer, Glyph glyph, const SDL_Rect& rect, SDL_Color color);
 
@@ -357,6 +358,10 @@ public:
     // has focus, in window coordinates: the menu opens below it. The bounds,
     // or a tab control's selected tab.
     virtual SDL_Rect contextAnchor() const { return bounds; }
+
+    // The part of the widget that the window scrolls into view when the widget
+    // gets the focus: the bounds, or a tree view's selected row
+    virtual SDL_Rect focusRect() const { return bounds; }
 
     // Whether a right-click focuses the widget first, as a left click does (a
     // text box: its menu's commands act on its selection)

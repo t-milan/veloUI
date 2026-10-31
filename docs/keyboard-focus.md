@@ -1,8 +1,8 @@
 # Keyboard focus
 
 Each window has at most one focused widget, which gets key presses first.
-Buttons, text boxes, check boxes, radio buttons and combo boxes take focus;
-labels and panels don't.
+Buttons, text boxes, check boxes, radio buttons, combo boxes, tab controls
+and tree views take focus; labels and panels don't.
 
 - **Tab** and **Shift+Tab** move through the tab stops in markup order (not
   by position on screen), wrapping around. `tabstop="false"` leaves a widget
@@ -62,6 +62,9 @@ widget of its own outside the tree, as the tab control does with its rename
 box, gives it the focus state with `setFocusOf()`. A container that hides some
 of its children, as a tab control hides its other pages, returns false from
 `showsChild()` for them, and the window then moves the focus off them.
+`focusRect()` is the part of the widget that getting the focus scrolls into
+view, the bounds by default; a tree view returns its selected row, so tabbing
+into a long tree doesn't scroll to its top.
 
 A focused widget can also show a popup, as the combo box does with its list:
 `popup()` returns its rect while it is open, and `renderPopup()` draws it.

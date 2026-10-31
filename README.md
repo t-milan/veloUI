@@ -76,6 +76,10 @@ without a window.
   with close buttons, with a strip that can hide while there is only one
   tab; see
   [Tabs](docs/tabs.md).
+- **Tree views.** A collapsible `TreeView` of items with icons, expanded and
+  collapsed with the mouse or the keys of Windows' tree view, items that load
+  their children when first expanded, and per-item tooltips and context
+  menus; only the rows in view are drawn. See [Tree views](docs/tree-view.md).
 
 ## Project layout
 
@@ -88,7 +92,7 @@ examples/
   diagnostics/             demo app: Model, IView, View, Presenter + Presenter tests
   layout/                  layout showcase: Grid, horizontal StackPanel, alignment, margins, tabs
                            that can be dragged and renamed, a scrolling summary (make the window
-                           smaller), wrapped text on the About tab, menu bar, message boxes, focus,
+                           smaller), a device tree view, wrapped text on the About tab, menu bar, message boxes, focus,
                            tooltips, context menus on the tabs and the summary,
                            a rename dialog with a text box
                            (File > Rename Window..., F2) whose Rename button is disabled while
@@ -251,7 +255,8 @@ The [docs](docs/README.md) cover each part of the library in depth:
 - Widgets: [Disabled widgets](docs/disabled-widgets.md),
   [Tooltips](docs/tooltips.md), [Text styles](docs/text-styles.md), [Text boxes](docs/text-boxes.md),
   [Check boxes, radio buttons and combo boxes](docs/choices.md),
-  [Tabs](docs/tabs.md) and [Icon buttons, images and sliders](docs/toolbars.md)
+  [Tabs](docs/tabs.md), [Tree views](docs/tree-view.md) and
+  [Icon buttons, images and sliders](docs/toolbars.md)
 - [Themes](docs/themes.md), [High DPI](docs/high-dpi.md) and
   [Window chrome](docs/window-chrome.md)
 - [Benchmarks](docs/benchmarks.md) and [Testing](docs/testing.md)
@@ -259,8 +264,8 @@ The [docs](docs/README.md) cover each part of the library in depth:
 ## Current limitations
 
 - Widgets: `StackPanel`, `Grid`, `ScrollViewer`, `Label`, `Button`, `TextBox`,
-  `CheckBox`, `RadioButton`, `ComboBox`, `TabControl`, `IconButton` and
-  `Slider`. Only labels wrap their text.
+  `CheckBox`, `RadioButton`, `ComboBox`, `TabControl`, `TreeView`,
+  `IconButton` and `Slider`. Only labels wrap their text.
 - One font family, with text sizes and weights limited to five label styles.
 - Only Windows has been tested: the build, custom chrome (on Windows 11) and
   high DPI.
