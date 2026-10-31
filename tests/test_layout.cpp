@@ -272,6 +272,45 @@ TEST_CASE(grid_spanning_child_grows_last_auto_track) {
     CHECK_EQ(str(doc.getById<Grid>("g")->columnSizes()), std::string("16,60"));
 }
 
+TEST_CASE(grid_star_rows_share_what_auto_rows_in_star_columns_leave) {
+    // Records the space it was last measured in
+    class Probe : public velo::Widget {
+    public:
+        SDL_Point space = {0, 0};
+
+    protected:
+        SDL_Point measureContent(const velo::LayoutContext&, SDL_Point available) override {
+            space = available;
+            return {10, 10};
+        }
+    };
+    auto add = [](UIDocument& doc, int row, int column) {
+        auto probe = std::make_unique<Probe>();
+        Probe* p   = probe.get();
+        p->setCell({row, column});
+        doc.root->addChild(std::move(probe));
+        return p;
+    };
+
+    // No columns: one star column, so the bottom bar is in a star track too
+    auto page    = load(R"(<Window><Grid rows="*,auto"><Button row="1" height="40" /></Grid></Window>)");
+    Probe* inner = add(page, 0, 0);
+    layout(page, 300, 200);
+    CHECK_EQ(inner->space.y, 160);
+    CHECK_EQ(inner->space.x, 300);
+
+    // An auto column's child in the star row is measured before the columns
+    // are shared out, and again once the bar in the star column has sized
+    // the auto row
+    auto both     = load(R"(<Window><Grid columns="auto,*" rows="*,auto"><Button row="1" column="1" height="40" /></Grid></Window>)");
+    Probe* side   = add(both, 0, 0);
+    Probe* corner = add(both, 0, 1);
+    layout(both, 300, 200);
+    CHECK_EQ(side->space.y, 160);
+    CHECK_EQ(corner->space.y, 160);
+    CHECK_EQ(corner->space.x, 290);
+}
+
 TEST_CASE(grid_clamps_out_of_range_cells) {
     auto doc = load(R"(
         <Window><Grid columns="50,50" rows="50,50">

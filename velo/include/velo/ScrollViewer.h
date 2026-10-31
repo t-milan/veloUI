@@ -79,7 +79,10 @@ public:
     bool bringIntoView(const SDL_Rect& rect);
 
     // A scroll key (arrows, PgUp/PgDn, Home/End). Returns true if it scrolled.
-    bool scrollByKey(const SDL_KeyboardEvent& key);
+    // The window calls it for the scroll viewers around the focus, innermost
+    // first, for keys the focused widget doesn't handle; override it to scroll
+    // differently or to leave some keys alone.
+    virtual bool scrollByKey(const SDL_KeyboardEvent& key);
 
     // True if the content can move that way (dx right, dy down) from where it is
     bool canScroll(float dx, float dy) const;

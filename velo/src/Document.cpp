@@ -18,7 +18,6 @@
 #include <cmath>
 #include <initializer_list>
 #include <iterator>
-#include <map>
 #include <optional>
 #include <string_view>
 #include <utility>
@@ -237,23 +236,10 @@ ScrollViewer::ScrollBar scrollBar(const Attributes& attrs, const char* name, Scr
                          "'auto', 'visible', 'hidden' or 'disabled'");
 }
 
-// The image at path, loaded once while widgets use it. A relative path is
-// looked for in the current directory, then in the program's.
-std::shared_ptr<Image> loadIcon(const MarkupNode& node, const std::string& path) {
-    static std::map<std::string, std::weak_ptr<Image>> loaded;
-    std::string found = path;
-    const bool relative = !path.empty() && path[0] != '/' && path[0] != '\\' && path.find(':') == std::string::npos;
-    if (relative && !SDL_GetPathInfo(path.c_str(), nullptr)) {
-        if (const char* base = SDL_GetBasePath()) {
-            const std::string beside = base + path;
-            if (SDL_GetPathInfo(beside.c_str(), nullptr)) found = beside;
-        }
-    }
-    if (auto image = loaded[found].lock()) return image;
+// The icon at path, see velo::loadIcon()
+std::shared_ptr<Image> iconAt(const MarkupNode& node, const std::string& path) {
     try {
-        auto image    = Image::load(found);
-        loaded[found] = image;
-        return image;
+        return loadIcon(path);
     } catch (const ImageError& e) {
         fail(node, "invalid icon=\"" + path + "\" on " + element(node) + ": " + e.what());
     }
@@ -433,7 +419,7 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
         checkAttributes(node, {"icon", "iconsize", "monochrome", "checkable", "checked", "group"});
         checkNoContent(node);
         const std::string path = attrs.text("icon");
-        auto button = std::make_unique<IconButton>(path.empty() ? nullptr : loadIcon(node, path));
+        auto button = std::make_unique<IconButton>(path.empty() ? nullptr : iconAt(node, path));
         button->setIconSize(attrs.number("iconsize", IconButton::kIconSize, 1));
         button->setMonochrome(attrs.flag("monochrome", false));
         button->checkable = attrs.flag("checkable", false);

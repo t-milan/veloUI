@@ -87,4 +87,9 @@ private:
     mutable std::vector<CachedTexture> textures_;
 };
 
+// The image at path, found and shared as markup's icon="..." is: a relative
+// path is looked for in the current directory, then in the program's, and a
+// file is loaded once while widgets use it. Throws ImageError.
+std::shared_ptr<Image> loadIcon(const std::string& path);
+
 } // namespace velo

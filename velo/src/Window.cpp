@@ -699,13 +699,13 @@ void Window::dispatchKey(const SDL_Event& event) {
 }
 
 bool Window::scrollByKey(const SDL_KeyboardEvent& key) {
-    // The scroll viewers around the focused widget, innermost first; with nothing
-    // focused, the first one in the window
+    // The focused widget if it is a scroll viewer, then the ones around it,
+    // innermost first; with nothing focused, the first one in the window
     if (!focus_) {
         ScrollViewer* viewer = doc_.root ? firstScrollViewer(*doc_.root) : nullptr;
         return viewer && viewer->scrollByKey(key);
     }
-    for (Widget* widget = focus_->parent(); widget; widget = widget->parent()) {
+    for (Widget* widget = focus_; widget; widget = widget->parent()) {
         auto* viewer = dynamic_cast<ScrollViewer*>(widget);
         if (viewer && viewer->scrollByKey(key)) return true;
     }

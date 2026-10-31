@@ -129,11 +129,15 @@ std::vector<int> finalSizes(const std::vector<GridLength>& tracks, const std::ve
     return sizes;
 }
 
-bool spansStar(const std::vector<GridLength>& tracks, Span span) {
+bool spansUnit(const std::vector<GridLength>& tracks, Span span, GridLength::Unit unit) {
     for (int i = span.start; i < span.start + span.count; ++i) {
-        if (tracks[i].unit == GridLength::Unit::Star) return true;
+        if (tracks[i].unit == unit) return true;
     }
     return false;
+}
+
+bool spansStar(const std::vector<GridLength>& tracks, Span span) {
+    return spansUnit(tracks, span, GridLength::Unit::Star);
 }
 
 bool hasStar(const std::vector<GridLength>& tracks) { return spansStar(tracks, {0, static_cast<int>(tracks.size())}); }
@@ -214,51 +218,87 @@ SDL_Point Grid::measureContent(const LayoutContext& ctx, SDL_Point available) {
     const int tracksH   = shrink(available.y, pad * 2 + gaps(rowCount, rowGap));
     const bool limitedW = tracksW != kUnbounded, limitedH = tracksH != kUnbounded;
 
-    // Children outside star tracks first. A child in a star track gets the
-    // track's share of the space, known once the others have sized the auto
-    // tracks; with no limit on that axis, it may be as long as it likes.
+    // A child in a star track gets the track's share of the space, known once
+    // the children in the other tracks have sized them; with no limit on that
+    // axis, it may be as long as it likes. The children are measured in groups
+    // by whether they're in a star column and a star row, in WPF's order:
+    // those in neither, then those in only a star column at the columns'
+    // shares, then those in a star row at the rows' shares. Children in only a
+    // star row (auto or fixed columns) size columns too, so they go before the
+    // star columns are shared out, at the rows' shares; if a child in only a
+    // star column sizes an auto row, that isn't known yet, so they're measured
+    // at an unbounded height first and again once the rows are shared out.
     const bool starColumns = limitedW && hasStar(columnTracks), starRows = limitedH && hasStar(rowTracks);
     const std::vector<int> fixedWidths  = fixedLengths(columnTracks, scale());
     const std::vector<int> fixedHeights = fixedLengths(rowTracks, scale());
-    auto spansOf = [&](const Widget& child) {
-        return std::make_pair(clampSpan(child.cell().row, child.cell().rowSpan, rowCount),
-                              clampSpan(child.cell().column, child.cell().columnSpan, columnCount));
+    enum Group { Neither, StarRow, StarColumn, Both };
+    struct Placed {
+        Span rows, columns;
+        Group group;
+        bool measured  = false;
+        SDL_Point size = {0, 0};
     };
-    std::vector<AxisItem> rowItems, columnItems;
-    rowItems.reserve(children.size());
-    columnItems.reserve(children.size());
-    std::vector<size_t> inStars; // Children that wait for the star tracks' share
-    for (size_t i = 0; i < children.size(); ++i) {
-        const auto [rows, columns] = spansOf(*children[i]);
-        if ((starColumns && spansStar(columnTracks, columns)) || (starRows && spansStar(rowTracks, rows))) {
-            inStars.push_back(i);
-            continue;
-        }
-        const SDL_Point space = {spanLength(fixedWidths, columns, columnGap), spanLength(fixedHeights, rows, rowGap)};
-        const SDL_Point size  = children[i]->measure(ctx, space);
-        rowItems.push_back({rows, size.y});
-        columnItems.push_back({columns, size.x});
+    std::vector<Placed> placed;
+    placed.reserve(children.size());
+    int inGroup[4]    = {};
+    bool autoRowsWait = false; // A child in only a star column sizes an auto row
+    for (const auto& child : children) {
+        const Span rows         = clampSpan(child->cell().row, child->cell().rowSpan, rowCount);
+        const Span columns      = clampSpan(child->cell().column, child->cell().columnSpan, columnCount);
+        const bool inStarColumn = starColumns && spansStar(columnTracks, columns);
+        const bool inStarRow    = starRows && spansStar(rowTracks, rows);
+        const Group group       = inStarColumn ? (inStarRow ? Both : StarColumn) : (inStarRow ? StarRow : Neither);
+        placed.push_back({rows, columns, group});
+        ++inGroup[group];
+        if (group == StarColumn && spansUnit(rowTracks, rows, GridLength::Unit::Auto)) autoRowsWait = true;
     }
-    if (!inStars.empty()) {
-        const std::vector<int> widths =
-            starColumns ? finalSizes(columnTracks, naturalSizes(columnTracks, columnItems, columnGap, scale()), tracksW)
-                        : fixedWidths;
-        const std::vector<int> heights =
-            starRows ? finalSizes(rowTracks, naturalSizes(rowTracks, rowItems, rowGap, scale()), tracksH)
-                     : fixedHeights;
-        for (size_t i : inStars) {
-            const auto [rows, columns] = spansOf(*children[i]);
-            const bool inStarColumn    = starColumns && spansStar(columnTracks, columns);
-            const bool inStarRow       = starRows && spansStar(rowTracks, rows);
-            const SDL_Point space      = {spanLength(inStarColumn ? widths : fixedWidths, columns, columnGap),
-                                          spanLength(inStarRow ? heights : fixedHeights, rows, rowGap)};
-            const SDL_Point size = children[i]->measure(ctx, space);
-            rowItems.push_back({rows, size.y});
-            columnItems.push_back({columns, size.x});
+    auto measureGroup = [&](Group group, const std::vector<int>& widths, const std::vector<int>& heights) {
+        for (size_t i = 0; inGroup[group] > 0 && i < placed.size(); ++i) {
+            Placed& p = placed[i];
+            if (p.group != group) continue;
+            p.size     = children[i]->measure(ctx, {spanLength(widths, p.columns, columnGap),
+                                                    spanLength(heights, p.rows, rowGap)});
+            p.measured = true;
         }
+    };
+    // Track sizes the children measured so far need
+    std::vector<AxisItem> items;
+    items.reserve(placed.size());
+    auto natural = [&](bool rows) {
+        items.clear();
+        for (const Placed& p : placed) {
+            if (p.measured) items.push_back(rows ? AxisItem{p.rows, p.size.y} : AxisItem{p.columns, p.size.x});
+        }
+        return rows ? naturalSizes(rowTracks, items, rowGap, scale())
+                    : naturalSizes(columnTracks, items, columnGap, scale());
+    };
+    std::vector<int> sharedWidths, sharedHeights;
+    auto shareRows = [&]() -> const std::vector<int>& {
+        if (starRows) sharedHeights = finalSizes(rowTracks, natural(true), tracksH);
+        return starRows ? sharedHeights : fixedHeights;
+    };
+    auto shareColumns = [&]() -> const std::vector<int>& {
+        if (starColumns) sharedWidths = finalSizes(columnTracks, natural(false), tracksW);
+        return starColumns ? sharedWidths : fixedWidths;
+    };
+
+    measureGroup(Neither, fixedWidths, fixedHeights);
+    const bool inStarColumns = inGroup[StarColumn] + inGroup[Both] > 0;
+    const std::vector<int>* widths = &fixedWidths;
+    if (!autoRowsWait || inGroup[StarRow] == 0) {
+        if (inGroup[StarRow] > 0) measureGroup(StarRow, fixedWidths, shareRows());
+        if (inStarColumns) widths = &shareColumns();
+        measureGroup(StarColumn, *widths, fixedHeights);
+    } else {
+        measureGroup(StarRow, fixedWidths, fixedHeights);
+        widths = &shareColumns();
+        measureGroup(StarColumn, *widths, fixedHeights);
+        measureGroup(StarRow, fixedWidths, shareRows());
+        widths = &shareColumns();
     }
-    naturalRows_    = naturalSizes(rowTracks, rowItems, rowGap, scale());
-    naturalColumns_ = naturalSizes(columnTracks, columnItems, columnGap, scale());
+    if (inGroup[Both] > 0) measureGroup(Both, *widths, shareRows());
+    naturalRows_    = natural(true);
+    naturalColumns_ = natural(false);
 
     return {sum(naturalColumns_, 0, columnCount) + gaps(columnCount, columnGap) + pad * 2,
             sum(naturalRows_, 0, rowCount) + gaps(rowCount, rowGap) + pad * 2};

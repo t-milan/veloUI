@@ -29,6 +29,13 @@ vertically.
 A child spanning several tracks that doesn't fit grows the last `auto` track
 it covers. Cells outside the grid are clamped to the last row/column.
 
+A child in a `*` track is measured at that track's share, so what it gets
+depends on the other tracks. As in WPF, the columns are shared out first,
+then the children in `auto` and fixed rows are measured at those widths,
+even in a `*` column, and only then are the rows shared out. With
+`rows="*,auto"` and no columns, for example, the page in the `*` row is
+measured at the height the bottom bar leaves.
+
 Centering a row of buttons under a centered heading:
 
 ```xml

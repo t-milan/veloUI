@@ -23,8 +23,9 @@ auto* next = window.getById<velo::IconButton>("btnNext");
 next->onClick = [&] { view.nextPage(); };
 next->setEnabled(false);               // Fades the icon
 
-// From code: any image, shared by as many buttons as use it
-auto bold   = std::make_unique<velo::IconButton>(velo::Image::load("icons/bold.png"));
+// From code: any image, shared by as many buttons as use it. loadIcon()
+// finds and shares files as icon="..." does; Image::load() takes the path as is.
+auto bold   = std::make_unique<velo::IconButton>(velo::loadIcon("icons/bold.png"));
 bold->checkable = true;                // Stays checked until clicked again
 bold->setToolTip("Bold (Ctrl+B)");
 toolbar->addChild(std::move(bold));
@@ -62,6 +63,8 @@ In markup, `icon` takes a file path. A relative path is looked for in the
 current directory first, then in the program's directory, so icons copied
 next to the executable work wherever it is started from. A file used by
 several elements, or several windows, is loaded once while widgets use it.
+Code gets the same lookup and sharing with `velo::loadIcon(path)`, which
+throws `velo::ImageError` for an icon that doesn't load.
 An icon that doesn't load is a markup error:
 
 ```

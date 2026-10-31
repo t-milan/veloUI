@@ -48,7 +48,11 @@ towards the pointer.
   widget, menu shortcuts, Tab and the default and cancel buttons have passed
   on them, and before `Window::onKeyDown`. A focused text box keeps
   Left/Right and Home/End; a combo box keeps the arrows. With nothing
-  focused, the window's first scroll viewer gets them.
+  focused, the window's first scroll viewer gets them. A focused scroll
+  viewer gets them first. `ScrollViewer::scrollByKey()` is virtual: override
+  it to scroll by other steps, such as a page of a document, or return false
+  to leave a key alone. Menu shortcuts have already had the key by then, so
+  an override doesn't need to skip Ctrl.
 - **Focus**: moving the focus with the keyboard (Tab, arrows between radio
   buttons) or `Window::setFocus()` scrolls the focused widget into view, in
   every scroll viewer around it. Clicking a partly hidden widget focuses it

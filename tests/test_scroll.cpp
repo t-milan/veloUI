@@ -490,6 +490,44 @@ TEST_CASE(scroll_keys_the_focused_widget_uses_dont_scroll) {
     CHECK_EQ(viewer(window).offset().y, 152); // The 200 px viewport less a 48 px step
 }
 
+TEST_CASE(scroll_keys_go_to_an_overridden_scroll_by_key_even_when_focused) {
+    // A focusable page view that turns Home into a page down and leaves End alone
+    class PageView : public ScrollViewer {
+    public:
+        bool acceptsFocus() const override { return true; }
+        bool scrollByKey(const SDL_KeyboardEvent& key) override {
+            if (key.key == SDLK_HOME) return key.down && scrollBy(0, 100);
+            if (key.key == SDLK_END) return false;
+            return ScrollViewer::scrollByKey(key);
+        }
+    };
+    AppFixture f;
+    Window& window = f.app.createWindow(R"(
+        <Window title="Pages" width="300" height="200" chrome="system"><Grid id="root" /></Window>)");
+    auto view   = std::make_unique<PageView>();
+    PageView* v = view.get();
+    v->addChild(std::make_unique<Button>("Tall", 100, 1000));
+    window.getById<Widget>("root")->addChild(std::move(view));
+    window.updateLayout();
+    int keys = 0;
+    window.onKeyDown = [&keys](const SDL_KeyboardEvent&) {
+        ++keys;
+        return true;
+    };
+
+    window.setFocus(v);
+    tap(window, SDLK_DOWN);
+    f.app.processEvents();
+    CHECK_EQ(v->offset().y, 48);
+    tap(window, SDLK_HOME);
+    f.app.processEvents();
+    CHECK_EQ(v->offset().y, 148);
+    tap(window, SDLK_END); // Passed on
+    f.app.processEvents();
+    CHECK_EQ(v->offset().y, 148);
+    CHECK_EQ(keys, 1);
+}
+
 TEST_CASE(scroll_tab_brings_the_focus_into_view) {
     AppFixture f;
     Window& window = f.app.createWindow(kWindow);

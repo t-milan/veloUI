@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <map>
 
 namespace velo {
 
@@ -213,6 +214,22 @@ void Image::drawMask(SDL_Renderer* renderer, const SDL_Rect& rect, SDL_Color col
     SDL_FRect f;
     SDL_RectToFRect(&dst, &f);
     SDL_RenderTexture(renderer, tex, nullptr, &f);
+}
+
+std::shared_ptr<Image> loadIcon(const std::string& path) {
+    static std::map<std::string, std::weak_ptr<Image>> loaded;
+    std::string found   = path;
+    const bool relative = !path.empty() && path[0] != '/' && path[0] != '\\' && path.find(':') == std::string::npos;
+    if (relative && !SDL_GetPathInfo(path.c_str(), nullptr)) {
+        if (const char* base = SDL_GetBasePath()) {
+            const std::string beside = base + path;
+            if (SDL_GetPathInfo(beside.c_str(), nullptr)) found = beside;
+        }
+    }
+    if (auto image = loaded[found].lock()) return image;
+    auto image    = Image::load(found);
+    loaded[found] = image;
+    return image;
 }
 
 } // namespace velo
