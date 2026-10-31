@@ -31,10 +31,11 @@ one `Menu` (see [Menus](menus.md)), before or after the content.
 | `TabItem`    | `header`; contains the page's content                         |
 | `Menu`       | Menu bar; contains top-level `MenuItem`s                      |
 | `MenuItem`   | `header`, `shortcut`, `enabled` (`true`), `checkable` (`false`), `checked` (`false`) |
-| `Separator`  | Line between items of a dropdown                              |
+| `Separator`  | Line between items of a dropdown or context menu              |
+| `ContextMenu` | `id`; contains `MenuItem`s and `Separator`s. Goes inside any widget element, at most one each (see [Context menus](context-menus.md)) |
 
-Every widget element (all but `Window`, `Menu`, `MenuItem`, `Separator` and
-`Item`) also accepts:
+Every widget element (all but `Window`, `Menu`, `MenuItem`, `Separator`,
+`Item` and `ContextMenu`) also accepts:
 
 | Attribute            | Meaning                                                |
 | -------------------- | ------------------------------------------------------ |
@@ -48,6 +49,7 @@ Every widget element (all but `Window`, `Menu`, `MenuItem`, `Separator` and
 | `rowspan`, `columnspan` | Number of grid rows/columns to cover (default 1)    |
 | `tabstop`            | `false` leaves a focusable widget out of the Tab order |
 | `enabled`            | `false` disables the widget and everything inside it (see [Disabled widgets](disabled-widgets.md)) |
+| `tooltip`            | Text shown when the pointer rests on the widget (see [Tooltips](tooltips.md)) |
 
 `width` and `height` are the content size: with custom chrome the window is
 32 px taller to fit the title bar. `auto` sizes the window to its content,
@@ -83,7 +85,8 @@ Mistakes in markup are errors: `UIFactory::loadFromMarkup()`, and so
 markup (an unclosed or mismatched tag, an unquoted value), an unknown element
 or attribute, an attribute value that doesn't parse or is out of range, an
 element in the wrong place (a `TabItem` outside a `TabControl`, children of a
-`Button`) or an `id` used twice. Its `what()` gives the place, counting lines
+`Button` other than a `ContextMenu`, two `ContextMenu`s in one element) or an
+`id` used twice. Its `what()` gives the place, counting lines
 from the start of the markup string; errors about an element or its
 attributes point at the element's `<`:
 

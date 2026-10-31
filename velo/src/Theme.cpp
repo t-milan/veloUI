@@ -67,6 +67,10 @@ Theme Theme::dark() {
     t.menuBg           = rgb(0x2C2C2C);
     t.menuBorder       = rgb(0x404040);
     t.menuSeparator    = rgb(0x404040);
+
+    t.toolTipBg     = t.menuBg;
+    t.toolTipBorder = t.menuBorder;
+    t.toolTipText   = t.menuText;
     return t;
 }
 
@@ -123,6 +127,10 @@ Theme Theme::classic() {
     t.menuBg           = rgb(0x27272A);
     t.menuBorder       = rgb(0x3F3F46);
     t.menuSeparator    = rgb(0x3F3F46);
+
+    t.toolTipBg     = t.menuBg;
+    t.toolTipBorder = t.menuBorder;
+    t.toolTipText   = t.menuText;
     return t;
 }
 
@@ -178,6 +186,10 @@ Theme Theme::nord() {
     t.menuBg           = rgb(0x3B4252);
     t.menuBorder       = rgb(0x4C566A);
     t.menuSeparator    = rgb(0x4C566A);
+
+    t.toolTipBg     = t.menuBg;
+    t.toolTipBorder = t.menuBorder;
+    t.toolTipText   = t.menuText;
     return t;
 }
 

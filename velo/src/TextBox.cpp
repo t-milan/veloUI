@@ -1,5 +1,7 @@
 #include "velo/TextBox.h"
 
+#include "velo/Menu.h"
+
 #include <algorithm>
 #include <utility>
 
@@ -273,6 +275,44 @@ void TextBox::paste() {
     textEdited();
 }
 
+ContextMenu* TextBox::standardContextMenu() {
+    if (standardMenu_) return standardMenu_.get();
+    standardMenu_ = std::make_unique<ContextMenu>();
+    adopt(*standardMenu_);
+    ContextMenu& menu = *standardMenu_;
+
+    // Shortcuts as the keys of a focused box; each command repaints the box
+    auto add = [&](const char* header, const char* shortcut, std::function<void()> command) {
+        auto item = std::make_unique<MenuItem>(header);
+        item->setShortcut(shortcut);
+        item->onClick = [this, command = std::move(command)] {
+            command();
+            invalidate(false);
+        };
+        return menu.addItem(std::move(item));
+    };
+    MenuItem* undoItem = add("_Undo", "Ctrl+Z", [this] { undo(); });
+    menu.addItem(MenuItem::separator());
+    MenuItem* cutItem    = add("Cu_t", "Ctrl+X", [this] { cut(); });
+    MenuItem* copyItem   = add("_Copy", "Ctrl+C", [this] { copy(); });
+    MenuItem* pasteItem  = add("_Paste", "Ctrl+V", [this] { paste(); });
+    MenuItem* deleteItem = add("_Delete", "Del", [this] {
+        if (hasSelection()) deleteForward(false);
+    });
+    menu.addItem(MenuItem::separator());
+    MenuItem* selectAllItem = add("Select _All", "Ctrl+A", [this] { selectAll(); });
+
+    menu.onOpening = [=](Widget&) {
+        undoItem->setEnabled(!undo_.empty());
+        cutItem->setEnabled(hasSelection());
+        copyItem->setEnabled(hasSelection());
+        pasteItem->setEnabled(SDL_HasClipboardText());
+        deleteItem->setEnabled(hasSelection());
+        selectAllItem->setEnabled(selectionEnd() - selectionStart() < text_.size());
+    };
+    return standardMenu_.get();
+}
+
 void TextBox::restore(std::vector<Snapshot>& from, std::vector<Snapshot>& to) {
     if (from.empty()) return;
     to.push_back({text_, caret_, anchor_});
@@ -417,6 +457,12 @@ bool TextBox::handleEvent(const SDL_Event& e) {
     case SDL_EVENT_MOUSE_BUTTON_DOWN: {
         const int x = toPixel(e.button.x), y = toPixel(e.button.y);
         const bool inside = x >= bounds.x && x < bounds.x + bounds.w && y >= bounds.y && y < bounds.y + bounds.h;
+        if (e.button.button == SDL_BUTTON_RIGHT && inside) {
+            // For the context menu: outside the selection, the caret moves to the click
+            const size_t at = indexAt(x);
+            if (at < selectionStart() || at > selectionEnd() || !hasSelection()) moveCaret(at, false);
+            return true;
+        }
         if (e.button.button != SDL_BUTTON_LEFT || !inside) return false;
         // Fast clicks cycle: caret, word, everything, then the caret again
         const int click = (e.button.clicks - 1) % 3 + 1;

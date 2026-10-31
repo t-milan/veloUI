@@ -7,6 +7,7 @@ add_executable(velo_tests
     main.cpp
     test_application.cpp
     test_combobox.cpp
+    test_contextmenu.cpp
     test_document.cpp
     test_enabled.cpp
     test_focus.cpp
@@ -21,6 +22,7 @@ add_executable(velo_tests
     test_textstyles.cpp
     test_titlebar.cpp
     test_toggles.cpp
+    test_tooltip.cpp
     test_widgets.cpp
     test_wrap.cpp
 )

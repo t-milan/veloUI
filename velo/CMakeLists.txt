@@ -13,6 +13,7 @@ add_library(velo STATIC
     src/TextBox.cpp
     src/Theme.cpp
     src/TitleBar.cpp
+    src/ToolTip.cpp
     src/ToggleButton.cpp
     src/Widget.cpp
     src/Widgets.cpp

@@ -32,6 +32,11 @@ A `TextBox` edits one line of UTF-8 text and behaves like a native edit box:
   double-click selects a word and a triple-click everything; a fourth fast
   click places the caret again, and so on round. The pointer is
   an I-beam over the box.
+- **Context menu**: right-clicking (or Shift+F10 and the Menu key) opens
+  Undo, Cut, Copy, Paste, Delete and Select All, each enabled when it can act.
+  A right-click focuses the box and, outside the selection, places the caret
+  first. `setContextMenu()` replaces the menu; an empty one turns it off (see
+  [Context menus](context-menus.md)).
 - Text wider than the box scrolls to keep the caret in view.
 - The caret blinks every 530 ms (Windows' default) for 10 s after the last
   input, then stays on (as GTK does), so the event loop goes back to sleeping.

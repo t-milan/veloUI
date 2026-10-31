@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -26,6 +27,10 @@ namespace velo {
 // With the mouse, a click places the caret, Shift+click and dragging select,
 // a double-click selects a word and a triple-click everything; clicking on
 // goes round again from the caret.
+//
+// Its standard context menu has Undo, Cut, Copy, Paste, Delete and Select All,
+// enabled when they can act. A right-click focuses the box first and, outside
+// the selection, places the caret, so the commands act where it was clicked.
 //
 // Text wider than the box scrolls to keep the caret in view. The caret blinks
 // for kBlinkTimeoutMs after the last input and then stays on, so an idle window
@@ -73,6 +78,7 @@ public:
     bool caretVisible() const { return caretOn_; } // Blink phase; drawn only while focused
 
     bool acceptsFocus() const override { return true; }
+    bool takesFocusOnRightClick() const override { return true; }
     bool wantsTextInput() const override { return true; }
     bool handleEvent(const SDL_Event& e) override;
     bool handleKey(const SDL_KeyboardEvent& key) override;
@@ -86,6 +92,7 @@ protected:
     // kDefaultWidth wide; tall enough for a line of text, at least kMinHeight
     SDL_Point measureContent(const LayoutContext& ctx, SDL_Point available) override;
     void focusChanged(bool focused) override;
+    ContextMenu* standardContextMenu() override; // Made on first use
 
 private:
     static constexpr int kPaddingY = 6;
@@ -143,6 +150,7 @@ private:
 
     std::string placeholder_;
     bool captionFont_ = false;
+    std::unique_ptr<ContextMenu> standardMenu_;
     CachedText textCache_, placeholderCache_;
 };
 

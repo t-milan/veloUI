@@ -24,6 +24,10 @@ public:
     }
     const std::string& header() const { return header_; }
 
+    // Its tooltip and context menu belong to its tab: over the page, the tab control's apply
+    Widget* contextTargetAt(int, int) override { return parent() ? parent() : this; }
+    bool contextCoversChildren() const override { return false; }
+
 private:
     friend class TabControl;
 
@@ -74,6 +78,8 @@ private:
 // The tab control only takes focus from clicks on its tabs, not on the page.
 // A disabled TabItem's tab is greyed out, can't be pressed or renamed, and the
 // keys skip it; setSelectedIndex() still selects it, showing its disabled page.
+// A TabItem's tooltip and context menu show over its tab, not over its page;
+// Shift+F10 opens the selected tab's menu (or the tab control's) below it.
 //
 // Its children are its TabItems, in tab order: add them with addTab() or in
 // markup, not with addChild(). It is as large as its strip and its largest
@@ -166,6 +172,8 @@ public:
     bool showsChild(const Widget& child) const override { return &child == selectedTab(); }
     bool acceptsFocus() const override { return true; }
     bool takesFocusAt(int x, int y) const override { return usable(tabAt(x, y)); }
+    Widget* contextTargetAt(int x, int y) override; // The TabItem of the tab at x, y
+    SDL_Rect contextAnchor() const override;        // The selected tab, where it is visible
     bool handleEvent(const SDL_Event& e) override;
     bool handleKey(const SDL_KeyboardEvent& key) override;
     bool wantsTextInput() const override { return isRenaming(); }

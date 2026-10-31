@@ -73,6 +73,15 @@ public:
     void setScaleFactor(float factor);
     float scaleFactor() const { return scaleFactor_; }
 
+    // When tooltips show and go, in milliseconds (see Window)
+    struct ToolTipTimes {
+        Uint32 initialDelay = 500;   // The pointer has been over a widget this long
+        Uint32 reshowDelay  = 100;   // Instead, moving on from a widget whose tooltip was up
+        Uint32 duration     = 10000; // How long a tooltip stays up; 0 until the pointer leaves
+    };
+    void setToolTipTimes(const ToolTipTimes& times) { toolTipTimes_ = times; }
+    const ToolTipTimes& toolTipTimes() const { return toolTipTimes_; }
+
     // A system TTF font that exists on a stock install of the current platform
     static const char* defaultFontPath();
 
@@ -129,6 +138,7 @@ private:
     bool fontFailed_        = false; // The font can't be loaded: no text at any scale
     std::vector<Fonts> fonts_;
     float scaleFactor_      = 1.0f;
+    ToolTipTimes toolTipTimes_;
     std::vector<std::unique_ptr<Window>> windows_;
     bool quitting_ = false;
 };

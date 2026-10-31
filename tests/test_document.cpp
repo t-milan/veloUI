@@ -219,7 +219,7 @@ TEST_CASE(misplaced_elements_are_errors) {
              std::string("line 1, column 18: a <Window> can have only one content element; put them in a panel such as <StackPanel>"));
     CHECK_EQ(loadError("<Window><Menu /><Menu /></Window>"), std::string("line 1, column 17: a <Window> can have only one <Menu>"));
     CHECK_EQ(loadError("<Window><Button><Label /></Button></Window>"),
-             std::string("line 1, column 17: <Button> can't contain elements, found <Label>"));
+             std::string("line 1, column 17: <Button> can't contain elements other than a <ContextMenu>, found <Label>"));
     CHECK_EQ(loadError("<Window><TabItem /></Window>"), std::string("line 1, column 9: <TabItem> must be inside a <TabControl>"));
     CHECK_EQ(loadError("<Window><StackPanel><TabItem /></StackPanel></Window>"),
              std::string("line 1, column 21: <TabItem> must be inside a <TabControl>"));

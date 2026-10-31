@@ -69,6 +69,8 @@ public:
 
 private:
     friend class MenuBar;
+    friend class ContextMenu;
+    friend struct MenuDropdown; // Measures, places and draws dropdowns of items (Menu.cpp)
 
     bool selectable() const { return isEnabled() && !separator_; }
 
@@ -197,8 +199,6 @@ private:
     MenuItem* openMenu() const { return isOpen() ? menus_[openIndex_].get() : nullptr; }
     void placeDropdowns(); // Positions every dropdown and its items for the bar and area
 
-    void renderText(RenderContext& ctx, MenuItem& item, int x, int y, SDL_Color color, TTF_Font* font);
-
     std::vector<std::unique_ptr<MenuItem>> menus_;
     std::vector<MenuItem*> pending_;
     int openIndex_      = -1;
@@ -210,6 +210,104 @@ private:
     bool altTap_        = false; // Alt is down and nothing else happened yet
     SDL_Rect dropdownArea_ = {0, 0, 0, 0};
     bool hasDropdownArea_  = false; // Otherwise dropdowns stay within the bar's width
+};
+
+// --- ContextMenu: a menu that opens over a widget, from a right-click or the keyboard ---
+// A widget gets one with Widget::setContextMenu() or a <ContextMenu> in its
+// markup. Window opens it (see Window for which menu opens where), shows it in
+// a popup window like a menu bar's dropdown, and passes it all input while it
+// is open. Its items behave as in a dropdown:
+//  - Mouse: hovering highlights an item; releasing the left or right button
+//    over it activates it. A press anywhere outside only closes the menu.
+//  - Keys: Up/Down/Home/End move the highlight (skipping separators and
+//    disabled items), Enter/Space activate, a letter activates the item with
+//    that access key (or cycles through several), Esc and Alt close the menu.
+//    Opened from the keyboard, it highlights the first item and underlines
+//    access keys.
+// While the menu is closed, Window activates an item whose shortcut is pressed
+// if the menu is the one Shift+F10 would open, or belongs to a widget around
+// that (see Window); onOpening runs first, so the items fit the target.
+// Commands are queued like the menu bar's and run once the closed menu has
+// been repainted. A menu without items doesn't open. Disabling the widget it
+// belongs to closes it.
+class ContextMenu : public Widget {
+public:
+    // Runs just before the menu opens, e.g. to enable or check items for the
+    // target (see target()), and before a shortcut activates an item. Items
+    // added here count: a menu that is still empty afterwards doesn't open.
+    std::function<void(Widget& target)> onOpening;
+
+    MenuItem* addItem(std::unique_ptr<MenuItem> item); // A command or MenuItem::separator(); items can't nest
+    const std::vector<std::unique_ptr<MenuItem>>& items() const { return items_; }
+
+    // The widget the menu opened for: the innermost widget under the pointer
+    // (for a tab, its TabItem), or from the keyboard, the focused widget (a
+    // tab control's selected tab). It is the widget the menu belongs to or one
+    // inside it; for a shortcut, the target Shift+F10 would have. Kept once
+    // the menu has closed, so its commands can use it; null until it first
+    // opens.
+    Widget* target() const { return target_; }
+
+    bool isOpen() const { return open_; }
+    int highlightedItem() const { return itemIndex_; } // -1 if none
+    bool accessKeysVisible() const { return keyboardCues_; }
+    const SDL_Rect* openRect() const { return open_ ? &box_ : nullptr; } // In window coordinates; null while closed
+
+    // Window opens it: runs onOpening, then measures the menu and places it
+    // within area, below anchor's bottom-left corner, or above its top when
+    // there's no room below, and ending at anchor's right edge when there's no
+    // room to the right (a right-click's anchor is the pointer, with no size).
+    // byKeyboard highlights the first item. Returns false, leaving the menu
+    // closed, if it has no items or is disabled.
+    bool open(Widget& target, const SDL_Rect& anchor, const SDL_Rect& area, const LayoutContext& ctx,
+              bool byKeyboard);
+    void close();
+
+    // Measures and places the open menu again, after its items changed
+    void relayout(const LayoutContext& ctx);
+
+    // While closed: if an item's shortcut matches the key press, runs
+    // onOpening for target and queues the first enabled match, as if it were
+    // chosen (runPendingCommands() activates it); true if it did. Nothing
+    // happens, and target() stays, if no item matches; if only disabled ones
+    // do, onOpening has run but target() stays too.
+    bool activateShortcut(Widget& target, const SDL_KeyboardEvent& key);
+
+    // Closes the menu if it has been disabled since it opened (with the widget
+    // it belongs to), and clears the highlight of an item disabled since.
+    // Returns true if anything changed.
+    bool closeDisabled();
+
+    // Activates the items chosen since the last call that are still enabled;
+    // returns true if any ran
+    bool runPendingCommands();
+
+    // While open: mouse input in window coordinates, and every key, which the
+    // menu takes (handleKey() returns true)
+    bool handleEvent(const SDL_Event& e) override;
+    bool handleKey(const SDL_KeyboardEvent& key) override;
+    void render(RenderContext&) override {} // Its window draws the open menu with renderMenu()
+
+    // Draws the open menu with origin, in window coordinates, at the target's
+    // top-left; inWindow adds a shadow, which a popup window gets from the system
+    void renderMenu(RenderContext& ctx, SDL_Point origin, bool inWindow);
+
+protected:
+    SDL_Point measureContent(const LayoutContext& ctx, SDL_Point available) override; // The open menu's size
+
+private:
+    void place(); // box_ for anchor_ and area_, and the items in it
+    void choose(MenuItem& item);
+
+    std::vector<std::unique_ptr<MenuItem>> items_;
+    std::vector<MenuItem*> pending_;
+    Widget* target_    = nullptr;
+    bool open_         = false;
+    bool keyboardCues_ = false;
+    int itemIndex_     = -1;
+    SDL_Rect anchor_   = {0, 0, 0, 0};
+    SDL_Rect area_     = {0, 0, 0, 0};
+    SDL_Rect box_      = {0, 0, 0, 0};
 };
 
 } // namespace velo

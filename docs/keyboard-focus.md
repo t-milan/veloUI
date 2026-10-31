@@ -27,18 +27,22 @@ labels and panels don't.
 
 A key press goes to the first of these that uses it:
 
-1. An open menu, or the menu bar when it has keyboard focus
+1. An open menu or context menu, or the menu bar when it has keyboard focus
 2. The focused widget. This comes before menu shortcuts, so a widget keeps
    keys it uses (a text box keeps `Del` even if an Edit menu declares it).
    Left Alt always goes to the menu bar.
-3. Menu shortcuts, Alt and F10
-4. Ctrl+Tab, Ctrl+PgUp/PgDn and the like for the tab controls around the
+3. Shortcuts of the context menus of the focused widget and those around it,
+   innermost first (see [Context menus](context-menus.md))
+4. Menu shortcuts, Alt and F10
+5. Shift+F10 and the Menu key, which open the context menu of the focused
+   widget or the one around it
+6. Ctrl+Tab, Ctrl+PgUp/PgDn and the like for the tab controls around the
    focused widget, innermost first (see [Tabs](tabs.md))
-5. Tab and Shift+Tab
-6. Enter and Esc for the default and cancel buttons
-7. Scroll keys for the scroll viewers around the focused widget (see
+7. Tab and Shift+Tab
+8. Enter and Esc for the default and cancel buttons
+9. Scroll keys for the scroll viewers around the focused widget (see
    [Scrolling](scrolling.md))
-8. `Window::onKeyDown`
+10. `Window::onKeyDown`
 
 From code, `focusedWidget()` returns the focused widget, `setFocus(widget)`
 focuses one (or clears the focus with `nullptr`), and `moveFocus()` does what

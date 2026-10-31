@@ -80,6 +80,11 @@ struct Theme {
     SDL_Color menuBorder       = {224, 224, 224, 255}; // #E0E0E0
     SDL_Color menuSeparator    = {224, 224, 224, 255}; // #E0E0E0
 
+    // Tooltips: like the menus in the built-in themes
+    SDL_Color toolTipBg     = {249, 249, 249, 255}; // #F9F9F9
+    SDL_Color toolTipBorder = {224, 224, 224, 255}; // #E0E0E0
+    SDL_Color toolTipText   = {26, 26, 26, 255};    // #1A1A1A
+
     static Theme light();   // Windows 11 light: the defaults above
     static Theme dark();    // Windows 11 dark
     static Theme classic(); // VeloUI's original look: zinc greys, blue buttons, square corners

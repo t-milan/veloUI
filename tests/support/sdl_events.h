@@ -22,11 +22,11 @@ inline SDL_WindowID idOf(velo::Window& window) { return SDL_GetWindowID(window.s
 
 inline void push(SDL_Event e) { SDL_PushEvent(&e); }
 
-inline void mouseButton(velo::Window& window, Uint32 type, int x, int y) {
+inline void mouseButton(velo::Window& window, Uint32 type, int x, int y, Uint8 button = SDL_BUTTON_LEFT) {
     SDL_Event e{};
     e.type            = type;
     e.button.windowID = idOf(window);
-    e.button.button   = SDL_BUTTON_LEFT;
+    e.button.button   = button;
     e.button.down     = type == SDL_EVENT_MOUSE_BUTTON_DOWN;
     e.button.x        = static_cast<float>(x);
     e.button.y        = static_cast<float>(y);
@@ -36,6 +36,29 @@ inline void mouseButton(velo::Window& window, Uint32 type, int x, int y) {
 inline void click(velo::Window& window, int x, int y) {
     mouseButton(window, SDL_EVENT_MOUSE_BUTTON_DOWN, x, y);
     mouseButton(window, SDL_EVENT_MOUSE_BUTTON_UP, x, y);
+}
+
+inline void rightClick(velo::Window& window, int x, int y) {
+    mouseButton(window, SDL_EVENT_MOUSE_BUTTON_DOWN, x, y, SDL_BUTTON_RIGHT);
+    mouseButton(window, SDL_EVENT_MOUSE_BUTTON_UP, x, y, SDL_BUTTON_RIGHT);
+}
+
+inline void mouseMove(velo::Window& window, int x, int y) {
+    SDL_Event e{};
+    e.type            = SDL_EVENT_MOUSE_MOTION;
+    e.motion.windowID = idOf(window);
+    e.motion.x        = static_cast<float>(x);
+    e.motion.y        = static_cast<float>(y);
+    push(e);
+}
+
+inline void wheel(velo::Window& window, int notches) {
+    SDL_Event e{};
+    e.type            = SDL_EVENT_MOUSE_WHEEL;
+    e.wheel.windowID  = idOf(window);
+    e.wheel.y         = static_cast<float>(notches);
+    e.wheel.integer_y = notches;
+    push(e);
 }
 
 inline void clickCenter(velo::Window& window, const char* id) {

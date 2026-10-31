@@ -1,6 +1,7 @@
 #include "velo/Window.h"
 
 #include "PlatformChrome.h"
+#include "ToolTip.h"
 #include "velo/Application.h"
 #include "velo/Icon.h"
 #include "velo/ScrollViewer.h"
@@ -63,6 +64,21 @@ Widget* hiddenBy(Widget& widget) {
     return hiding;
 }
 
+// The innermost widget at x, y, inside the clips of the widgets around it;
+// null if x, y is outside widget. Hidden tab pages have no size.
+Widget* widgetAt(Widget& widget, int x, int y) {
+    if (!contains(widget.bounds, x, y)) return nullptr; // Children stay inside
+    const auto& children = widget.getChildren();
+    if (!children.empty() && contains(widget.childClip(), x, y)) {
+        for (auto it = children.rbegin(); it != children.rend(); ++it) { // Later children are drawn on top
+            if (Widget* hit = widgetAt(**it, x, y)) return hit;
+        }
+    }
+    return &widget;
+}
+
+Uint32 buttonMask(Uint8 button) { return button >= 1 && button <= 32 ? SDL_BUTTON_MASK(button) : 0; }
+
 // The first enabled scroll viewer in markup order
 ScrollViewer* firstScrollViewer(Widget& widget) {
     if (!widget.isEnabled()) return nullptr;
@@ -88,7 +104,7 @@ Button* findButton(Widget& widget, bool cancel) {
 } // namespace
 
 Window::Window(Application& app, UIDocument document, Window* parent)
-    : app_(app), parent_(parent), doc_(std::move(document)) {
+    : app_(app), parent_(parent), doc_(std::move(document)), toolTip_(std::make_unique<detail::ToolTip>()) {
     ctx_.theme = app_.theme_;
 
     // Widget setters report their changes here, through Widget::invalidate()
@@ -237,6 +253,7 @@ Window::~Window() {
     doc_.menu.reset();
     doc_.root.reset();
     doc_.idRegistry.clear();
+    toolTip_->releaseTextures();
     if (popupRenderer_) SDL_DestroyRenderer(popupRenderer_);
     if (popup_) SDL_DestroyWindow(popup_);
     if (renderer_) SDL_DestroyRenderer(renderer_);
@@ -293,6 +310,8 @@ bool Window::updateScale(bool resizeWindow) {
     updateDefaultIcon();
     if (focus_) focus_->closePopup(); // Its placement was for the old sizes
     if (doc_.menu) doc_.menu->close();
+    closeContextMenu();
+    hideToolTip(false);
     markDirty();
     relayout(); // Again with SDL_EVENT_WINDOW_RESIZED, where resizing takes a while
     return true;
@@ -339,7 +358,9 @@ Window& Window::openDialog(UIDocument document) {
     // This window takes no more input until the dialog closes: close its menu,
     // and leave nothing hovered or pressed
     if (doc_.menu) doc_.menu->close();
+    closeContextMenu();
     releasePointer();
+    buttonsHeld_ = 0; // The dialog gets the release
     return app_.addWindow(std::move(document), this);
 }
 
@@ -361,6 +382,8 @@ void Window::close() {
     open_ = false;
     updateTextInput();
     if (doc_.menu) doc_.menu->close();
+    closeContextMenu();
+    hideToolTip(false);
     if (popupShown_) {
         SDL_HideWindow(popup_);
         popupShown_ = false;
@@ -390,8 +413,9 @@ void Window::handleEvent(const SDL_Event& event) {
     if (event.type >= SDL_EVENT_WINDOW_FIRST && event.type <= SDL_EVENT_WINDOW_LAST) {
         handleWindowEvent(event);
     } else if (!hasDialog()) { // Modal: while a dialog is open, input belongs to it
-        checkMenu();  // Code may have disabled the open menu since the last repaint
-        checkFocus(); // Or the focused widget
+        checkMenu();        // Code may have disabled the open menu since the last repaint
+        checkContextMenu(); // Or the widget with the open context menu
+        checkFocus();       // Or the focused widget
         dispatch(event);
         checkFocus(); // The input may have switched tabs or disabled the focused widget
     }
@@ -440,9 +464,11 @@ void Window::handleWindowEvent(const SDL_Event& event) {
             titleBar_->setActive(event.type == SDL_EVENT_WINDOW_FOCUS_GAINED);
             dirty_ = true;
         }
-        if (doc_.menu && event.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
-            doc_.menu->close(); // Native menus close when the window is deactivated
-            dirty_ = true;
+        if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+            if (doc_.menu) doc_.menu->close(); // Native menus close when the window is deactivated
+            closeContextMenu();
+            buttonsHeld_ = 0; // The release may go elsewhere
+            dirty_       = true;
         }
         break;
     case SDL_EVENT_WINDOW_MOUSE_LEAVE:
@@ -483,14 +509,15 @@ void Window::dispatch(const SDL_Event& input) {
     if (input.type == SDL_EVENT_TEXT_INPUT) {
         // Text follows its key press. If the menu took that key (an access key,
         // which may also have closed the menu), the text isn't typed.
-        const bool menuHasKeys = dropText_ || (doc_.menu && doc_.menu->capturesInput());
+        const bool menuHasKeys = dropText_ || (doc_.menu && doc_.menu->capturesInput()) || openContextMenu();
         if (!menuHasKeys && focus_ && input.text.text && focus_->handleTextInput(input.text.text)) dirty_ = true;
         return;
     }
 
     SDL_Event event = input;
-    if (popupShown_ && (event.type == SDL_EVENT_MOUSE_MOTION || event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
-                        event.type == SDL_EVENT_MOUSE_BUTTON_UP)) {
+    if (popupShown_ && !popupHoldsToolTip_ &&
+        (event.type == SDL_EVENT_MOUSE_MOTION || event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
+         event.type == SDL_EVENT_MOUSE_BUTTON_UP)) {
         // SDL can't tell reliably which of the window and the popup the pointer is
         // over: moving from one to the other also makes the first report that it
         // left, and SDL then takes the pointer to be over neither. The menu works in
@@ -525,11 +552,22 @@ void Window::dispatch(const SDL_Event& input) {
         }
     }
 
+    pointerInput(event);
+    const bool rightButton = (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP) &&
+                             event.button.button == SDL_BUTTON_RIGHT;
+    if (rightButton && event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) rightPress_ = false; // Unless it reaches the content
+
     // While the focused widget's popup is open, all mouse input belongs to the
     // widget, including the click outside that closes the popup
     if (focus_ && focus_->popup()) {
         dirty_ |= focus_->handleEvent(event);
         return;
+    }
+    // So it does to an open context menu, except that a right press which
+    // closes it goes on, to open the menu where it is released, as on Windows
+    if (ContextMenu* contextMenu = openContextMenu()) {
+        dirty_ |= contextMenu->handleEvent(event);
+        if (!rightButton || event.type != SDL_EVENT_MOUSE_BUTTON_DOWN || contextMenu->isOpen()) return;
     }
     if (MenuBar* menu = doc_.menu.get()) {
         // While a menu is open or has keyboard focus, input belongs to it alone,
@@ -542,17 +580,40 @@ void Window::dispatch(const SDL_Event& input) {
             return;
         }
     }
-    if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT) {
-        focusAt(toPixel(event.button.x), toPixel(event.button.y)); // Before the widget reacts to the press
+    if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+        // Before the widget reacts to the press
+        const int x = toPixel(event.button.x), y = toPixel(event.button.y);
+        if (event.button.button == SDL_BUTTON_LEFT) {
+            focusAt(x, y, false);
+        } else if (rightButton) {
+            rightPress_ = doc_.root && contains(doc_.root->bounds, x, y);
+            focusAt(x, y, true);
+        }
     }
     if (titleBar_) dirty_ |= titleBar_->handleEvent(event);
     if (doc_.root && doc_.root->isEnabled()) dirty_ |= doc_.root->handleEvent(event);
+
+    // Context menus open on release, like native ones
+    if (rightButton && event.type == SDL_EVENT_MOUSE_BUTTON_UP && std::exchange(rightPress_, false)) {
+        openContextMenuAt(toPixel(event.button.x), toPixel(event.button.y));
+    }
 }
 
 void Window::dispatchKey(const SDL_Event& event) {
     const SDL_KeyboardEvent& key = event.key;
     MenuBar* menu                = doc_.menu.get();
-    if (key.down) dropText_ = false;
+    if (key.down) {
+        dropText_ = false;
+        hideToolTip(true);
+    }
+
+    // While a context menu is open, keys belong to it alone
+    if (ContextMenu* contextMenu = openContextMenu()) {
+        contextMenu->handleKey(key);
+        dirty_ = true;
+        dropText_ |= key.down; // An access key that closed it isn't typed
+        return;
+    }
 
     // While a menu is open or has keyboard focus, keys belong to it alone
     if (menu && menu->capturesInput()) {
@@ -573,6 +634,14 @@ void Window::dispatchKey(const SDL_Event& event) {
         return;
     }
 
+    // Then the shortcuts of the context menus around the focused widget, innermost first
+    if (key.down && contextShortcut(key)) {
+        if (menu) menu->cancelAltTap();
+        dirty_    = true;
+        dropText_ = true;
+        return;
+    }
+
     if (menu) {
         const bool shortcut = key.down && menu->findShortcut(key);
         dirty_ |= menu->handleEvent(event);
@@ -587,6 +656,14 @@ void Window::dispatchKey(const SDL_Event& event) {
         }
     }
     if (!key.down) return;
+
+    // Shift+F10 and the Menu key open a context menu, as on Windows
+    const SDL_Keymod others = key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI);
+    if (!others && !key.repeat &&
+        (key.key == SDLK_APPLICATION || (key.key == SDLK_F10 && (key.mod & SDL_KMOD_SHIFT))) &&
+        openContextMenuByKey()) {
+        return;
+    }
 
     // Ctrl+Tab and the like for the tab controls around the focused widget, innermost first
     if (focus_ && (key.mod & SDL_KMOD_CTRL)) {
@@ -675,6 +752,7 @@ void Window::refreshHover() {
     if (!doc_.root || !doc_.root->isEnabled() || SDL_GetMouseFocus() != window_) return;
     SDL_Event motion = pointerOutside(SDL_GetWindowID(window_));
     SDL_GetMouseState(&motion.motion.x, &motion.motion.y);
+    pointerInput(motion); // Another widget's tooltip may apply now
     dirty_ |= doc_.root->handleEvent(motion);
 }
 
@@ -722,6 +800,17 @@ void Window::checkMenu() {
     if (doc_.menu && doc_.menu->closeDisabled()) dirty_ = true;
 }
 
+void Window::checkContextMenu() {
+    ContextMenu* menu = openContextMenu();
+    if (!menu) return;
+    if (hiddenBy(*contextOwner_)) { // On a tab page that was switched away from
+        menu->close();
+        dirty_ = true;
+    } else if (menu->closeDisabled()) {
+        dirty_ = true;
+    }
+}
+
 bool Window::moveFocus(bool backward) {
     Widget* next = nextTabStop(backward);
     if (!next) return false;
@@ -745,9 +834,10 @@ Widget* Window::nextTabStop(bool backward) const {
     return next == focus_ && !isTabStop(*next) ? nullptr : next; // No tab stop besides the focus itself
 }
 
-void Window::focusAt(int x, int y) {
+void Window::focusAt(int x, int y, bool rightClick) {
     Widget* widget = doc_.root ? focusableAt(*doc_.root, x, y) : nullptr;
     if (!widget) return; // Clicking where nothing takes focus keeps it, as in native dialogs
+    if (rightClick && !widget->takesFocusOnRightClick()) return;
     focusOn(widget);     // Without scrolling it into view: the press that follows must land where it was aimed
     if (focusVisible_) {
         focusVisible_ = false;
@@ -782,12 +872,212 @@ void Window::updateTextInput() {
 }
 
 Uint64 Window::nextTick() const {
-    return open_ && active_ && focus_ ? focus_->nextTick() : 0;
+    if (!open_) return 0;
+    const Uint64 focusTick = active_ && focus_ ? focus_->nextTick() : 0;
+    const Uint64 tipTick   = toolTipTick();
+    if (!focusTick || !tipTick) return focusTick ? focusTick : tipTick;
+    return std::min(focusTick, tipTick);
 }
 
 void Window::tick(Uint64 now) {
-    const Uint64 due = nextTick();
-    if (due && now >= due) dirty_ |= focus_->tick(now);
+    if (active_ && focus_) {
+        const Uint64 due = focus_->nextTick();
+        if (due && now >= due) dirty_ |= focus_->tick(now);
+    }
+    updateToolTip(now);
+}
+
+// --- Context menus ---
+template <typename Has>
+Widget* Window::contextSource(Widget* target, Has has) {
+    // One pass, checking isEnabled() on the way: tooltips look this up for
+    // every batch of mouse motion
+    Widget* found = nullptr;
+    for (Widget* widget = target; widget; widget = widget->parent()) {
+        if (!widget->enabled_) return nullptr; // It, or one around it, is disabled
+        if (!found && has(*widget) && (widget == target || widget->contextCoversChildren())) found = widget;
+    }
+    return found;
+}
+
+ContextMenu* Window::contextMenuOf(Widget& widget) {
+    return widget.contextMenu() ? widget.contextMenu() : widget.standardContextMenu();
+}
+
+ContextMenu* Window::openContextMenu() const {
+    if (!contextOwner_) return nullptr;
+    ContextMenu* menu = contextMenuOf(*contextOwner_); // It may have been given another menu since
+    return menu && menu->isOpen() ? menu : nullptr;
+}
+
+bool Window::openContextMenuAt(int x, int y) {
+    Widget* hit = doc_.root && doc_.root->isEnabled() ? widgetAt(*doc_.root, x, y) : nullptr;
+    return hit && showContextMenu(*hit->contextTargetAt(x, y), {x, y, 0, 0}, false);
+}
+
+bool Window::openContextMenuByKey() {
+    if (!doc_.root) return false;
+    if (!focus_) {
+        const SDL_Rect& content = doc_.root->bounds;
+        return showContextMenu(*doc_.root, {content.x, content.y, 0, 0}, true);
+    }
+    // Below the focused widget, or the part of it that the scroll viewers around it show
+    const SDL_Rect anchor = focus_->contextAnchor();
+    SDL_Rect visible      = anchor;
+    for (Widget* widget = focus_->parent(); widget; widget = widget->parent()) {
+        const SDL_Rect clip = widget->childClip();
+        if (!SDL_GetRectIntersection(&visible, &clip, &visible)) {
+            visible = anchor;
+            break;
+        }
+    }
+    return showContextMenu(*keyboardContextTarget(), visible, true);
+}
+
+Widget* Window::keyboardContextTarget() const {
+    if (!focus_) return doc_.root.get();
+    const SDL_Rect anchor = focus_->contextAnchor();
+    return focus_->contextTargetAt(anchor.x + anchor.w / 2, anchor.y + anchor.h / 2);
+}
+
+bool Window::contextShortcut(const SDL_KeyboardEvent& key) {
+    Widget* target = keyboardContextTarget();
+    if (!target || !target->isEnabled()) return false; // A disabled widget blocks the menus around it too
+    for (Widget* widget = target; widget; widget = widget->parent()) {
+        if (widget != target && !widget->contextCoversChildren()) continue;
+        ContextMenu* menu = contextMenuOf(*widget);
+        if (menu && menu->activateShortcut(*target, key)) {
+            addCommandOwner(*widget);
+            return true;
+        }
+    }
+    return false;
+}
+
+void Window::addCommandOwner(Widget& owner) {
+    if (std::find(commandOwners_.begin(), commandOwners_.end(), &owner) == commandOwners_.end()) {
+        commandOwners_.push_back(&owner);
+    }
+}
+
+bool Window::showContextMenu(Widget& target, const SDL_Rect& anchor, bool byKeyboard) {
+    Widget* owner = contextSource(&target, [](Widget& widget) { return contextMenuOf(widget) != nullptr; });
+    if (!owner) return false;
+    ensurePopup(); // Before placing the menu: without a popup window, it stays inside this one
+    hideToolTip(false);
+    if (!contextMenuOf(*owner)->open(target, anchor, popupArea_, layoutCtx_, byKeyboard)) return false;
+    contextOwner_ = owner;
+    addCommandOwner(*owner);
+    releasePointer(); // Nothing under the menu stays hovered or pressed
+    return true;
+}
+
+void Window::closeContextMenu() {
+    if (ContextMenu* menu = openContextMenu()) {
+        menu->close();
+        dirty_ = true;
+    }
+}
+
+// --- Tooltips ---
+Widget* Window::toolTipWidget() const {
+    return toolTip_->shown() ? tipWidget_ : nullptr;
+}
+
+const SDL_Rect* Window::toolTipRect() const {
+    return toolTip_->shown() ? &toolTip_->rect() : nullptr;
+}
+
+Widget* Window::toolTipAt(int x, int y) const {
+    Widget* hit = doc_.root ? widgetAt(*doc_.root, x, y) : nullptr;
+    if (!hit) return nullptr;
+    return contextSource(hit->contextTargetAt(x, y), [](Widget& widget) { return !widget.toolTip().empty(); });
+}
+
+bool Window::toolTipsAllowed() const {
+    return open_ && active_ && !buttonsHeld_ && !(doc_.menu && doc_.menu->capturesInput()) && !openContextMenu() &&
+           !(focus_ && focus_->popup()) && !hasDialog();
+}
+
+void Window::pointerInput(const SDL_Event& event) {
+    switch (event.type) {
+    case SDL_EVENT_MOUSE_MOTION:
+        tipPointer_ = {toPixel(event.motion.x), toPixel(event.motion.y)};
+        tipMoved_   = true;
+        break;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        buttonsHeld_ |= buttonMask(event.button.button);
+        hideToolTip(true);
+        break;
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+        buttonsHeld_ &= ~buttonMask(event.button.button);
+        break;
+    case SDL_EVENT_MOUSE_WHEEL:
+        hideToolTip(true);
+        break;
+    default:
+        break;
+    }
+}
+
+void Window::hideToolTip(bool block) {
+    if (block) tipBlock_ = true; // The widget under the pointer, once updateToolTip() knows which
+    if (!toolTip_->shown()) return;
+    toolTip_->hide();
+    dirty_ = true;
+}
+
+void Window::updateToolTip(Uint64 now) {
+    if (!tipWidget_ && !tipMoved_) {
+        tipBlock_ = false; // Nothing to block
+        return;
+    }
+    const Application::ToolTipTimes& times = app_.toolTipTimes();
+    const bool allowed                     = toolTipsAllowed();
+    if (tipMoved_ || !allowed) {
+        tipMoved_  = false;
+        Widget* at = allowed ? toolTipAt(tipPointer_.x, tipPointer_.y) : nullptr;
+        if (at != tipWidget_) {
+            if (toolTip_->shown()) {
+                toolTip_->hide();
+                dirty_       = true;
+                reshowUntil_ = now + times.initialDelay; // The next one follows sooner
+            }
+            tipWidget_  = at;
+            tipBlocked_ = false;
+            tipDue_     = now + (now < reshowUntil_ ? times.reshowDelay : times.initialDelay);
+        }
+    }
+    if (std::exchange(tipBlock_, false)) tipBlocked_ = true;
+    if (!tipWidget_ || tipBlocked_) return;
+
+    const std::string& text = tipWidget_->toolTip();
+    if (!toolTip_->shown()) {
+        if (now < tipDue_) return;
+        if (text.empty()) { // Taken away since
+            tipBlocked_ = true;
+            return;
+        }
+        ensurePopup(); // Before placing the tooltip: without a popup window, it stays inside this one
+        tipShownAt_    = now;
+        tipShownPoint_ = tipPointer_;
+        toolTip_->show(text, tipShownPoint_, popupArea_, layoutCtx_);
+        dirty_ = true;
+    } else if ((times.duration && now - tipShownAt_ >= times.duration) || text.empty()) {
+        toolTip_->hide();
+        tipBlocked_ = true;
+        dirty_      = true;
+    } else if (text != toolTip_->text()) {
+        toolTip_->show(text, tipShownPoint_, popupArea_, layoutCtx_); // Changed while up: in place
+        dirty_ = true;
+    }
+}
+
+Uint64 Window::toolTipTick() const {
+    if (!tipWidget_ || tipBlocked_) return 0;
+    if (!toolTip_->shown()) return std::max<Uint64>(tipDue_, 1);
+    const Uint32 duration = app_.toolTipTimes().duration;
+    return duration ? tipShownAt_ + duration : 0;
 }
 
 // Dropdowns and widget popups go in a popup window so they can extend past the
@@ -795,6 +1085,14 @@ void Window::tick(Uint64 now) {
 // active) and uses the software renderer: ~0.2 ms to create and a few MB, where
 // a GPU renderer would take ~155 ms and tens of MB for a small, rarely drawn
 // window. If it can't be created, they are drawn inside the window instead.
+bool Window::ensurePopup() {
+    if (popup_) return true;
+    if (popupFailed_) return false;
+    if (createPopup()) return true;
+    updatePopupArea(); // From now on popups are drawn inside the window
+    return false;
+}
+
 bool Window::createPopup() {
     SDL_PropertiesID props = SDL_CreateProperties();
     SDL_SetPointerProperty(props, SDL_PROP_WINDOW_CREATE_PARENT_POINTER, window_);
@@ -843,19 +1141,19 @@ void Window::updatePopupArea() {
 
 const SDL_Rect* Window::openPopup() const {
     if (doc_.menu && doc_.menu->isOpen()) return doc_.menu->openDropdown();
-    return focus_ ? focus_->popup() : nullptr;
+    if (ContextMenu* menu = openContextMenu()) return menu->openRect();
+    if (focus_ && focus_->popup()) return focus_->popup();
+    return toolTipRect();
 }
 
 void Window::syncPopup() {
-    checkMenu(); // A dropdown that code has disabled closes before it is shown again
-    const bool widgetPopup = focus_ && focus_->popup();
-    if (!popupShown_ && !widgetPopup && !(popup_ && doc_.menu && doc_.menu->isOpen())) return;
+    checkMenu();        // A dropdown that code has disabled closes before it is shown again
+    checkContextMenu(); // So does a context menu
+    if (!popupShown_ && !openPopup()) return;
     if (layoutDirty_) layoutWindow(laidOutSize_.x, laidOutSize_.y); // Popup placement is part of layout
 
-    if (widgetPopup && !popup_ && !popupFailed_ && !createPopup()) {
-        updatePopupArea(); // From now on the popup is drawn inside the window
-    }
-    const SDL_Rect* rect = popup_ ? openPopup() : nullptr;
+    const SDL_Rect* rect = ensurePopup() ? openPopup() : nullptr;
+    popupHoldsToolTip_   = rect && rect == toolTipRect();
     if (!rect) {
         if (popupShown_) {
             SDL_HideWindow(popup_);
@@ -876,7 +1174,14 @@ void Window::syncPopup() {
 }
 
 bool Window::runPendingCommands() {
-    return doc_.menu && doc_.menu->runPendingCommands();
+    bool ran = doc_.menu && doc_.menu->runPendingCommands();
+    std::vector<Widget*> owners;
+    owners.swap(commandOwners_); // Commands may queue more
+    for (Widget* owner : owners) {
+        if (ContextMenu* menu = contextMenuOf(*owner)) ran |= menu->runPendingCommands();
+    }
+    if (openContextMenu()) addCommandOwner(*contextOwner_); // Still open, or opened by a command
+    return ran;
 }
 
 void Window::layoutWindow(int w, int h) {
@@ -894,6 +1199,7 @@ void Window::layoutWindow(int w, int h) {
     if (doc_.root) {
         layoutTree(*doc_.root, {0, contentTop, w, h - contentTop}, layoutCtx_);
     }
+    if (ContextMenu* menu = openContextMenu()) menu->relayout(layoutCtx_); // Its items may have changed
     laidOutSize_ = {w, h};
     layoutDirty_ = false;
 }
@@ -910,6 +1216,7 @@ void Window::paint() {
     if (!dirty_) return;
     if (layoutDirty_) layoutWindow(laidOutSize_.x, laidOutSize_.y);
     checkMenu();        // Code may have disabled the open menu
+    checkContextMenu(); // Or the widget with the open context menu
     checkFocus();       // Or switched tabs or disabled the focused widget
     if (layoutDirty_) layoutWindow(laidOutSize_.x, laidOutSize_.y); // Moving the focus ended a tab rename
     updateTextInput();  // The text box may have moved (e.g. scrolled), or the focus started or stopped wanting text
@@ -931,8 +1238,14 @@ void Window::renderFrame() {
     if (doc_.menu) {
         doc_.menu->render(ctx_); // An in-window dropdown covers the content
     }
-    if (!popup_ && focus_ && focus_->popup()) {
-        focus_->renderPopup(ctx_, {0, 0}); // Without a popup window: over everything else
+    if (!popup_) { // Without a popup window: over everything else
+        if (ContextMenu* menu = openContextMenu()) {
+            menu->renderMenu(ctx_, {0, 0}, true);
+        } else if (focus_ && focus_->popup()) {
+            focus_->renderPopup(ctx_, {0, 0});
+        } else {
+            toolTip_->render(ctx_, {0, 0});
+        }
     }
     if (parent_) {
         // Dialogs share their parent's background: a border shows where they end
@@ -949,8 +1262,12 @@ void Window::renderFrame() {
         const SDL_Point origin = {popupRect_.x, popupRect_.y};
         if (doc_.menu && doc_.menu->isOpen()) {
             doc_.menu->renderDropdown(popupCtx, origin);
-        } else if (focus_) {
+        } else if (ContextMenu* menu = openContextMenu()) {
+            menu->renderMenu(popupCtx, origin, false);
+        } else if (focus_ && focus_->popup()) {
             focus_->renderPopup(popupCtx, origin);
+        } else {
+            toolTip_->render(popupCtx, origin);
         }
         SDL_RenderPresent(popupRenderer_);
     }
@@ -962,7 +1279,7 @@ SDL_HitTestResult SDLCALL Window::hitTest(SDL_Window* window, const SDL_Point* p
     // bar or an edge) must reach it so it can close. With a dialog open, nothing
     // may move or resize the window, where the system doesn't disable it.
     if ((self->doc_.menu && self->doc_.menu->capturesInput()) || (self->focus_ && self->focus_->popup()) ||
-        self->hasDialog()) {
+        self->openContextMenu() || self->hasDialog()) {
         return SDL_HITTEST_NORMAL;
     }
     int w, h;

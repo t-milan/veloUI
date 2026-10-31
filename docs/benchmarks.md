@@ -22,6 +22,7 @@ Reference numbers from a Release build on a modern desktop (Windows 11):
 | Layout of the demo (text sizes cached)      | ~55 ns        |
 | Layout, per widget                          | ~35–45 ns     |
 | Mouse motion through the demo tree          | ~10 ns        |
+| Tooltip lookup, per batch of mouse motion, 9 levels deep | ~80 ns |
 | Repaint of the demo, cached text, no present | ~5–7 µs      |
 | Repaint after a label text change           | ~60 µs        |
 | Renderer creation (Direct3D 9)              | ~155 ms       |

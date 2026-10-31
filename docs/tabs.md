@@ -78,6 +78,14 @@ pane's padding.
   are laid out with no size, so they take no clicks and Tab skips them. If the
   focused widget's page is hidden, the tab control gets the focus; focusing a
   widget on a hidden page with `setFocus()` shows its page.
+- **Tooltips and context menus**: a `TabItem`'s `tooltip` and
+  `<ContextMenu>` belong to its tab: they show over the tab, not over its
+  page, where the tab control's apply to widgets without their own, as any
+  container's do. A right-click on a tab opens its menu without selecting it,
+  and Shift+F10 or the Menu key, while the tab control is focused, opens the
+  selected tab's menu below it. A menu on the tab control itself serves every
+  tab: `ContextMenu::target()` is the `TabItem` that was right-clicked (see
+  [Context menus](context-menus.md)).
 - It is as large as its strip plus its largest page, so switching tabs never
   resizes it.
 - `onSelectionChanged`, `onTabMoved` and `onTabRenamed` run after the user's

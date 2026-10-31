@@ -1,5 +1,7 @@
 #include "velo/Widget.h"
 
+#include "velo/Menu.h"
+
 #include <algorithm>
 #include <utility>
 
@@ -498,6 +500,14 @@ void Widget::render(RenderContext& ctx) {
         }
         child->render(ctx);
     }
+}
+
+Widget::Widget()  = default; // Here, where ContextMenu is complete
+Widget::~Widget() = default;
+
+void Widget::setContextMenu(std::unique_ptr<ContextMenu> menu) {
+    if (menu) adopt(*menu);
+    contextMenu_ = std::move(menu);
 }
 
 void Widget::addChild(std::unique_ptr<Widget> child) {

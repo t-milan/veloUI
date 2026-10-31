@@ -7,10 +7,16 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace velo {
 
 class Application;
+class ContextMenu;
+
+namespace detail {
+class ToolTip;
+}
 
 // ============================================================================
 // WINDOW (One Document, Its Chrome and Its Renderer)
@@ -29,6 +35,29 @@ class Application;
 // A window stays valid until its onClosed has run and control returns to the
 // event loop, which then destroys it. Closing a window closes its dialogs
 // first. Application quits when its last top-level window has closed.
+//
+// Context menus (see ContextMenu): releasing the right button over the
+// content opens the menu of the innermost widget under the pointer that has
+// one, at the pointer, if the press began there too. A right press outside an
+// open context menu closes it and counts, so right-clicking elsewhere opens
+// the menu there; one that closes a menu bar dropdown doesn't. Shift+F10 and
+// the Menu key, unless the focused widget uses them, open the focused
+// widget's (or the one around it), below it; with nothing focused, the
+// content's, at its top-left. While a context menu is open it gets all input;
+// it closes when the window loses focus or opens a dialog, and when the widget
+// it belongs to is disabled or hidden. While none is open, the item shortcuts
+// of the menu Shift+F10 would open, and of the menus around it, work like menu
+// bar shortcuts, after the focused widget and before the menu bar.
+//
+// Tooltips (Widget::setToolTip()) show for the innermost widget under the
+// pointer that has one, once the pointer has been over it for the
+// Application's ToolTipTimes::initialDelay (moving within it doesn't
+// restart that), below the pointer. Moving on to another widget while one is
+// up shows the next one after reshowDelay. A tooltip goes when the pointer
+// leaves its widget, after duration, and when a mouse button, the wheel or a
+// key is pressed; then it only shows again once the pointer has moved to
+// another widget. Only active windows show tooltips, and none while a button
+// is held or a menu, popup or dialog is open.
 class Window {
 public:
     // Asked when the user closes the window (title bar, Alt+F4, taskbar).
@@ -106,6 +135,14 @@ public:
     void close();
     bool isOpen() const { return open_; }
 
+    // The open context menu; null if none
+    ContextMenu* openContextMenu() const;
+
+    // The widget whose tooltip is up, and where the tooltip is, in window
+    // coordinates; null while none is up
+    Widget* toolTipWidget() const;
+    const SDL_Rect* toolTipRect() const;
+
 private:
     friend class Application;
 
@@ -117,8 +154,9 @@ private:
     void updateMinimumSize();
     void updateDefaultIcon();           // Drawn for the scale in the theme's accent color
     bool createPopup();                // The popup window; false if it can't be created
+    bool ensurePopup();                // Creates it if need be; false if popups are drawn inside the window
     void updatePopupArea();            // Where dropdowns and popups may go, in window coordinates
-    const SDL_Rect* openPopup() const; // The open menu dropdown, else the focused widget's popup
+    const SDL_Rect* openPopup() const; // The open menu dropdown, context menu, focused widget's popup or tooltip
     void syncPopup();                  // Shows, moves or hides the popup window to match openPopup()
     bool isPopupEvent(const SDL_Event& event) const;
 
@@ -126,17 +164,39 @@ private:
     void handleWindowEvent(const SDL_Event& event);
     void dispatch(const SDL_Event& event);    // Input to menu, title bar and document; marks dirty
     void dispatchKey(const SDL_Event& event); // Menu, focused widget, Tab, then onKeyDown
-    void focusAt(int x, int y);               // Focuses the widget clicked at x, y, if it accepts focus
+    void focusAt(int x, int y, bool rightClick); // Focuses the widget clicked at x, y, if it accepts focus (and right-clicks)
     bool focusOn(Widget* widget);             // setFocus() without scrolling the widget into view
     void reveal(Widget& widget);              // Shows its tab pages and scrolls the scroll viewers around it to it
     void checkFocus();                        // Off a hidden widget to its tab control (showsChild()), off a disabled one to the next tab stop
     void checkMenu();                         // Closes a menu that has been disabled (MenuBar::closeDisabled())
+    void checkContextMenu();                  // Closes a context menu whose widget is disabled or hidden
     bool scrollByKey(const SDL_KeyboardEvent& key); // Scroll keys for the scroll viewers around the focus
     void refreshHover();                      // Content moved under the pointer: hover what is now there
     Widget* nextTabStop(bool backward) const;
     void setActive(bool active);              // The window gained or lost the system's focus
     void updateTextInput();                   // SDL text input on while a focused widget wants it
     void releasePointer();                    // Nothing stays hovered or pressed, e.g. under a menu
+
+    // Context menus. contextSource() finds, from target outwards, the first
+    // widget for which has() is true, skipping those whose tooltip and context
+    // menu don't cover their children; null if none, or if target is disabled.
+    template <typename Has> static Widget* contextSource(Widget* target, Has has); // Used in Window.cpp only
+    static ContextMenu* contextMenuOf(Widget& widget); // Its own menu, else its standard one; null if none
+    bool openContextMenuAt(int x, int y);             // For a right-click; true if a menu opened
+    bool openContextMenuByKey();                      // For Shift+F10 and the Menu key
+    Widget* keyboardContextTarget() const;            // The target for those keys; null if no content
+    bool contextShortcut(const SDL_KeyboardEvent& key); // Queues the item of a context menu shortcut
+    void addCommandOwner(Widget& owner);              // Its menu may have commands pending
+    bool showContextMenu(Widget& target, const SDL_Rect& anchor, bool byKeyboard);
+    void closeContextMenu();
+
+    // Tooltips
+    Widget* toolTipAt(int x, int y) const; // Whose tooltip shows at x, y; null if none
+    bool toolTipsAllowed() const;
+    void pointerInput(const SDL_Event& event); // Follows the pointer and buttons for tooltips
+    void updateToolTip(Uint64 now);            // From tick(): shows, moves on or hides
+    void hideToolTip(bool block);              // block: not again until the pointer reaches another widget
+    Uint64 toolTipTick() const;                // When updateToolTip() is next due; 0 for never
     void applyTheme(const Theme& theme);      // Restyles the window, its frame and default icon
     SDL_Color background() const { return doc_.bgColor.value_or(ctx_.theme.windowBg); }
     Uint64 nextTick() const;                  // When the focused widget's tick() is due; 0 for never
@@ -174,6 +234,26 @@ private:
     bool defaultIcon_  = false;   // Drawn by VeloUI in the theme's accent color, for the scale
     bool dropText_     = false;   // The last key press went to the menu: its text must not be typed
 
+    // The widget whose context menu opened last, which may still be open, and
+    // those whose menus may have commands pending. Widgets live as long as
+    // their window.
+    Widget* contextOwner_ = nullptr;
+    std::vector<Widget*> commandOwners_;
+    bool rightPress_      = false; // The right button went down over the content, not to close a menu
+
+    // Tooltips: the widget under the pointer whose tooltip is up, or due at tipDue_
+    std::unique_ptr<detail::ToolTip> toolTip_;
+    Widget* tipWidget_    = nullptr;
+    SDL_Point tipPointer_ = {-1, -1}; // Last pointer position, in window coordinates
+    bool tipMoved_        = false;    // The pointer moved since the last updateToolTip()
+    bool tipBlocked_      = false;    // No more for tipWidget_ (after a click, a key or the duration)
+    bool tipBlock_        = false;    // Blocks the widget under the pointer at the next updateToolTip()
+    Uint64 tipDue_        = 0;
+    Uint64 tipShownAt_    = 0;
+    SDL_Point tipShownPoint_ = {0, 0}; // The pointer when it showed
+    Uint64 reshowUntil_   = 0;        // The next tooltip shows after reshowDelay until then
+    Uint32 buttonsHeld_   = 0;        // Mouse buttons held down, as SDL_BUTTON_MASK bits
+
     // Popup window for menu dropdowns and widget popups, created along with the
     // menu bar or when a widget's popup first opens. If that fails, they are
     // drawn inside the window.
@@ -182,6 +262,7 @@ private:
     SDL_WindowID popupID_        = 0;
     SDL_Rect popupRect_          = {0, 0, 0, 0}; // Its placement, in window coordinates
     bool popupShown_             = false;
+    bool popupHoldsToolTip_      = false; // Not a menu: the pointer is taken where SDL reports it
     bool popupFailed_            = false;
     SDL_Rect popupArea_          = {0, 0, 0, 0}; // The monitor's work area, or the window after popupFailed_
 };

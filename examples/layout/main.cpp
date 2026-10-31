@@ -5,9 +5,12 @@
 // focus (Tab, and Enter for the default button), Windows 11 style tabs (untick
 // View > Folder Tabs) and compact ones (View > Compact Tabs), a dialog with a
 // text box (File > Rename Window...) and one with vertical tabs holding a combo
-// box, check box and radio buttons (View > Options...)
+// box, check box and radio buttons (View > Options...). Tooltips explain the
+// buttons and tabs; right-clicking a tab offers to rename or move it, the system
+// summary to copy it, and the note's text box has its standard Cut/Copy/Paste menu.
 #include <velo/Application.h>
 #include <velo/ComboBox.h>
+#include <velo/Grid.h>
 #include <velo/Menu.h>
 #include <velo/MessageBox.h>
 #include <velo/TabControl.h>
@@ -19,6 +22,7 @@
 #include <SDL3/SDL_messagebox.h>
 
 #include <exception>
+#include <memory>
 #include <string>
 #include <string_view>
 
@@ -46,10 +50,13 @@ int main(int argc, char* argv[]) try {
             </Menu>
             <Grid rows="*,auto,auto" padding="16" spacing="12">
                 <TabControl id="tabs" allowreorder="true" allowrename="true">
-                    <TabItem header="System Summary">
+                    <TabItem header="System Summary" tooltip="The parts of this PC">
                         <ScrollViewer margin="0,12,0,0">
-                            <Grid columns="auto,*" rows="auto,auto,auto,auto,auto,auto,auto,auto" columnspacing="24"
-                                  rowspacing="6" margin="0,0,8,0">
+                            <ContextMenu>
+                                <MenuItem id="mnuCopySummary" header="_Copy Summary" />
+                            </ContextMenu>
+                            <Grid id="gridSummary" columns="auto,*" rows="auto,auto,auto,auto,auto,auto,auto,auto"
+                                  columnspacing="24" rowspacing="6" margin="0,0,8,0">
                                 <Label text="Processor" color="secondary" />
                                 <Label text="Core 2 Duo E8400" column="1" halign="right" />
                                 <Label text="Memory" color="secondary" row="1" />
@@ -69,11 +76,11 @@ int main(int argc, char* argv[]) try {
                             </Grid>
                         </ScrollViewer>
                     </TabItem>
-                    <TabItem header="Notes">
+                    <TabItem header="Notes" tooltip="A place for a note">
                         <StackPanel padding="0" spacing="8" margin="0,12,0,0">
                             <Label text="Drag a tab to move it." color="secondary" />
-                            <Label text="Double-click a tab to rename it." color="secondary" />
-                            <TextBox placeholder="Type a note" />
+                            <Label text="Double-click a tab to rename it, or right-click it." color="secondary" />
+                            <TextBox placeholder="Type a note" tooltip="Right-click for Cut, Copy and Paste" />
                         </StackPanel>
                     </TabItem>
                     <TabItem header="About">
@@ -96,8 +103,9 @@ int main(int argc, char* argv[]) try {
                 <Label id="lblStatus" row="1" text="Not refreshed yet" color="secondary" halign="center" />
 
                 <StackPanel row="2" orientation="horizontal" padding="0" spacing="12" halign="center">
-                    <Button id="btnRefresh" text="Refresh" width="120" height="36" default="true" />
-                    <Button id="btnClose" text="Close" width="120" height="36" />
+                    <Button id="btnRefresh" text="Refresh" width="120" height="36" default="true"
+                            tooltip="Counts one more refresh (F5)" />
+                    <Button id="btnClose" text="Close" width="120" height="36" tooltip="Closes the window" />
                 </StackPanel>
             </Grid>
         </Window>
@@ -125,6 +133,50 @@ int main(int argc, char* argv[]) try {
     tabs->onTabMoved = [&, tabs](int, int to) {
         status->setText("Moved \"" + tabs->tab(to)->header() + "\" to position " + std::to_string(to + 1));
     };
+    // Each tab gets a context menu of its own, made here rather than in markup:
+    // right-click a tab, or press Shift+F10 while the tab strip has focus
+    for (int i = 0; i < tabs->tabCount(); ++i) {
+        velo::TabItem* tab = tabs->tab(i);
+        auto menu          = std::make_unique<velo::ContextMenu>();
+        auto* renameTab    = menu->addItem(std::make_unique<velo::MenuItem>("Re_name"));
+        menu->addItem(velo::MenuItem::separator());
+        auto* moveLeft  = menu->addItem(std::make_unique<velo::MenuItem>("Move _Left"));
+        auto* moveRight = menu->addItem(std::make_unique<velo::MenuItem>("Move _Right"));
+        renameTab->setShortcut("F2");
+        moveLeft->setShortcut("Ctrl+Shift+PgUp");
+        moveRight->setShortcut("Ctrl+Shift+PgDn");
+        menu->onOpening = [tabs, tab, moveLeft, moveRight](velo::Widget&) {
+            const int index = tabs->indexOf(*tab);
+            moveLeft->setEnabled(index > 0);
+            moveRight->setEnabled(index < tabs->tabCount() - 1);
+        };
+        renameTab->onClick = [&window, tabs, tab]() {
+            window.setFocus(tabs); // The header is edited in place, with the keyboard
+            tabs->startRename(tabs->indexOf(*tab));
+        };
+        auto move = [&, tabs, tab](int step) {
+            const int index = tabs->indexOf(*tab);
+            tabs->moveTab(index, index + step);
+            status->setText("Moved \"" + tab->header() + "\" to position " + std::to_string(index + step + 1));
+        };
+        moveLeft->onClick  = [move]() { move(-1); };
+        moveRight->onClick = [move]() { move(1); };
+        tab->setContextMenu(std::move(menu));
+    }
+
+    // The system summary's context menu copies it, a line per row of its grid
+    window.getById<velo::MenuItem>("mnuCopySummary")->onClick = [&]() {
+        std::string summary;
+        const auto& cells = window.getById<velo::Grid>("gridSummary")->getChildren();
+        for (size_t i = 0; i < cells.size(); ++i) {
+            if (auto* label = dynamic_cast<velo::Label*>(cells[i].get())) {
+                summary += label->getText() + (i % 2 == 0 ? ": " : "\n");
+            }
+        }
+        SDL_SetClipboardText(summary.c_str());
+        status->setText("Copied the system summary");
+    };
+
     // View > Folder Tabs switches the tabs between the Qt-like look and Windows 11's
     auto* folderTabs    = window.getById<velo::MenuItem>("mnuFolderTabs");
     folderTabs->onClick = [tabs, folderTabs]() {

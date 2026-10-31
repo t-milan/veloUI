@@ -220,6 +220,7 @@ struct GridCell {
 };
 
 class Window;
+class ContextMenu;
 
 // Layout runs in two passes, started by layoutTree():
 //   1. measure(): every widget computes its desired size, given the space
@@ -249,13 +250,20 @@ class Window;
 // setChecked(), addChild()...) call invalidate(), so its window lays out
 // again or repaints on its own. The public fields (id, tabStop, callbacks...)
 // don't change what a window shows.
+//
+// A widget can have a tooltip and a context menu. Over any point, the
+// innermost widget under the pointer that has one shows it, so a panel's
+// tooltip or menu covers the widgets inside it that have none of their own;
+// a disabled widget, and everything inside it, shows none. Window looks for
+// them from contextTargetAt() outwards (see there).
 class Widget {
 public:
     std::string id;
     SDL_Rect bounds = {0, 0, 0, 0}; // Final rect from the last layout, in window pixels
     bool tabStop    = true;         // false: Tab skips the widget, though a click still focuses it
 
-    virtual ~Widget() = default;
+    Widget();
+    virtual ~Widget();
 
     // Size, margin, alignment and grid cell, in logical pixels like all sizes
     // set in markup. A width or height of 0 sizes the widget to its content;
@@ -303,6 +311,39 @@ public:
 
     // False if this widget or one around it is disabled
     bool isEnabled() const;
+
+    // Shown in a small popup once the pointer has been over the widget for a
+    // moment; empty for none. Lines break at '\n' and to fit a maximum width. A change shows
+    // at once in a tooltip that is up. See Window for when tooltips show.
+    const std::string& toolTip() const { return toolTip_; }
+    void setToolTip(std::string text) { toolTip_ = std::move(text); }
+
+    // Opened by a right-click on the widget, or with Shift+F10 or the Menu key
+    // while it has focus; null for none. Replaces (and destroys) the menu it
+    // had. A text box has a standard menu (Cut, Copy, Paste...) until it is
+    // given one; an empty menu turns that off.
+    void setContextMenu(std::unique_ptr<ContextMenu> menu);
+    ContextMenu* contextMenu() const { return contextMenu_.get(); }
+
+    // Where tooltips and context menus are looked for at x, y, a point in the
+    // widget's bounds that none of its children takes: the widget itself, or
+    // a part of it that is a widget of its own, such as a tab control's
+    // TabItem over its tab. From there the window walks outwards, skipping
+    // widgets whose contextCoversChildren() is false.
+    virtual Widget* contextTargetAt(int /*x*/, int /*y*/) { return this; }
+
+    // False if the widget's tooltip and context menu don't cover its children,
+    // as a TabItem's belong to its tab, not to its page
+    virtual bool contextCoversChildren() const { return true; }
+
+    // Where Shift+F10 and the Menu key open a context menu while the widget
+    // has focus, in window coordinates: the menu opens below it. The bounds,
+    // or a tab control's selected tab.
+    virtual SDL_Rect contextAnchor() const { return bounds; }
+
+    // Whether a right-click focuses the widget first, as a left click does (a
+    // text box: its menu's commands act on its selection)
+    virtual bool takesFocusOnRightClick() const { return false; }
 
     // A key press or release while focused. Returns true if the widget used it;
     // the window then repaints and passes the key on to nobody else. Leave keys
@@ -390,6 +431,10 @@ protected:
     // Called when isFocused() changes, e.g. to cancel a key press in progress
     virtual void focusChanged(bool) {}
 
+    // The context menu the widget has while none was set with
+    // setContextMenu(), such as a text box's Cut, Copy and Paste; null for none
+    virtual ContextMenu* standardContextMenu() { return nullptr; }
+
     // From handleKey(): asks the window to focus another of its widgets, as the
     // arrow keys move between radio buttons. Focus rings then show.
     void passFocus(Widget& to) { focusRequest_ = &to; }
@@ -441,6 +486,8 @@ private:
     bool enabled_         = true;  // Its own setting; isEnabled() also asks the widgets around it
     Widget* parent_       = nullptr;
     Widget* focusRequest_ = nullptr; // Set by passFocus(), taken by the window
+    std::string toolTip_;
+    std::unique_ptr<ContextMenu> contextMenu_;
 };
 
 // Runs both layout passes over a widget tree within area

@@ -69,6 +69,10 @@ It behaves like a native Windows menu bar:
   activates the item with that access key, and `Esc` steps back out.
 - The menu closes when the window loses focus.
 
+[Context menus](context-menus.md) hold the same `MenuItem`s and `Separator`s
+and behave like a dropdown, but open from a right-click or Shift+F10. Their
+shortcuts work too, for the focused widget, and come before the menu bar's.
+
 Menu commands run after the closed menu has been repainted, so a command that
 blocks (e.g. a native dialog) never shows over a stale dropdown. Items are
 `Widget`s, so `getById<velo::MenuItem>()` finds them, and `setEnabled()`,

@@ -17,6 +17,13 @@ ctest --test-dir build --output-on-failure
   - the title bar: caption buttons, drag area, resize-edge hit testing
   - the menu bar: markup, shortcut parsing, dropdown layout, mouse and
     keyboard navigation
+  - context menus: markup and its errors, which menu opens for a
+    right-click and for Shift+F10 and the Menu key, placement at the area's
+    edges, mouse and keys while open, right-clicking elsewhere, shortcuts,
+    `onOpening`, closing with their widget, the window and dialogs, the
+    text box's standard menu, tab menus
+  - tooltips: which one shows (innermost, disabled widgets, tabs), the
+    delays and duration, what hides them and keeps them away, text changes
   - windows and dialogs: event routing, modality, closing and quitting,
     message boxes, sizing to content
   - keyboard focus: Tab order, click to focus, button keys, default and

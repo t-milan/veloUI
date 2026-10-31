@@ -292,6 +292,17 @@ int TabControl::tabAt(int x, int y) const {
     return -1;
 }
 
+Widget* TabControl::contextTargetAt(int x, int y) {
+    TabItem* item = tab(tabAt(x, y));
+    return item ? static_cast<Widget*>(item) : this;
+}
+
+SDL_Rect TabControl::contextAnchor() const {
+    const SDL_Rect selected = tabRect(selected_);
+    SDL_Rect visible;
+    return SDL_GetRectIntersection(&selected, &strip_, &visible) ? visible : bounds;
+}
+
 // --- Renaming ---
 bool TabControl::startRename(int index) {
     if (!allowRename || !isFocused() || !usable(index) || dragging_) return false;

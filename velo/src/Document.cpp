@@ -193,7 +193,7 @@ ScrollViewer::ScrollBar scrollBar(const Attributes& attrs, const char* name, Scr
 // Attributes every widget element supports: see registerId() and applyCommonAttributes()
 constexpr std::string_view kCommonAttributes[] = {
     "id", "width", "height", "minwidth", "minheight", "margin", "halign",
-    "valign", "row", "column", "rowspan", "columnspan", "tabstop", "enabled",
+    "valign", "row", "column", "rowspan", "columnspan", "tabstop", "enabled", "tooltip",
 };
 
 // Throws for an attribute of node that is neither in allowed nor, for a
@@ -223,6 +223,18 @@ void checkNoChildren(const MarkupNode& node) {
     }
 }
 
+// A widget element's <ContextMenu> isn't one of its children
+bool isContextMenu(const MarkupNode& node) { return node.tag == "ContextMenu"; }
+
+// For widget elements without children, which may still have a <ContextMenu>
+void checkNoContent(const MarkupNode& node) {
+    for (const auto& child : node.children) {
+        if (!isContextMenu(child)) {
+            fail(child, element(node) + " can't contain elements other than a <ContextMenu>, found " + element(child));
+        }
+    }
+}
+
 void registerId(Widget& widget, const MarkupNode& node, UIDocument& doc) {
     widget.id = node.attr("id");
     if (!widget.id.empty() && !doc.idRegistry.emplace(widget.id, &widget).second) {
@@ -230,11 +242,12 @@ void registerId(Widget& widget, const MarkupNode& node, UIDocument& doc) {
     }
 }
 
-// Attributes every element supports: size, margin, alignment, grid cell, tab stop and enabled
+// Attributes every element supports: size, margin, alignment, grid cell, tab stop, enabled and tooltip
 void applyCommonAttributes(Widget& widget, const MarkupNode& node) {
     const Attributes attrs(node);
     widget.setEnabled(attrs.flag("enabled", widget.isEnabled()));
     widget.tabStop = attrs.flag("tabstop", widget.tabStop);
+    widget.setToolTip(attrs.text("tooltip", widget.toolTip()));
     widget.setWidth(attrs.size("width", widget.width()));
     widget.setHeight(attrs.size("height", widget.height()));
     widget.setMinWidth(attrs.number("minwidth", widget.minWidth(), 0));
@@ -319,7 +332,7 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
         widget = std::move(viewer);
     } else if (node.tag == "Label") {
         checkAttributes(node, {"text", "color", "style", "wrap"});
-        checkNoChildren(node);
+        checkNoContent(node);
         // "primary" (default) or "secondary" follow the theme; #RRGGBB is fixed
         const std::string text  = attrs.text("text");
         const std::string color = toLower(trim(attrs.text("color", "primary")));
@@ -342,26 +355,26 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
         widget = std::move(label);
     } else if (node.tag == "Button") {
         checkAttributes(node, {"text", "default", "cancel"});
-        checkNoChildren(node);
+        checkNoContent(node);
         auto button = std::make_unique<Button>(attrs.text("text"), 150, 38); // Default size; attributes override
         button->setDefault(attrs.flag("default", false));
         button->setCancel(attrs.flag("cancel", false));
         widget = std::move(button);
     } else if (node.tag == "TextBox") {
         checkAttributes(node, {"text", "placeholder"});
-        checkNoChildren(node);
+        checkNoContent(node);
         auto box = std::make_unique<TextBox>(attrs.text("text"));
         box->setPlaceholder(attrs.text("placeholder"));
         widget = std::move(box);
     } else if (node.tag == "CheckBox") {
         checkAttributes(node, {"text", "checked"});
-        checkNoChildren(node);
+        checkNoContent(node);
         auto box = std::make_unique<CheckBox>(attrs.text("text"));
         box->setChecked(attrs.flag("checked", false));
         widget = std::move(box);
     } else if (node.tag == "RadioButton") {
         checkAttributes(node, {"text", "checked", "group"});
-        checkNoChildren(node);
+        checkNoContent(node);
         auto radio = std::make_unique<RadioButton>(attrs.text("text"), attrs.text("group"));
         radio->setChecked(attrs.flag("checked", false)); // Not in the tree yet: leaves the others alone
         widget = std::move(radio);
@@ -371,6 +384,7 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
         auto combo = std::make_unique<ComboBox>();
         combo->setPlaceholder(attrs.text("placeholder"));
         for (const auto& child : node.children) {
+            if (isContextMenu(child)) continue;
             if (child.tag != "Item") fail(child, "<ComboBox> can contain only <Item>s, found " + element(child));
             checkAttributes(child, {"text"}, false);
             checkNoChildren(child);
@@ -380,6 +394,7 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
         combo->setSelectedIndex(attrs.number("selectedindex", -1, -1, last)); // -1 selects nothing
         applyCommonAttributes(*combo, node);
         registerId(*combo, node, doc);
+        addContextMenu(*combo, node, doc);
         return combo;
     } else if (node.tag == "TabControl") {
         // Its children are its tabs
@@ -398,12 +413,14 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
         tabs->allowReorder = attrs.flag("allowreorder", false);
         tabs->allowRename  = attrs.flag("allowrename", false);
         for (const auto& child : node.children) {
+            if (isContextMenu(child)) continue;
             if (child.tag != "TabItem") fail(child, "<TabControl> can contain only <TabItem>s, found " + element(child));
             tabs->addChild(buildWidget(child, doc));
         }
         tabs->setSelectedIndex(attrs.number("selectedindex", 0, 0, std::max(tabs->tabCount() - 1, 0)));
         applyCommonAttributes(*tabs, node);
         registerId(*tabs, node, doc);
+        addContextMenu(*tabs, node, doc);
         return tabs;
     } else if (node.tag == "TabItem") {
         checkAttributes(node, {"header"});
@@ -414,14 +431,18 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
         fail(node, element(node) + " must be inside a <Menu>");
     } else if (node.tag == "Menu") {
         fail(node, "<Menu> must be a child of <Window>");
+    } else if (isContextMenu(node)) {
+        fail(node, "<ContextMenu> must be inside a widget element, such as <Button> or <StackPanel>");
     } else {
         fail(node, "unknown element " + element(node));
     }
 
     applyCommonAttributes(*widget, node);
     registerId(*widget, node, doc);
+    addContextMenu(*widget, node, doc);
 
     for (const auto& childNode : node.children) {
+        if (isContextMenu(childNode)) continue;
         if (childNode.tag == "TabItem") fail(childNode, "<TabItem> must be inside a <TabControl>");
         widget->addChild(buildWidget(childNode, doc));
     }
@@ -437,6 +458,32 @@ std::unique_ptr<MenuBar> UIFactory::buildMenu(const MarkupNode& node, UIDocument
         bar->addMenu(buildMenuItem(child, doc, true));
     }
     return bar;
+}
+
+void UIFactory::addContextMenu(Widget& widget, const MarkupNode& node, UIDocument& doc) {
+    const MarkupNode* menuNode = nullptr;
+    for (const auto& child : node.children) {
+        if (!isContextMenu(child)) continue;
+        if (menuNode) fail(child, element(node) + " can have only one <ContextMenu>");
+        menuNode = &child;
+    }
+    if (!menuNode) return;
+
+    checkAttributes(*menuNode, {"id"}, false);
+    auto menu = std::make_unique<ContextMenu>();
+    registerId(*menu, *menuNode, doc);
+    for (const auto& child : menuNode->children) {
+        if (child.tag == "MenuItem") {
+            menu->addItem(buildMenuItem(child, doc, false));
+        } else if (child.tag == "Separator") {
+            checkAttributes(child, {}, false);
+            checkNoChildren(child);
+            menu->addItem(MenuItem::separator());
+        } else {
+            fail(child, "a <ContextMenu> can contain only <MenuItem>s and <Separator>s, found " + element(child));
+        }
+    }
+    widget.setContextMenu(std::move(menu));
 }
 
 std::unique_ptr<MenuItem> UIFactory::buildMenuItem(const MarkupNode& node, UIDocument& doc, bool topLevel) {

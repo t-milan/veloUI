@@ -9,11 +9,14 @@ Start with the [README](../README.md) for building VeloUI and a first program.
   and wrapping text
 - [Scrolling](scrolling.md): `ScrollViewer`, scroll bars, the wheel and keys
 - [Menus](menus.md): the menu bar, access keys and shortcuts
+- [Context menus](context-menus.md): right-click menus, which one opens
+  where, and the text box's standard menu
 - [Windows and dialogs](windows-and-dialogs.md): several windows, modal
   dialogs, message boxes and closing
 - [Keyboard focus](keyboard-focus.md): Tab order, default and cancel buttons,
   key routing and focus in custom widgets
 - [Disabled widgets](disabled-widgets.md)
+- [Tooltips](tooltips.md): which tooltip shows, when, and where
 - [Text styles](text-styles.md): caption, body, subtitle and title text, and
   where their fonts come from
 - [Text boxes](text-boxes.md)
@@ -37,7 +40,7 @@ velo/include/velo/
   Grid.h                 Grid panel and GridLength track sizes
   Icon.h                 built-in procedurally drawn app icon
   Markup.h               XAML-lite parser
-  Menu.h                 MenuBar, MenuItem and keyboard Shortcut parsing
+  Menu.h                 MenuBar, MenuItem, ContextMenu and keyboard Shortcut parsing
   MessageBox.h           showMessageBox(): modal message box with buttons
   ScrollViewer.h         scrolling container with scroll bars
   TabControl.h           TabControl and TabItem: pages behind horizontal or vertical tabs
@@ -46,13 +49,16 @@ velo/include/velo/
   TitleBar.h             custom title bar, caption buttons, window hit testing
   ToggleButton.h         CheckBox and RadioButton
   Widget.h               Widget base class, two-pass layout and margins, scaling (scaled(), px()),
+                         tooltips and context menus (setToolTip(), setContextMenu()),
                          TextStyle and the contexts' fontFor(),
                          focus/text input/tick/popup hooks, drawing helpers (incl. rounded
                          rectangles, glyphs and ClipScope),
                          WrappedText (line breaking) and CachedText
   Widgets.h              StackPanel, Label, ButtonBase, Button
-  Window.h               a window or dialog: getById<T>(), markDirty(), openDialog(), close(), focus, theme()
+  Window.h               a window or dialog: getById<T>(), markDirty(), openDialog(), close(), focus, theme(),
+                         when context menus open and tooltips show
 velo/src/
   PlatformChrome.cpp     Windows-specific window fixes: borderless maximize, corners, dark frame
   Theme.cpp              the built-in themes and Theme::system()
+  ToolTip.cpp            measures, places and draws a tooltip for Window
 ```

@@ -40,6 +40,10 @@ without a window.
 - **Menu bar.** An optional `File`/`Edit`/`Help` style menu bar with dropdowns,
   access keys, shortcuts and native keyboard and mouse behavior; see
   [Menus](docs/menus.md).
+- **Context menus and tooltips.** Any widget can have a right-click menu,
+  also opened with Shift+F10 or the Menu key, and a tooltip; a panel's covers
+  the widgets inside it. Text boxes come with Cut, Copy and Paste. See
+  [Context menus](docs/context-menus.md) and [Tooltips](docs/tooltips.md).
 - **Windows and dialogs.** Any number of windows, modal dialogs and message
   boxes in VeloUI's style. Dialogs never block the event loop: results arrive
   in callbacks; see [Windows and dialogs](docs/windows-and-dialogs.md).
@@ -78,6 +82,7 @@ examples/
   layout/                  layout showcase: Grid, horizontal StackPanel, alignment, margins, tabs
                            that can be dragged and renamed, a scrolling summary (make the window
                            smaller), wrapped text on the About tab, menu bar, message boxes, focus,
+                           tooltips, context menus on the tabs and the summary,
                            a rename dialog with a text box
                            (File > Rename Window..., F2) whose Rename button is disabled while
                            the title is empty, an options dialog with vertical tabs, a
@@ -230,10 +235,11 @@ The [docs](docs/README.md) cover each part of the library in depth:
 
 - [Markup reference](docs/markup.md)
 - [Layout](docs/layout.md) and [Scrolling](docs/scrolling.md)
-- [Menus](docs/menus.md), [Windows and dialogs](docs/windows-and-dialogs.md)
-  and [Keyboard focus](docs/keyboard-focus.md)
+- [Menus](docs/menus.md), [Context menus](docs/context-menus.md),
+  [Windows and dialogs](docs/windows-and-dialogs.md) and
+  [Keyboard focus](docs/keyboard-focus.md)
 - Widgets: [Disabled widgets](docs/disabled-widgets.md),
-  [Text styles](docs/text-styles.md), [Text boxes](docs/text-boxes.md),
+  [Tooltips](docs/tooltips.md), [Text styles](docs/text-styles.md), [Text boxes](docs/text-boxes.md),
   [Check boxes, radio buttons and combo boxes](docs/choices.md) and
   [Tabs](docs/tabs.md)
 - [Themes](docs/themes.md), [High DPI](docs/high-dpi.md) and

@@ -22,7 +22,9 @@ app.followSystemTheme();                              // Back to following dark 
 For your own theme, start from one of these and change its fields, e.g.
 `accentNormal`, `windowBg` or `cornerRadius` (a radius above half a widget's
 height makes pills). Combo boxes use the text box colors (`input...`) and
-their lists, like tabs, the menu colors (`menu...`); unchecked check boxes and radio
+their lists, like tabs and context menus, the menu colors (`menu...`).
+Tooltips have their own (`toolTipBg`, `toolTipBorder`, `toolTipText`), the
+menu colors in the built-in themes. Unchecked check boxes and radio
 buttons use `toggleBg`, `toggleBgHover`, `toggleBgPressed` and `toggleBorder`.
 Disabled widgets draw their text in `textDisabled`, and buttons, text boxes,
 combo boxes and unchecked marks in `controlDisabled` with a `borderDisabled`;
