@@ -47,6 +47,16 @@ Theme Theme::dark() {
     t.toggleBgPressed = rgb(0x272727);
     t.toggleBorder    = rgb(0xFFFFFF, 139);
 
+    t.toolHover         = rgb(0xFFFFFF, 15);
+    t.toolPressed       = rgb(0xFFFFFF, 10);
+    t.toolChecked       = rgb(0x60CDFF, 40);
+    t.toolCheckedBorder = rgb(0x60CDFF, 120);
+
+    t.sliderTrack       = rgb(0xFFFFFF, 139);
+    t.sliderThumb       = rgb(0x454545);
+    t.sliderThumbBorder = rgb(0xFFFFFF, 24);
+    t.sliderTick        = rgb(0xFFFFFF, 139);
+
     t.textDisabled       = rgb(0x787878);
     t.controlDisabled    = rgb(0x2A2A2A);
     t.borderDisabled     = rgb(0xFFFFFF, 32);
@@ -107,6 +117,16 @@ Theme Theme::classic() {
     t.toggleBgPressed = rgb(0x333338);
     t.toggleBorder    = rgb(0x71717A); // Zinc 500
 
+    t.toolHover         = rgb(0xFFFFFF, 24);
+    t.toolPressed       = rgb(0xFFFFFF, 14);
+    t.toolChecked       = rgb(0x3B82F6, 70);
+    t.toolCheckedBorder = rgb(0x60A5FA); // Blue 400
+
+    t.sliderTrack       = rgb(0x52525B); // Zinc 600
+    t.sliderThumb       = rgb(0x27272A); // Zinc 800
+    t.sliderThumbBorder = rgb(0x71717A); // Zinc 500
+    t.sliderTick        = rgb(0x71717A);
+
     t.textDisabled       = rgb(0x71717A); // Zinc 500
     t.controlDisabled    = rgb(0x27272A); // Zinc 800
     t.borderDisabled     = rgb(0x3F3F46); // Zinc 700
@@ -165,6 +185,16 @@ Theme Theme::nord() {
     t.toggleBgHover   = rgb(0x434C5E);
     t.toggleBgPressed = rgb(0x353B49);
     t.toggleBorder    = rgb(0x7B88A1);
+
+    t.toolHover         = rgb(0xFFFFFF, 20);
+    t.toolPressed       = rgb(0xFFFFFF, 12);
+    t.toolChecked       = rgb(0x88C0D0, 45);
+    t.toolCheckedBorder = rgb(0x88C0D0, 140);
+
+    t.sliderTrack       = rgb(0x4C566A);
+    t.sliderThumb       = rgb(0x3B4252);
+    t.sliderThumbBorder = rgb(0x4C566A);
+    t.sliderTick        = rgb(0x7B88A1);
 
     t.textDisabled       = rgb(0x616E88);
     t.controlDisabled    = rgb(0x333A47);

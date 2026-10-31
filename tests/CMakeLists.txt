@@ -11,6 +11,8 @@ add_executable(velo_tests
     test_document.cpp
     test_enabled.cpp
     test_focus.cpp
+    test_iconbutton.cpp
+    test_image.cpp
     test_invalidate.cpp
     test_layout.cpp
     test_markup.cpp
@@ -18,6 +20,7 @@ add_executable(velo_tests
     test_remove.cpp
     test_scale.cpp
     test_scroll.cpp
+    test_slider.cpp
     test_tabs.cpp
     test_textbox.cpp
     test_textstyles.cpp

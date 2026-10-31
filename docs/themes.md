@@ -26,6 +26,10 @@ their lists, like tabs and context menus, the menu colors (`menu...`).
 Tooltips have their own (`toolTipBg`, `toolTipBorder`, `toolTipText`), the
 menu colors in the built-in themes. Unchecked check boxes and radio
 buttons use `toggleBg`, `toggleBgHover`, `toggleBgPressed` and `toggleBorder`.
+Icon buttons use `toolHover`, `toolPressed`, `toolChecked` and
+`toolCheckedBorder`, and draw monochrome icons in `textPrimary`; sliders use
+`sliderTrack`, `sliderThumb`, `sliderThumbBorder` and `sliderTick` with the
+accent colors (see [Icon buttons, images and sliders](toolbars.md)).
 Disabled widgets draw their text in `textDisabled`, and buttons, text boxes,
 combo boxes and unchecked marks in `controlDisabled` with a `borderDisabled`;
 the default button and checked marks are filled with `accentDisabled` and

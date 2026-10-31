@@ -4,11 +4,15 @@ add_library(velo STATIC
     src/Document.cpp
     src/Grid.cpp
     src/Icon.cpp
+    src/IconButton.cpp
+    src/Image.cpp
     src/Markup.cpp
     src/Menu.cpp
     src/MessageBox.cpp
     src/PlatformChrome.cpp
     src/ScrollViewer.cpp
+    src/Slider.cpp
+    src/Svg.cpp
     src/TabControl.cpp
     src/TextBox.cpp
     src/Theme.cpp
@@ -31,3 +35,8 @@ endif()
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(velo PRIVATE -Wall -Wextra)
 endif()
+
+# nanosvg (third-party C code) renders SVG images; only Svg.cpp includes it
+set_source_files_properties(src/Svg.cpp PROPERTIES
+    INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/third_party/nanosvg
+    COMPILE_OPTIONS -w)

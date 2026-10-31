@@ -40,6 +40,16 @@ ctest --test-dir build --output-on-failure
     scrolling, caret blinking, text input routing, clipboard
   - check boxes and radio buttons: markup, toggling, radio groups, their Tab
     order and arrow keys
+  - images: PNG, BMP and SVG files told apart by their contents, SVG sizes
+    and `currentColor`, rendering at other sizes (sharp SVG, averaged
+    bitmaps without color bleeding, masks), load errors, textures per
+    renderer outliving or outlived by the image
+  - icon buttons: markup and icon errors, size and alignment, clicks and
+    keys, checkable buttons, exclusive groups, a group's single tab stop and
+    arrow keys
+  - sliders: markup and its errors, size, range and snapping, track presses
+    and thumb drags (also outside the window), keys, vertical sliders,
+    disabling mid-drag
   - combo boxes: markup, keys while closed and open, mouse, list placement
     and scrolling, how the open list takes the input in a window
   - tab controls: markup, strip and page layout on every side, strip

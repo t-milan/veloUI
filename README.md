@@ -61,6 +61,10 @@ without a window.
 - **Choices.** `CheckBox`, `RadioButton` groups and a `ComboBox` drop-down
   list with native mouse and keyboard behavior; see
   [Check boxes, radio buttons and combo boxes](docs/choices.md).
+- **Toolbars.** Flat `IconButton`s showing PNG, BMP or SVG icons (SVG
+  sharp at any scale, monochrome icons following the theme), checkable or
+  grouped like radio buttons, and a Windows 11 style `Slider`; see
+  [Icon buttons, images and sliders](docs/toolbars.md).
 - **Margins and scrolling.** Any widget can have a `margin`, and a
   `ScrollViewer` scrolls its content with Windows 11 style scroll bars, the
   wheel and the keyboard, follows the keyboard focus, reports its scroll
@@ -89,9 +93,12 @@ examples/
                            (File > Rename Window..., F2) whose Rename button is disabled while
                            the title is empty, an options dialog with vertical tabs, a
                            combo box, check box and radio buttons (View > Options..., F9)
+  toolbar/                 a document viewer's bottom bar: icon buttons with SVG icons (copied next
+                           to the program), a button group for the view and a zoom slider
 bench/                     velo_bench micro-benchmarks (opt-in)
 tests/                     headless library tests
 external/                  SDL3 / SDL3_ttf MinGW dev packages, fetched by CMake (git-ignored)
+velo/third_party/nanosvg/  SVG parser and rasterizer (zlib license), used for SVG images
 ```
 
 ## Building
@@ -242,8 +249,8 @@ The [docs](docs/README.md) cover each part of the library in depth:
   [Keyboard focus](docs/keyboard-focus.md)
 - Widgets: [Disabled widgets](docs/disabled-widgets.md),
   [Tooltips](docs/tooltips.md), [Text styles](docs/text-styles.md), [Text boxes](docs/text-boxes.md),
-  [Check boxes, radio buttons and combo boxes](docs/choices.md) and
-  [Tabs](docs/tabs.md)
+  [Check boxes, radio buttons and combo boxes](docs/choices.md),
+  [Tabs](docs/tabs.md) and [Icon buttons, images and sliders](docs/toolbars.md)
 - [Themes](docs/themes.md), [High DPI](docs/high-dpi.md) and
   [Window chrome](docs/window-chrome.md)
 - [Benchmarks](docs/benchmarks.md) and [Testing](docs/testing.md)
@@ -251,8 +258,8 @@ The [docs](docs/README.md) cover each part of the library in depth:
 ## Current limitations
 
 - Widgets: `StackPanel`, `Grid`, `ScrollViewer`, `Label`, `Button`, `TextBox`,
-  `CheckBox`, `RadioButton`, `ComboBox` and `TabControl`. Only labels wrap
-  their text.
+  `CheckBox`, `RadioButton`, `ComboBox`, `TabControl`, `IconButton` and
+  `Slider`. Only labels wrap their text.
 - One font family, with text sizes and weights limited to five label styles.
 - Only Windows has been tested: the build, custom chrome (on Windows 11) and
   high DPI.

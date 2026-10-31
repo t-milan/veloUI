@@ -51,6 +51,21 @@ struct Theme {
     SDL_Color toggleBgPressed = {226, 226, 226, 255}; // #E2E2E2
     SDL_Color toggleBorder    = {0, 0, 0, 114};       // Translucent over the fill
 
+    // Icon buttons: no background until the pointer is over them. While
+    // checked, a translucent accent fill and border. Monochrome icons are
+    // drawn in textPrimary (textDisabled while disabled).
+    SDL_Color toolHover         = {0, 0, 0, 15};     // Overlay under the pointer
+    SDL_Color toolPressed       = {0, 0, 0, 10};     // Fainter overlay while pressed
+    SDL_Color toolChecked       = {0, 95, 184, 36};  // Accent, translucent over the background
+    SDL_Color toolCheckedBorder = {0, 95, 184, 110};
+
+    // Sliders: the track up to the thumb, and the thumb's middle, are drawn in
+    // the accent colors (accentDisabled while disabled)
+    SDL_Color sliderTrack       = {0, 0, 0, 114};       // The rest of the track, translucent
+    SDL_Color sliderThumb       = {255, 255, 255, 255}; // #FFFFFF: the thumb's outer disc
+    SDL_Color sliderThumbBorder = {0, 0, 0, 30};        // Translucent over sliderThumb
+    SDL_Color sliderTick        = {0, 0, 0, 114};
+
     // Disabled widgets (Widget::setEnabled): their text, and the fill and border
     // of buttons, text boxes, combo boxes and unchecked marks. The default button
     // and checked marks are filled with accentDisabled, marked in accentTextDisabled.

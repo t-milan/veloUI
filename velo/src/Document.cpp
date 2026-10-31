@@ -2,7 +2,10 @@
 
 #include "velo/ComboBox.h"
 #include "velo/Grid.h"
+#include "velo/IconButton.h"
+#include "velo/Image.h"
 #include "velo/ScrollViewer.h"
+#include "velo/Slider.h"
 #include "velo/TabControl.h"
 #include "velo/TextBox.h"
 #include "velo/ToggleButton.h"
@@ -12,8 +15,10 @@
 #include <cctype>
 #include <charconv>
 #include <climits>
+#include <cmath>
 #include <initializer_list>
 #include <iterator>
+#include <map>
 #include <optional>
 #include <string_view>
 #include <utility>
@@ -41,6 +46,16 @@ std::optional<int> toInt(std::string_view s) {
     int value = 0;
     const auto [end, error] = std::from_chars(s.data(), s.data() + s.size(), value);
     if (s.empty() || error != std::errc() || end != s.data() + s.size()) return std::nullopt;
+    return value;
+}
+
+// A number such as "-12", "0.25" or "1e3", with optional whitespace around it
+std::optional<double> toDecimal(std::string_view s) {
+    s = trim(s);
+    if (!s.empty() && s.front() == '+') return std::nullopt;
+    double value = 0;
+    const auto [end, error] = std::from_chars(s.data(), s.data() + s.size(), value);
+    if (s.empty() || error != std::errc() || end != s.data() + s.size() || !std::isfinite(value)) return std::nullopt;
     return value;
 }
 
@@ -106,6 +121,32 @@ public:
         invalid(name, *value, "a whole number, 0 or more, or 'auto'");
     }
 
+    // A number from min to max, such as "0.5"
+    double decimal(const char* name, double def, double min = -HUGE_VAL, double max = HUGE_VAL) const {
+        const std::string* value = find(name);
+        if (!value) return def;
+        if (const auto n = toDecimal(*value); n && *n >= min && *n <= max) return *n;
+        if (min == -HUGE_VAL) invalid(name, *value, "a number");
+        invalid(name, *value, "a number, " + formatNumber(min) + " or more" +
+                                  (max == HUGE_VAL ? "" : ", up to " + formatNumber(max)));
+    }
+
+    // Numbers separated by commas, such as "25,50,100"
+    std::vector<double> decimals(const char* name) const {
+        const std::string* value = find(name);
+        if (!value) return {};
+        std::vector<double> numbers;
+        size_t pos = 0;
+        for (;;) {
+            const size_t comma = value->find(',', pos);
+            const auto number  = toDecimal(std::string_view(*value).substr(pos, comma == std::string::npos ? comma : comma - pos));
+            if (!number) invalid(name, *value, "numbers separated by commas, such as '25,50,100'");
+            numbers.push_back(*number);
+            if (comma == std::string::npos) return numbers;
+            pos = comma + 1;
+        }
+    }
+
     Thickness thickness(const char* name, Thickness def) const {
         const std::string* value = find(name);
         if (!value) return def;
@@ -158,6 +199,12 @@ private:
         return it != node_.attributes.end() ? &it->second : nullptr;
     }
 
+    static std::string formatNumber(double value) {
+        char text[32];
+        SDL_snprintf(text, sizeof text, "%g", value);
+        return text;
+    }
+
     static std::string wholeNumber(int min, int max) {
         if (min == max) return std::to_string(min);
         if (max != INT_MAX) return "a whole number from " + std::to_string(min) + " to " + std::to_string(max);
@@ -188,6 +235,28 @@ ScrollViewer::ScrollBar scrollBar(const Attributes& attrs, const char* name, Scr
                          {{"auto", ScrollBar::Auto}, {"visible", ScrollBar::Visible}, {"hidden", ScrollBar::Hidden},
                           {"disabled", ScrollBar::Disabled}},
                          "'auto', 'visible', 'hidden' or 'disabled'");
+}
+
+// The image at path, loaded once while widgets use it. A relative path is
+// looked for in the current directory, then in the program's.
+std::shared_ptr<Image> loadIcon(const MarkupNode& node, const std::string& path) {
+    static std::map<std::string, std::weak_ptr<Image>> loaded;
+    std::string found = path;
+    const bool relative = !path.empty() && path[0] != '/' && path[0] != '\\' && path.find(':') == std::string::npos;
+    if (relative && !SDL_GetPathInfo(path.c_str(), nullptr)) {
+        if (const char* base = SDL_GetBasePath()) {
+            const std::string beside = base + path;
+            if (SDL_GetPathInfo(beside.c_str(), nullptr)) found = beside;
+        }
+    }
+    if (auto image = loaded[found].lock()) return image;
+    try {
+        auto image    = Image::load(found);
+        loaded[found] = image;
+        return image;
+    } catch (const ImageError& e) {
+        fail(node, "invalid icon=\"" + path + "\" on " + element(node) + ": " + e.what());
+    }
 }
 
 // Attributes every widget element supports: see registerId() and applyCommonAttributes()
@@ -360,6 +429,35 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
         button->setDefault(attrs.flag("default", false));
         button->setCancel(attrs.flag("cancel", false));
         widget = std::move(button);
+    } else if (node.tag == "IconButton") {
+        checkAttributes(node, {"icon", "iconsize", "monochrome", "checkable", "checked", "group"});
+        checkNoContent(node);
+        const std::string path = attrs.text("icon");
+        auto button = std::make_unique<IconButton>(path.empty() ? nullptr : loadIcon(node, path));
+        button->setIconSize(attrs.number("iconsize", IconButton::kIconSize, 1));
+        button->setMonochrome(attrs.flag("monochrome", false));
+        button->checkable = attrs.flag("checkable", false);
+        button->group     = attrs.text("group");
+        button->setChecked(attrs.flag("checked", false)); // Not in the tree yet: leaves the others alone
+        widget = std::move(button);
+    } else if (node.tag == "Slider") {
+        checkAttributes(node, {"orientation", "minimum", "maximum", "value", "step", "pagestep", "tickfrequency",
+                               "ticks"});
+        checkNoContent(node);
+        using Orientation = Slider::Orientation;
+        auto slider       = std::make_unique<Slider>();
+        slider->setOrientation(attrs.keyword("orientation", Orientation::Horizontal,
+                                             {{"horizontal", Orientation::Horizontal}, {"vertical", Orientation::Vertical}},
+                                             "'horizontal' or 'vertical'"));
+        const double minimum = attrs.decimal("minimum", slider->minimum());
+        const double maximum = attrs.decimal("maximum", std::max(slider->maximum(), minimum), minimum);
+        slider->setRange(minimum, maximum);
+        slider->setValue(attrs.decimal("value", minimum, minimum, maximum));
+        slider->setStep(attrs.decimal("step", slider->step(), 0));
+        slider->setPageStep(attrs.decimal("pagestep", slider->pageStep(), 0));
+        slider->setTickFrequency(attrs.decimal("tickfrequency", 0, 0));
+        slider->setTicks(attrs.decimals("ticks"));
+        widget = std::move(slider);
     } else if (node.tag == "TextBox") {
         checkAttributes(node, {"text", "placeholder"});
         checkNoContent(node);

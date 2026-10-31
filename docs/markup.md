@@ -27,6 +27,8 @@ one `Menu` (see [Menus](menus.md)), before or after the content.
 | `RadioButton` | `text`, `checked` (`false`), `group` (none: the radio buttons of the same parent) |
 | `ComboBox`   | `placeholder`, `selectedindex` (-1: none); contains `Item`s. As wide as its widest item; at least 32 px tall. |
 | `Item`       | `text`: an entry of a `ComboBox`                             |
+| `IconButton` | `icon` (a PNG, BMP or SVG file; none), `iconsize` (16), `monochrome` (`false`), `checkable` (`false`), `checked` (`false`), `group` (none). The icon plus 4 px on every side; left-aligned and vertically centered by default. See [Icon buttons](toolbars.md#icon-buttons). |
+| `Slider`     | `orientation` (`horizontal` or `vertical`), `minimum` (0), `maximum` (100), `value` (the minimum), `step` (1; 0: any value), `pagestep` (10), `tickfrequency` (0: none), `ticks` (values such as `25,50`). Wants 120 px along and 32 px across. See [Sliders](toolbars.md#sliders). |
 | `TabControl` | `placement` (`top`, `bottom`, `left` or `right`), `tabstyle` (`folder` or `selector`), `compact` (`false`), `selectedindex` (0), `allowreorder` (`false`), `allowrename` (`false`), `closebuttons` (`false`); contains `TabItem`s |
 | `TabItem`    | `header`, `closable` (`true`); contains the page's content    |
 | `Menu`       | Menu bar; contains top-level `MenuItem`s                      |
@@ -74,7 +76,10 @@ Attribute names and element names are case-sensitive. In values, keywords
 around numbers and keywords are ignored. Sizes, minimum sizes, padding,
 spacing, `row` and `column` can't be negative, spans are at least 1, and a
 `selectedindex` must name an item or tab (or be -1 on a `ComboBox`). Margins
-may be negative. A menu item's `shortcut` must be one `parseShortcut()`
+may be negative. A `Slider`'s numbers may have decimals (`0.5`, `1e3`); its
+`maximum` must be at least its `minimum`, and its `value` between them. An
+`IconButton`'s `icon` must load: a relative path is looked for in the
+current directory, then in the program's. A menu item's `shortcut` must be one `parseShortcut()`
 understands (see [Menus](menus.md)); from code, `setShortcut()` also takes
 text that is only shown.
 
@@ -86,7 +91,7 @@ markup (an unclosed or mismatched tag, an unquoted value), an unknown element
 or attribute, an attribute value that doesn't parse or is out of range, an
 element in the wrong place (a `TabItem` outside a `TabControl`, children of a
 `Button` other than a `ContextMenu`, two `ContextMenu`s in one element) or an
-`id` used twice. Its `what()` gives the place, counting lines
+`id` used twice, or an icon that doesn't load. Its `what()` gives the place, counting lines
 from the start of the markup string; errors about an element or its
 attributes point at the element's `<`:
 
