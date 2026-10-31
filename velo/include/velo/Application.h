@@ -3,6 +3,7 @@
 #include "velo/Theme.h"
 #include "velo/Window.h"
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -50,6 +51,15 @@ public:
     // what changed, without waiting. Returns false once the application should quit. run() is
     // this in a loop; call it directly to drive VeloUI from another loop (or tests).
     bool processEvents();
+
+    // Runs fn on the thread that runs the event loop (the UI thread), in run()
+    // or the next processEvents(), after the events waiting then and before
+    // the windows repaint, so what it changes shows. Safe to call from any
+    // thread while the Application exists, e.g. from SDL_ShowOpenFileDialog's
+    // callback, and from the UI thread itself to run something once the
+    // current events are handled. Functions run in the order posted; those
+    // still waiting when the application quits don't run.
+    void post(std::function<void()> fn);
 
     // Makes run() return after the current events, closing all windows
     void quit();
@@ -127,6 +137,7 @@ private:
     Uint64 nextTick() const;                   // The earliest tick due in any window; 0 if none
     void applyTheme(const Theme& theme);       // To theme_ and every open window
     void handleEvent(const SDL_Event& event);
+    void runPosted(); // The functions posted so far
     void windowClosed(Window& window);         // Quits after the last top-level window
     void destroyClosedWindows();
 
@@ -141,6 +152,11 @@ private:
     ToolTipTimes toolTipTimes_;
     std::vector<std::unique_ptr<Window>> windows_;
     bool quitting_ = false;
+
+    // Functions post()ed from any thread, and the event that wakes run() for them
+    SDL_Mutex* postLock_ = nullptr;
+    std::vector<std::function<void()>> posted_;
+    Uint32 wakeEvent_ = 0;
 };
 
 } // namespace velo

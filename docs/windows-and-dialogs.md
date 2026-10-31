@@ -52,6 +52,31 @@ Closing:
 `Application::processEvents()` handles the queued events once, without
 waiting, for driving VeloUI from another loop or tests.
 
+`onFileDropped(path, at)` runs for each file dropped on a window, e.g. from
+Explorer, with its UTF-8 path and where it was dropped, in window
+coordinates; not while the window has a dialog open.
+
+`Application::post(fn)` runs `fn` on the UI thread: in `run()` or the next
+`processEvents()`, after the events waiting then and before the windows
+repaint, waking `run()` if it is waiting for events. It is safe to call from
+any thread while the `Application` exists, so callbacks that SDL runs on
+another thread can hand their results to the UI:
+
+```cpp
+SDL_ShowOpenFileDialog(
+    [](void* data, const char* const* files, int) {
+        auto* viewer = static_cast<Viewer*>(data);
+        if (!files || !files[0]) return;           // Cancelled, or an error
+        std::string path = files[0];
+        viewer->app.post([viewer, path] { viewer->open(path); });
+    },
+    &viewer, window.sdlWindow(), filters, 1, nullptr, false);
+```
+
+From the UI thread, `post()` runs something once the current events are
+handled. Functions run in the order posted; those still waiting when the
+application quits don't run.
+
 ## Limitations
 
 - Message box lines don't wrap; break long messages with `\n`.

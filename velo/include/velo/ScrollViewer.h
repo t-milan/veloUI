@@ -23,7 +23,7 @@ namespace velo {
 // first (see Window): arrows scroll a step, PgUp/PgDn a page, Home/End to the
 // top and bottom. Moving the focus with the keyboard scrolls the focused widget
 // into view. Bars: drag the thumb, or press the track to page towards the
-// pointer.
+// pointer. Ctrl+wheel zooms instead, for a scroll viewer with onZoom.
 class ScrollViewer : public Widget {
 public:
     enum class ScrollBar {
@@ -35,6 +35,21 @@ public:
 
     static constexpr int kBarSize = 12; // Thickness of a scroll bar, in logical pixels
     static constexpr int kStep    = 48; // Logical pixels scrolled per wheel notch or arrow key
+
+    // Called whenever offset() changes: by the wheel, the bars, keys,
+    // scrollTo(), bringIntoView() and the like, and when a layout clamps the
+    // offset (the content shrank or the viewport grew) or rescales it for
+    // another scale. It can change widgets, such as a label's text: a change
+    // made during layout is reported once the layout is done (see
+    // Widget::notify()), and a callback raised then sees the new layout.
+    std::function<void()> onScrolled;
+
+    // Ctrl+wheel over the scroll viewer: zoom by notches, positive to zoom in
+    // (the wheel turned away from you, as for scrolling up), centered on at,
+    // the pointer in window coordinates. Then Ctrl+wheel doesn't scroll; it
+    // goes to the innermost scroll viewer under the pointer that has onZoom.
+    // Without one, Ctrl+wheel scrolls like the wheel.
+    std::function<void(float notches, SDL_Point at)> onZoom;
 
     ScrollBar verticalScrollBar() const { return vertical_; }
     ScrollBar horizontalScrollBar() const { return horizontal_; }
@@ -83,6 +98,7 @@ private:
     bool scrolls(ScrollBar bar) const { return bar != ScrollBar::Disabled; }
     std::pair<bool, bool> barsFor(SDL_Point wants, SDL_Point area) const; // {vertical, horizontal} shown
     void arrangeContent();
+    void scrolled(); // Calls onScrolled, now or after the layout
     int page(bool vertical) const; // Scrolled by PgUp/PgDn or a press on the track
     bool wheel(const SDL_Event& event);
     SDL_Rect barRect(Part part) const;     // Empty if that bar isn't shown

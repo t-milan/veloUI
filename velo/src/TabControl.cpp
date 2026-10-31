@@ -105,6 +105,39 @@ void TabControl::moveTab(int from, int to) {
     invalidate(false);
 }
 
+std::unique_ptr<TabItem> TabControl::removeTab(int index) {
+    TabItem* removed = tab(index);
+    if (!removed) return nullptr;
+    endDrag(true);
+    endRename(index != renaming_); // Its own edit is dropped
+    pressed_ = hot_ = closeHot_ = closePressed_ = middlePressed_ = -1; // Indices after it move
+    std::unique_ptr<Widget> child = removeChild(*removed);
+    if (index < selected_ || selected_ >= tabCount()) --selected_; // The next tab, else the one before; -1 if none
+    placeTabs();
+    if (laidOut_) {
+        scrollStrip(offset_); // Clamped to the shorter strip
+        scrollToTab(selected_);
+        arrangePages();
+    }
+    return std::unique_ptr<TabItem>(static_cast<TabItem*>(child.release()));
+}
+
+bool TabControl::closeTab(int index) {
+    TabItem* closing = tab(index);
+    if (!closing) return false;
+    if (onTabCloseRequested && !onTabCloseRequested(index)) return false;
+    const int at = indexOf(*closing); // The handler may have moved or removed tabs
+    if (at >= 0) removeTab(at);       // Unless it removed this one itself
+    return true;
+}
+
+bool TabControl::closeByUser(int index) {
+    const TabItem* before = selectedTab();
+    if (!closeTab(index)) return false;
+    if (selectedTab() != before && onSelectionChanged) onSelectionChanged(); // Also to none
+    return true;
+}
+
 void TabControl::movePage(int from, int to) {
     if (from == to) return;
     const auto first = children.begin();
@@ -143,7 +176,8 @@ int TabControl::nextUsable(int from, int step, bool wrap) const {
 void TabControl::measureHeader(TabItem& tab) {
     tab.textWidth_ = tab.measured_.measure(metrics_, tab.header_, headerFont(metrics_)).x;
     const Sizes& s = sizes();
-    tab.size_      = vertical() ? px(s.tabHeight) : std::max(tab.textWidth_ + px(s.paddingX) * 2, px(s.minTabWidth));
+    tab.size_      = vertical() ? px(s.tabHeight)
+                                : std::max(tab.textWidth_ + px(s.paddingX) * 2 + closeRoom(tab), px(s.minTabWidth));
 }
 
 SDL_Point TabControl::measureContent(const LayoutContext& ctx, SDL_Point available) {
@@ -158,7 +192,7 @@ SDL_Point TabControl::measureContent(const LayoutContext& ctx, SDL_Point availab
     for (int i = 0; i < count; ++i) {
         measureHeader(item(i));
         length += item(i).size_;
-        widest = std::max(widest, item(i).textWidth_);
+        widest = std::max(widest, item(i).textWidth_ + closeRoom(item(i)));
     }
     const Sizes& s = sizes();
     thickness_     = vertical() ? std::max(widest + px(s.verticalInset) * 2, px(s.minStripWidth))
@@ -292,6 +326,27 @@ int TabControl::tabAt(int x, int y) const {
     return -1;
 }
 
+SDL_Rect TabControl::tabFace(int index) const {
+    const SDL_Rect slot = tabRect(index);
+    return folder() && index != selected_ ? growAcross(slot, -px(sizes().folderDrop), 0) : slot;
+}
+
+SDL_Rect TabControl::closeButtonRect(int index) const {
+    const TabItem* tab = this->tab(index);
+    if (!tab || !hasCloseButton(*tab)) return {0, 0, 0, 0};
+    // At the tab's end, half its header's padding from it
+    const SDL_Rect face = tabFace(index);
+    const int size      = px(sizes().closeButton);
+    const int end       = px(vertical() ? sizes().verticalInset : sizes().paddingX) / 2;
+    return {face.x + face.w - end - size, face.y + (face.h - size) / 2, size, size};
+}
+
+int TabControl::closeButtonAt(int x, int y) const {
+    if (!contains(strip_, x, y) || dragging_) return -1;
+    const int index = usableTabAt(x, y);
+    return index >= 0 && contains(closeButtonRect(index), x, y) ? index : -1;
+}
+
 Widget* TabControl::contextTargetAt(int x, int y) {
     TabItem* item = tab(tabAt(x, y));
     return item ? static_cast<Widget*>(item) : this;
@@ -419,6 +474,11 @@ bool TabControl::handleEvent(const SDL_Event& e) {
             hot_  = hot;
             dirty = true;
         }
+        const int closeHot = closeButtonAt(x, y);
+        if (closeHot != closeHot_) {
+            closeHot_ = closeHot;
+            dirty     = true;
+        }
         break;
     }
     case SDL_EVENT_MOUSE_BUTTON_DOWN: {
@@ -438,6 +498,19 @@ bool TabControl::handleEvent(const SDL_Event& e) {
             endRename(true); // A press anywhere else keeps the new name
             dirty = true;
         }
+        // A close button acts on release over it, without selecting its tab; a
+        // middle-click closes a tab with a close button
+        if (e.button.button == SDL_BUTTON_LEFT && closeButtonAt(x, y) >= 0) {
+            closePressed_ = closeButtonAt(x, y);
+            return true;
+        }
+        if (e.button.button == SDL_BUTTON_MIDDLE) {
+            const int middle = usableTabAt(x, y);
+            if (middle >= 0 && hasCloseButton(item(middle))) {
+                middlePressed_ = middle;
+                return true;
+            }
+        }
         const int index = e.button.button == SDL_BUTTON_LEFT ? usableTabAt(x, y) : -1;
         if (index >= 0) {
             if (e.button.clicks >= 2 && index == selected_ && startRename(index)) {
@@ -452,15 +525,29 @@ bool TabControl::handleEvent(const SDL_Event& e) {
         }
         break;
     }
-    case SDL_EVENT_MOUSE_BUTTON_UP:
+    case SDL_EVENT_MOUSE_BUTTON_UP: {
+        const int x = toPixel(e.button.x), y = toPixel(e.button.y);
+        const int closing = e.button.button == SDL_BUTTON_LEFT     ? std::exchange(closePressed_, -1)
+                            : e.button.button == SDL_BUTTON_MIDDLE ? std::exchange(middlePressed_, -1)
+                                                                   : -1;
+        if (closing >= 0) {
+            const bool over = e.button.button == SDL_BUTTON_LEFT ? closeButtonAt(x, y) == closing
+                                                                 : usableTabAt(x, y) == closing;
+            if (over) closeByUser(closing);
+            hot_      = usableTabAt(x, y); // Another tab may be there now
+            closeHot_ = closeButtonAt(x, y);
+            return true;
+        }
         if (isRenaming()) dirty |= editor_.handleEvent(e);
         if (e.button.button == SDL_BUTTON_LEFT && pressed_ >= 0) {
             endDrag(true);
-            pressed_ = -1;
-            hot_     = usableTabAt(toPixel(e.button.x), toPixel(e.button.y));
-            dirty    = true;
+            pressed_  = -1;
+            hot_      = usableTabAt(x, y);
+            closeHot_ = closeButtonAt(x, y);
+            dirty     = true;
         }
         break;
+    }
     case SDL_EVENT_MOUSE_WHEEL: {
         const int x = toPixel(e.wheel.mouse_x), y = toPixel(e.wheel.mouse_y);
         if (!contains(strip_, x, y)) break;
@@ -473,7 +560,8 @@ bool TabControl::handleEvent(const SDL_Event& e) {
             if (by) wheelRest_ = 0; // At the end: don't save up movement past it
             return false;
         }
-        hot_ = usableTabAt(x, y);
+        hot_      = usableTabAt(x, y);
+        closeHot_ = closeButtonAt(x, y);
         return true;
     }
     default:
@@ -587,7 +675,7 @@ void TabControl::render(RenderContext& ctx) {
     for (int i = 0; i < tabCount(); ++i) {
         if (!(onTop && i == selected_)) renderTab(ctx, i);
     }
-    if (onTop) renderTab(ctx, selected_); // Over the others
+    if (onTop && tab(selected_)) renderTab(ctx, selected_); // Over the others; none without tabs
     if (isRenaming()) editor_.render(ctx);
 }
 
@@ -649,14 +737,39 @@ void TabControl::renderTab(RenderContext& ctx, int index) {
 
     if (index == renaming_) return; // The rename box covers the header
     const SDL_Color color = !enabled ? theme.textDisabled : (selected ? theme.textPrimary : theme.textSecondary);
+    renderHeader(ctx, index, slot, color);
+    renderCloseButton(ctx, index, color);
+}
+
+void TabControl::renderHeader(RenderContext& ctx, int index, const SDL_Rect& face, SDL_Color color) {
+    // Centered on a horizontal tab, after the inset on a vertical one, either
+    // way clear of the close button
+    TabItem& tab = item(index);
     tab.cache_.update(ctx, tab.header_, color, headerFont(ctx));
     if (!tab.cache_.texture) return;
-    const int textInset = px(sizes().verticalInset);
-    const int textX     = vertical() ? slot.x + textInset : slot.x + (slot.w - tab.cache_.width) / 2;
-    const SDL_Rect text = {textX, slot.y + (slot.h - tab.cache_.height) / 2, tab.cache_.width, tab.cache_.height};
-    const SDL_Rect room = vertical() ? SDL_Rect{slot.x + textInset, slot.y, slot.w - textInset * 2, slot.h} : slot;
-    ClipScope scope(renderer, room);
-    if (!scope.empty()) drawTexture(renderer, tab.cache_.texture, text);
+    const int textInset = px(sizes().verticalInset), close = closeRoom(tab);
+    const int textX     = vertical() ? face.x + textInset : face.x + (face.w - close - tab.cache_.width) / 2;
+    const SDL_Rect text = {textX, face.y + (face.h - tab.cache_.height) / 2, tab.cache_.width, tab.cache_.height};
+    const int closeEnd  = close ? close + px(sizes().paddingX) / 2 : 0; // The button and the gap before it
+    const SDL_Rect room = vertical() ? SDL_Rect{face.x + textInset, face.y, face.w - textInset * 2 - close, face.h}
+                                     : SDL_Rect{face.x, face.y, face.w - closeEnd, face.h};
+    ClipScope scope(ctx.renderer, room);
+    if (!scope.empty()) drawTexture(ctx.renderer, tab.cache_.texture, text);
+}
+
+void TabControl::renderCloseButton(RenderContext& ctx, int index, SDL_Color color) {
+    const SDL_Rect button = closeButtonRect(index);
+    if (button.w <= 0) return;
+    // Shaded while the pointer is over it, more while it is pressed there
+    const Theme& theme = ctx.theme;
+    const int radius   = px(theme.cornerRadius);
+    if (index == closeHot_) {
+        fillRoundedRect(ctx.renderer, button, radius, theme.menuHighlight);
+        if (index == closePressed_) fillRoundedRect(ctx.renderer, button, radius, theme.menuHighlight);
+    }
+    const int glyph = px(kCloseGlyph);
+    drawGlyph(ctx.renderer, Glyph::Cross,
+              {button.x + (button.w - glyph) / 2, button.y + (button.h - glyph) / 2, glyph, glyph}, color);
 }
 
 void TabControl::renderFolderTab(RenderContext& ctx, int index) {
@@ -670,7 +783,7 @@ void TabControl::renderFolderTab(RenderContext& ctx, int index) {
     // Like Qt's Fusion tabs: the selected tab has the pane's color and stands out,
     // the others sit lower in a darker shade, lighter while hovered. Neighbours
     // share a border: each is drawn a line longer, under the next one.
-    const SDL_Rect face = growAcross(tabRect(index), selected ? 0 : -px(sizes().folderDrop), 0);
+    const SDL_Rect face = tabFace(index);
     SDL_Rect shape      = face;
     (vertical() ? shape.h : shape.w) += line;
     // As far below the window background as the pane is above it: darker in light and dark themes
@@ -693,14 +806,8 @@ void TabControl::renderFolderTab(RenderContext& ctx, int index) {
 
     if (index == renaming_) return; // The rename box covers the header
     const SDL_Color color = enabled ? theme.textPrimary : theme.textDisabled;
-    tab.cache_.update(ctx, tab.header_, color, headerFont(ctx));
-    if (!tab.cache_.texture) return;
-    const int textInset = px(sizes().verticalInset);
-    const int textX     = vertical() ? face.x + textInset : face.x + (face.w - tab.cache_.width) / 2;
-    const SDL_Rect text = {textX, face.y + (face.h - tab.cache_.height) / 2, tab.cache_.width, tab.cache_.height};
-    const SDL_Rect room = vertical() ? SDL_Rect{face.x + textInset, face.y, face.w - textInset * 2, face.h} : face;
-    ClipScope scope(renderer, room);
-    if (!scope.empty()) drawTexture(renderer, tab.cache_.texture, text);
+    renderHeader(ctx, index, face, color);
+    renderCloseButton(ctx, index, color);
 }
 
 } // namespace velo

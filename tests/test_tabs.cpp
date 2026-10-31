@@ -1,7 +1,8 @@
 // Tab controls: markup, strip and page layout for every placement, the strip
 // scrolling to the selected tab, then in windows (on SDL's offscreen video
 // driver) selecting with the mouse and keys, Ctrl+Tab from inside a page, the
-// focus leaving hidden pages, dragging tabs to reorder them and renaming them.
+// focus leaving hidden pages, dragging tabs to reorder them, renaming them and
+// closing them.
 #include <velo/Application.h>
 #include <velo/Document.h>
 #include <velo/TabControl.h>
@@ -934,10 +935,10 @@ TEST_CASE(tab_controls_render_in_every_theme_and_state) {
                     <TabItem header="One"><Label text="1" /></TabItem>
                     <TabItem header="Two" />
                 </TabControl>
-                <TabControl id="bottom" tabstyle="selector" placement="bottom" column="1">
+                <TabControl id="bottom" tabstyle="selector" placement="bottom" closebuttons="true" column="1">
                     <TabItem header="One" /><TabItem header="Two" />
                 </TabControl>
-                <TabControl id="left" tabstyle="selector" placement="left" row="1">
+                <TabControl id="left" tabstyle="selector" placement="left" closebuttons="true" row="1">
                     <TabItem header="One" /><TabItem header="Two" />
                 </TabControl>
                 <TabControl id="right" tabstyle="selector" placement="right" row="1" column="1">
@@ -947,7 +948,7 @@ TEST_CASE(tab_controls_render_in_every_theme_and_state) {
                     <TabItem header="One"><Label text="1" /></TabItem>
                     <TabItem header="Two" enabled="false" />
                 </TabControl>
-                <TabControl id="folderLeft" placement="left" compact="true" row="2" column="1">
+                <TabControl id="folderLeft" placement="left" compact="true" closebuttons="true" row="2" column="1">
                     <TabItem header="One" /><TabItem header="Two" />
                 </TabControl>
             </Grid>
@@ -974,4 +975,210 @@ TEST_CASE(tab_controls_render_in_every_theme_and_state) {
             f.app.processEvents();
         }
     }
+
+    // A hovered and a pressed close button
+    auto* left         = window.getById<TabControl>("left");
+    const SDL_Point at = centerOf(left->closeButtonRect(1));
+    mouseAt(window, SDL_EVENT_MOUSE_MOTION, at.x, at.y);
+    f.app.processEvents();
+    mouseAt(window, SDL_EVENT_MOUSE_BUTTON_DOWN, at.x, at.y);
+    f.app.processEvents();
+    mouseAt(window, SDL_EVENT_MOUSE_BUTTON_UP, at.x + 200, at.y);
+    f.app.processEvents();
+    CHECK_EQ(left->tabCount(), 2);
+}
+
+// --- Closing tabs ---
+
+namespace {
+
+std::string closableTabs(const char* attributes) {
+    return std::string(R"(<Window title="Tabs" chrome="system" width="500" height="240">
+            <TabControl id="tabs" closebuttons="true" )") + attributes + R"(>
+                <TabItem id="t0" header="General">
+                    <StackPanel><TextBox id="name" /><Button id="b0" text="Zero" /></StackPanel>
+                </TabItem>
+                <TabItem id="t1" header="Home" closable="false">
+                    <StackPanel><Button id="b1" text="One" /></StackPanel>
+                </TabItem>
+                <TabItem id="t2" header="About">
+                    <StackPanel><Button id="b2" text="Two" /></StackPanel>
+                </TabItem>
+            </TabControl>
+        </Window>)";
+}
+
+void clickAt(AppFixture& f, Window& window, SDL_Point at, Uint8 button = SDL_BUTTON_LEFT) {
+    mouseButton(window, SDL_EVENT_MOUSE_BUTTON_DOWN, at.x, at.y, button);
+    mouseButton(window, SDL_EVENT_MOUSE_BUTTON_UP, at.x, at.y, button);
+    f.app.processEvents();
+}
+
+} // namespace
+
+TEST_CASE(close_buttons_from_markup_widen_closable_tabs) {
+    velo::UIDocument plain  = layOut(threeTabs(""));
+    velo::UIDocument closer = layOut(threeTabs(R"(closebuttons="true")"));
+    auto& without = *plain.getById<TabControl>("tabs");
+    auto& with    = *closer.getById<TabControl>("tabs");
+    CHECK(!without.hasCloseButtons());
+    CHECK(with.hasCloseButtons());
+    CHECK(with.tab(0)->isClosable());
+    CHECK_EQ(str(without.closeButtonRect(0)), std::string("0,0 0x0"));
+
+    // "General": 56 px of text, 12 px either side, then the 20 px button,
+    // ending 6 px from the tab's end; the folder style's other tabs sit 3 px lower
+    CHECK_EQ(with.tabRect(0).w, without.tabRect(0).w + 20);
+    CHECK_EQ(str(with.tabRect(0)), std::string("0,0 100x36"));
+    CHECK_EQ(str(with.closeButtonRect(0)), std::string("74,8 20x20"));
+    CHECK_EQ(with.closeButtonRect(1).y, 8 + 1); // Centered on the lower face: 33 px from 3 down
+    CHECK_EQ(with.closeButtonAt(80, 15), 0);
+    CHECK_EQ(with.closeButtonAt(60, 15), -1);
+
+    velo::UIDocument mixed = layOut(R"(<Window><TabControl id="tabs" closebuttons="true">
+            <TabItem header="General" closable="false" /><TabItem header="Other" />
+        </TabControl></Window>)");
+    auto& tabs = *mixed.getById<TabControl>("tabs");
+    CHECK(!tabs.tab(0)->isClosable());
+    CHECK_EQ(tabs.tabRect(0).w, 80);
+    CHECK_EQ(str(tabs.closeButtonRect(0)), std::string("0,0 0x0"));
+    CHECK(tabs.closeButtonRect(1).w > 0);
+
+    // Vertical tabs: the strip widens for the button, at the tab's end
+    velo::UIDocument side = layOut(R"(<Window><TabControl id="tabs" placement="left" closebuttons="true">
+            <TabItem header="General" /><TabItem header="A" />
+        </TabControl></Window>)");
+    auto& vertical = *side.getById<TabControl>("tabs");
+    CHECK_EQ(vertical.stripRect().w, 56 + 32 + 20);
+    const SDL_Rect button = vertical.closeButtonRect(0);
+    CHECK_EQ(button.x + button.w, vertical.stripRect().w - 8);
+}
+
+TEST_CASE(clicking_a_close_button_closes_the_tab_without_selecting_it) {
+    AppFixture f;
+    Window& window   = f.app.createWindow(closableTabs(""));
+    TabControl& tabs = tabsOf(window);
+    int changes = 0;
+    tabs.onSelectionChanged = [&] { ++changes; };
+    auto* name = window.getById<TextBox>("name");
+    window.setFocus(name);
+
+    // Another tab: the selection and the focus stay
+    clickAt(f, window, centerOf(tabs.closeButtonRect(2)));
+    CHECK_EQ(headers(tabs), std::string("General|Home"));
+    CHECK_EQ(tabs.selectedIndex(), 0);
+    CHECK(window.focusedWidget() == name);
+    CHECK_EQ(changes, 0);
+    CHECK(window.getById<Button>("b2") == nullptr); // Its ids are gone
+    CHECK(window.getById<TabItem>("t2") == nullptr);
+
+    // The selected tab, with the focus on its page: the next tab is selected
+    // and the focus goes to the tab control
+    clickAt(f, window, centerOf(tabs.closeButtonRect(0)));
+    CHECK_EQ(headers(tabs), std::string("Home"));
+    CHECK_EQ(tabs.selectedIndex(), 0);
+    CHECK(window.focusedWidget() == &tabs);
+    CHECK_EQ(changes, 1);
+    CHECK(window.getById<TextBox>("name") == nullptr);
+    CHECK(window.getById<Button>("b1")->bounds.w > 0); // Its page is shown
+
+    // Home isn't closable
+    CHECK_EQ(str(tabs.closeButtonRect(0)), std::string("0,0 0x0"));
+    clickAt(f, window, centerOf(tabs.tabRect(0)), SDL_BUTTON_MIDDLE);
+    CHECK_EQ(tabs.tabCount(), 1);
+}
+
+TEST_CASE(a_close_button_acts_on_release_over_it) {
+    AppFixture f;
+    Window& window   = f.app.createWindow(closableTabs(""));
+    TabControl& tabs = tabsOf(window);
+    const SDL_Point at = centerOf(tabs.closeButtonRect(2));
+    mouseButton(window, SDL_EVENT_MOUSE_BUTTON_DOWN, at.x, at.y);
+    mouseButton(window, SDL_EVENT_MOUSE_BUTTON_UP, at.x - 40, at.y); // Moved off it
+    f.app.processEvents();
+    CHECK_EQ(tabs.tabCount(), 3);
+    CHECK_EQ(tabs.selectedIndex(), 0);
+    CHECK(window.focusedWidget() == nullptr); // Nor did the press focus the tab control
+
+    // A middle-click anywhere on a closable tab closes it
+    clickAt(f, window, centerOf(tabs.tabRect(2)), SDL_BUTTON_MIDDLE);
+    CHECK_EQ(headers(tabs), std::string("General|Home"));
+
+    // A disabled tab's button does nothing
+    tabs.tab(0)->setEnabled(false);
+    f.app.processEvents();
+    const SDL_Point button = centerOf(tabs.closeButtonRect(0));
+    CHECK_EQ(tabs.closeButtonAt(button.x, button.y), -1);
+    clickAt(f, window, button);
+    clickAt(f, window, centerOf(tabs.tabRect(0)), SDL_BUTTON_MIDDLE);
+    CHECK_EQ(tabs.tabCount(), 2);
+}
+
+TEST_CASE(on_tab_close_requested_can_keep_the_tab) {
+    AppFixture f;
+    Window& window   = f.app.createWindow(closableTabs(""));
+    TabControl& tabs = tabsOf(window);
+    std::vector<int> asked;
+    tabs.onTabCloseRequested = [&](int index) {
+        asked.push_back(index);
+        return false; // Unsaved changes
+    };
+    clickAt(f, window, centerOf(tabs.closeButtonRect(2)));
+    clickAt(f, window, centerOf(tabs.tabRect(0)), SDL_BUTTON_MIDDLE);
+    CHECK_EQ(tabs.tabCount(), 3);
+    CHECK(asked == (std::vector<int>{2, 0}));
+
+    // A handler that removes the tab itself: nothing else is removed
+    std::unique_ptr<TabItem> kept;
+    tabs.onTabCloseRequested = [&](int index) {
+        kept = tabs.removeTab(index);
+        return true;
+    };
+    CHECK(tabs.closeTab(2));
+    CHECK_EQ(headers(tabs), std::string("General|Home"));
+    CHECK(kept && kept->header() == "About" && kept->parent() == nullptr);
+
+    // closeTab() works without a close button, e.g. for a Close Tab menu item
+    tabs.onTabCloseRequested = nullptr;
+    CHECK(tabs.closeTab(1));
+    CHECK_EQ(headers(tabs), std::string("General"));
+    CHECK(!tabs.closeTab(5));
+}
+
+TEST_CASE(remove_tab_selects_a_neighbour_and_runs_no_callbacks) {
+    AppFixture f;
+    Window& window   = f.app.createWindow(windowWith(R"(allowrename="true")"));
+    TabControl& tabs = tabsOf(window);
+    int changes = 0;
+    tabs.onSelectionChanged = [&] { ++changes; };
+    tabs.setSelectedIndex(2);
+    std::unique_ptr<TabItem> last = tabs.removeTab(2); // The last, selected: the one before
+    CHECK(last != nullptr);
+    CHECK_EQ(tabs.selectedIndex(), 1);
+    tabs.setSelectedIndex(0);
+    tabs.removeTab(1); // After the selection: it stays
+    CHECK_EQ(tabs.selectedIndex(), 0);
+    CHECK_EQ(headers(tabs), std::string("General"));
+    CHECK(tabs.removeTab(3) == nullptr);
+    CHECK_EQ(changes, 0);
+
+    // A tab being renamed: its edit goes with it
+    tabs.addTab("Second");
+    tabs.addTab("Third");
+    f.app.processEvents();
+    window.setFocus(&tabs);
+    tabs.setSelectedIndex(1);
+    CHECK(tabs.startRename(1));
+    tabs.removeTab(1);
+    CHECK(!tabs.isRenaming());
+    CHECK_EQ(headers(tabs), std::string("General|Third"));
+    CHECK_EQ(tabs.selectedIndex(), 1);
+    f.app.processEvents();
+    CHECK(tabs.tabRect(1).x == tabs.tabRect(0).x + tabs.tabRect(0).w); // Placed again
+
+    tabs.removeTab(0);
+    tabs.removeTab(0);
+    CHECK_EQ(tabs.selectedIndex(), -1);
+    f.app.processEvents(); // Lays out and draws with no tabs
+    CHECK(window.focusedWidget() == &tabs);
 }

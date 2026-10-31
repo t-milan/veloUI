@@ -24,6 +24,11 @@ public:
     }
     const std::string& header() const { return header_; }
 
+    // Whether its tab has a close button while the tab control shows them
+    // (see TabControl::setCloseButtons()); true by default
+    bool isClosable() const { return closable_; }
+    void setClosable(bool closable) { setField(closable_, closable); }
+
     // Its tooltip and context menu belong to its tab: over the page, the tab control's apply
     Widget* contextTargetAt(int, int) override { return parent() ? parent() : this; }
     bool contextCoversChildren() const override { return false; }
@@ -32,6 +37,7 @@ private:
     friend class TabControl;
 
     std::string header_;
+    bool closable_ = true;
     TextMeasureCache measured_;
     CachedText cache_;
     int textWidth_ = 0; // From the last measure
@@ -78,11 +84,15 @@ private:
 // The tab control only takes focus from clicks on its tabs, not on the page.
 // A disabled TabItem's tab is greyed out, can't be pressed or renamed, and the
 // keys skip it; setSelectedIndex() still selects it, showing its disabled page.
+// With setCloseButtons(true), closable tabs get a close button at their end;
+// clicking it, or middle-clicking the tab, closes the tab (see closeTab()). A
+// click on a close button doesn't select the tab or take the focus.
 // A TabItem's tooltip and context menu show over its tab, not over its page;
 // Shift+F10 opens the selected tab's menu (or the tab control's) below it.
 //
 // Its children are its TabItems, in tab order: add them with addTab() or in
-// markup, not with addChild(). It is as large as its strip and its largest
+// markup and remove them with removeTab(), not with addChild() and
+// removeChild(). It is as large as its strip and its largest
 // page, so switching tabs doesn't resize it.
 class TabControl : public Widget {
 public:
@@ -98,14 +108,16 @@ public:
         int verticalInset; // Either side of a vertical tab's header, room for the accent bar
         int minStripWidth; // Vertical strip
         int folderDrop;    // Folder style: how much lower than the selected tab the others sit
+        int closeButton;   // A close button's width and height, square
     };
-    static constexpr Sizes kRegular = {36, 12, 12, 48, 16, 96, 3};
-    static constexpr Sizes kCompact = {28, 8, 8, 40, 10, 72, 2};
+    static constexpr Sizes kRegular = {36, 12, 12, 48, 16, 96, 3, 20};
+    static constexpr Sizes kCompact = {28, 8, 8, 40, 10, 72, 2, 16};
 
     static constexpr int kDragThreshold  = 4;   // Pointer movement that turns a press on a tab into a drag
     static constexpr int kWheelStep      = 48;  // Strip scrolled per wheel notch
     static constexpr int kMinRenameWidth = 120; // Rename box over a narrower horizontal tab
     static constexpr int kPanePadding    = 8;   // Folder style: inside the pane's border, around the page
+    static constexpr int kCloseGlyph     = 8;   // The cross on a close button
 
     bool allowReorder   = false; // Tabs can be dragged to another place
     bool allowRename    = false; // Double-click or F2 edits a tab's header
@@ -114,6 +126,12 @@ public:
     std::function<void()> onSelectionChanged;
     std::function<void(int from, int to)> onTabMoved; // A tab moved from index from to index to
     std::function<void(int index)> onTabRenamed;      // The tab at index has a new header
+
+    // The user asked to close the tab at index, with its close button or a
+    // middle-click, or code called closeTab(). Return false to keep it, e.g.
+    // to ask about unsaved changes first and remove it later with
+    // removeTab(); without a handler, or returning true, the tab is removed.
+    std::function<bool(int index)> onTabCloseRequested;
 
     TabControl() { adopt(editor_); }
 
@@ -130,9 +148,26 @@ public:
     }
     const Sizes& sizes() const { return compact_ ? kCompact : kRegular; }
 
+    // A close button at the end of each closable tab (TabItem::setClosable())
+    bool hasCloseButtons() const { return closeButtons_; }
+    void setCloseButtons(bool show) { setField(closeButtons_, show); }
+
     // Adds a page with content (may be null) as the last tab. The first tab added
     // is selected.
     TabItem& addTab(std::string header, std::unique_ptr<Widget> content = nullptr);
+
+    // Takes the tab at index out and returns it; null if there is none. The
+    // window lets go of its widgets first (see Widget::removeChild()). If it
+    // was selected, the next tab is, or the one before if it was the last.
+    // No callbacks run.
+    std::unique_ptr<TabItem> removeTab(int index);
+
+    // Closes the tab at index as its close button does: asks
+    // onTabCloseRequested, then removes the tab unless that returned false.
+    // Also works for tabs without a close button, e.g. for a Close Tab menu
+    // item (Ctrl+W). Returns true if the tab was removed. A close by the user
+    // that selects another tab calls onSelectionChanged.
+    bool closeTab(int index);
 
     int tabCount() const { return static_cast<int>(children.size()); }
     TabItem* tab(int index) const; // Null if index is out of range
@@ -164,6 +199,8 @@ public:
     const SDL_Rect& pageRect() const { return content_; }
     SDL_Rect tabRect(int index) const;
     int tabAt(int x, int y) const; // The tab at x, y; -1 if none
+    SDL_Rect closeButtonRect(int index) const; // Empty if the tab has no close button
+    int closeButtonAt(int x, int y) const;     // The usable tab whose close button is at x, y; -1 if none
     int stripOffset() const { return offset_; } // How far the strip is scrolled
 
     // Ctrl+Tab and the other keys that work anywhere inside it. Returns true if used.
@@ -171,7 +208,7 @@ public:
 
     bool showsChild(const Widget& child) const override { return &child == selectedTab(); }
     bool acceptsFocus() const override { return true; }
-    bool takesFocusAt(int x, int y) const override { return usable(tabAt(x, y)); }
+    bool takesFocusAt(int x, int y) const override { return usable(tabAt(x, y)) && closeButtonAt(x, y) < 0; }
     Widget* contextTargetAt(int x, int y) override; // The TabItem of the tab at x, y
     SDL_Rect contextAnchor() const override;        // The selected tab, where it is visible
     bool handleEvent(const SDL_Event& e) override;
@@ -204,6 +241,10 @@ private:
     void scrollToTab(int index);
     void placeEditor();
     void measureHeader(TabItem& tab); // With the metrics of the last measure pass
+    bool hasCloseButton(const TabItem& tab) const { return closeButtons_ && tab.closable_; }
+    int closeRoom(const TabItem& tab) const { return hasCloseButton(tab) ? px(sizes().closeButton) : 0; }
+    SDL_Rect tabFace(int index) const; // Where the tab is drawn: the folder style's other tabs sit lower
+    bool closeByUser(int index);       // closeTab(), calling onSelectionChanged
     // The headers' font: the caption font when compact; null for the body font
     template <typename Context> TTF_Font* headerFont(const Context& ctx) const {
         return compact_ ? ctx.captionFont : nullptr;
@@ -211,6 +252,8 @@ private:
     void renderTab(RenderContext& ctx, int index);
     void renderFolderTab(RenderContext& ctx, int index);
     void renderPane(RenderContext& ctx); // The folder style's frame around the page
+    void renderHeader(RenderContext& ctx, int index, const SDL_Rect& face, SDL_Color color);
+    void renderCloseButton(RenderContext& ctx, int index, SDL_Color color);
     bool folder() const { return tabStyle_ == TabStyle::Folder; }
     // r with its edge on the strip's side of the control (the top edge for Top
     // tabs) moved out by stripSide, and the opposite edge by pageSide
@@ -226,6 +269,7 @@ private:
     Placement placement_ = Placement::Top;
     TabStyle tabStyle_   = TabStyle::Folder;
     bool compact_        = false;
+    bool closeButtons_   = false;
     int selected_ = -1;
     int hot_      = -1; // The tab under the pointer
     int offset_   = 0;  // How far the strip is scrolled along
@@ -243,6 +287,12 @@ private:
     bool dragging_ = false;
     int dragFrom_  = 0;  // The dragged tab's index when the drag started
     int dragStart_ = 0;  // Where the dragged tab is drawn, in strip coordinates
+
+    // Close buttons: the tab whose button is under the pointer, the one whose
+    // button is pressed, and a middle-pressed tab, until release
+    int closeHot_      = -1;
+    int closePressed_  = -1;
+    int middlePressed_ = -1;
 
     // Renaming
     TextBox editor_;

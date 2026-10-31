@@ -108,12 +108,8 @@ Window::Window(Application& app, UIDocument document, Window* parent)
     ctx_.theme = app_.theme_;
 
     // Widget setters report their changes here, through Widget::invalidate()
-    const auto invalidated = [this](bool layout) {
-        dirty_ = true;
-        if (layout) layoutDirty_ = true;
-    };
-    if (doc_.root) doc_.root->invalidated_ = invalidated;
-    if (doc_.menu) doc_.menu->invalidated_ = invalidated;
+    if (doc_.root) doc_.root->host_ = this;
+    if (doc_.menu) doc_.menu->host_ = this;
 
     const bool customChrome = doc_.customChrome;
     const bool dialog       = parent_ != nullptr;
@@ -412,6 +408,11 @@ void Window::requestClose() {
 void Window::handleEvent(const SDL_Event& event) {
     if (event.type >= SDL_EVENT_WINDOW_FIRST && event.type <= SDL_EVENT_WINDOW_LAST) {
         handleWindowEvent(event);
+    } else if (event.type == SDL_EVENT_DROP_FILE) {
+        if (!hasDialog() && onFileDropped && event.drop.data) {
+            onFileDropped(event.drop.data, {toPixel(event.drop.x), toPixel(event.drop.y)});
+            dirty_ = true;
+        }
     } else if (!hasDialog()) { // Modal: while a dialog is open, input belongs to it
         checkMenu();        // Code may have disabled the open menu since the last repaint
         checkContextMenu(); // Or the widget with the open context menu
@@ -1184,7 +1185,24 @@ bool Window::runPendingCommands() {
     return ran;
 }
 
+void Window::updateLayout() {
+    if (!inLayout_ && layoutDirty_) layoutWindow(laidOutSize_.x, laidOutSize_.y);
+}
+
 void Window::layoutWindow(int w, int h) {
+    // Callbacks raised during layout run once it is done; if they change
+    // widgets, the window lays out again, a few times at most
+    constexpr int kPasses = 4;
+    for (int pass = 0; pass < kPasses; ++pass) {
+        layoutTrees(w, h);
+        if (notifications_.empty()) return;
+        runNotifications();
+        if (!layoutDirty_) return;
+    }
+}
+
+void Window::layoutTrees(int w, int h) {
+    inLayout_      = true;
     int contentTop = 0;
     if (titleBar_) {
         titleBar_->measure(layoutCtx_); // Takes the scale
@@ -1202,6 +1220,84 @@ void Window::layoutWindow(int w, int h) {
     if (ContextMenu* menu = openContextMenu()) menu->relayout(layoutCtx_); // Its items may have changed
     laidOutSize_ = {w, h};
     layoutDirty_ = false;
+    inLayout_    = false;
+}
+
+// --- The widget trees ---
+void Window::invalidated(bool layout) {
+    dirty_ = true;
+    if (layout) layoutDirty_ = true;
+}
+
+void Window::notify(Widget& widget, std::function<void()> callback) {
+    if (!callback) return;
+    if (inLayout_) {
+        notifications_.emplace_back(&widget, std::move(callback));
+    } else {
+        callback();
+    }
+}
+
+void Window::runNotifications() {
+    Notifications due;
+    due.swap(notifications_); // Callbacks may lay out again, raising more
+    runningNotifications_.push_back(&due);
+    for (size_t i = 0; i < due.size(); ++i) {
+        if (due[i].first) due[i].second(); // Null once its widget was removed
+    }
+    runningNotifications_.pop_back();
+}
+
+void Window::removing(Widget& subtree) {
+    const auto inside = [&subtree](const Widget* widget) {
+        for (; widget; widget = widget->parent()) {
+            if (widget == &subtree) return true;
+        }
+        return false;
+    };
+
+    // The focus goes to the nearest widget around it that can take it
+    if (inside(focus_)) {
+        focus_->closePopup();
+        Widget* to = subtree.parent();
+        while (to && !(to->acceptsFocus() && to->isEnabled())) to = to->parent();
+        focusOn(to); // Clears the focus if there is none
+    }
+    if (inside(tipWidget_)) {
+        hideToolTip(false);
+        tipWidget_ = nullptr;
+        tipMoved_  = true; // Looked up again where the pointer is
+    }
+
+    // Its context menus close and their commands don't run; menus around it
+    // that targeted a widget in it target their own widget instead
+    if (ContextMenu* menu = openContextMenu(); menu && (inside(contextOwner_) || inside(menu->target()))) {
+        closeContextMenu();
+    }
+    if (inside(contextOwner_)) contextOwner_ = nullptr;
+    commandOwners_.erase(std::remove_if(commandOwners_.begin(), commandOwners_.end(), inside), commandOwners_.end());
+    std::vector<Widget*> pending = {doc_.root.get()};
+    while (!pending.empty()) {
+        Widget* widget = pending.back();
+        pending.pop_back();
+        if (!widget || widget == &subtree) continue;
+        if (ContextMenu* menu = widget->contextMenu(); menu && inside(menu->target_)) menu->target_ = widget;
+        for (const auto& child : widget->getChildren()) pending.push_back(child.get());
+    }
+
+    // Callbacks waiting for the end of a layout, and ids
+    for (Notifications* batch : runningNotifications_) {
+        for (auto& notification : *batch) {
+            if (inside(notification.first)) notification.first = nullptr;
+        }
+    }
+    for (auto& notification : notifications_) {
+        if (inside(notification.first)) notification.first = nullptr;
+    }
+    for (auto it = doc_.idRegistry.begin(); it != doc_.idRegistry.end();) {
+        it = inside(it->second) ? doc_.idRegistry.erase(it) : std::next(it);
+    }
+    dirty_ = true;
 }
 
 void Window::relayout() {

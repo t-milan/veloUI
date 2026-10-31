@@ -63,11 +63,13 @@ without a window.
   [Check boxes, radio buttons and combo boxes](docs/choices.md).
 - **Margins and scrolling.** Any widget can have a `margin`, and a
   `ScrollViewer` scrolls its content with Windows 11 style scroll bars, the
-  wheel and the keyboard, and follows the keyboard focus; see
+  wheel and the keyboard, follows the keyboard focus, reports its scroll
+  position and passes on Ctrl+wheel for zooming; see
   [Margins](docs/layout.md#margins) and [Scrolling](docs/scrolling.md).
 - **Tabs.** A `TabControl` with horizontal or vertical tabs on any side,
   Qt-like folder tabs or Windows 11 selector tabs, regular or compact,
-  optionally reordered by dragging and renamed by double-clicking; see
+  optionally reordered by dragging, renamed by double-clicking and closed
+  with close buttons; see
   [Tabs](docs/tabs.md).
 
 ## Project layout

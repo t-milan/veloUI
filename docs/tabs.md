@@ -10,6 +10,10 @@
 <TabControl placement="left" selectedindex="1"> ... </TabControl>
 <TabControl tabstyle="selector"> ... </TabControl>
 <TabControl compact="true"> ... </TabControl>
+<TabControl closebuttons="true">
+    <TabItem header="Home" closable="false"> ... </TabItem>
+    <TabItem header="Report.pdf"> ... </TabItem>
+</TabControl>
 ```
 
 ```cpp
@@ -24,6 +28,14 @@ tabs->moveTab(2, 0);
 tabs->setTabStyle(velo::TabControl::TabStyle::Selector);
 tabs->setCompact(true);
 window.getById<velo::TabItem>("tabAdvanced")->setHeader("Expert");
+
+tabs->setCloseButtons(true);
+tabs->onTabCloseRequested = [&](int index) {
+    if (!isModified(index)) return true;  // Closes it
+    askToSave(index);                     // Then tabs->removeTab(index) later
+    return false;                         // Keeps it for now
+};
+std::unique_ptr<velo::TabItem> page = tabs->removeTab(0); // From code: no callbacks
 ```
 
 A `TabControl` shows one of its `TabItem`s at a time, picked with a strip of
@@ -70,8 +82,24 @@ pane's padding.
   keeps the old one, and an empty name is ignored. Keys the box doesn't use
   end the edit and then work as usual, apart from Up/Down, which do nothing.
   `startRename(index)` starts it from code once the tab control is focused.
+- **Closing** (`closebuttons="true"`, `setCloseButtons(true)`): each tab gets
+  a close button at its end, a cross that is shaded while the pointer is over
+  it, except tabs with `closable="false"` (`TabItem::setClosable(false)`).
+  Clicking it closes the tab, as does middle-clicking anywhere on the tab; a
+  press on the button acts on release over it, and neither selects the tab
+  nor takes the focus. The button makes the tab 20 px longer (16 px when
+  compact), and a vertical strip as much wider.
+  `onTabCloseRequested(index)` is asked first: return `false` to keep the tab,
+  e.g. to ask about unsaved changes and remove it later. Without a handler,
+  or returning `true`, the tab is removed, and if it was selected, the next
+  tab is selected (the one before if it was the last) and
+  `onSelectionChanged` runs. `closeTab(index)` does the same from code, for
+  any tab, e.g. for a Close Tab menu item with `Ctrl+W`; `removeTab(index)`
+  just removes the tab and returns it, without callbacks. The window lets go
+  of a removed tab's widgets: the focus on its page moves to the tab control,
+  and `getById()` no longer finds them (see `Widget::removeChild()`).
 - **Disabled tabs** (`enabled="false"` on a `TabItem`) are greyed out, can't
-  be pressed or renamed, and the keys above skip them. `setSelectedIndex()`
+  be pressed, renamed or closed with the mouse, and the keys above skip them. `setSelectedIndex()`
   still selects one, showing its page with everything on it disabled.
 - The tab control takes focus from clicks on its tabs, not on its pages, and
   is a tab stop before the widgets of the shown page. Widgets on hidden pages
@@ -99,12 +127,15 @@ them with `dialogBorder`; the other tabs are as far below `windowBg` as
 `inputBg` is above it (darker in both light and dark themes), with
 `menuHighlight` over them while hovered. Selector tabs use the menu colors:
 `menuHighlight` shades the selected and hovered tabs, `menuSeparator` draws
-the line, and a dragged tab is lifted in `menuBg` with a `menuBorder`.
+the line, and a dragged tab is lifted in `menuBg` with a `menuBorder`. A close
+button's cross has its header's color, over `menuHighlight` while hovered
+and twice that while pressed.
 
 ## Limitations
 
-- Tabs have no close buttons or icons, and can't be dragged to another tab
-  control or out into a window.
+- Tabs have no icons, and can't be dragged to another tab control or out
+  into a window. There's no built-in key for closing a tab; give the window a
+  menu item with a shortcut that calls `closeTab()`.
 - A strip whose tabs don't fit scrolls with the wheel and to the selected
   tab, but has no scroll buttons, and doesn't scroll by itself while a tab is
   dragged past its end.

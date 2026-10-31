@@ -117,6 +117,9 @@ Application::Application(const char* fontPath, std::optional<Theme> theme)
         throw std::runtime_error("TTF_Init failed: " + error);
     }
     if (followSystemTheme_) theme_ = Theme::system(); // Needs SDL's video subsystem
+    postLock_  = SDL_CreateMutex();
+    wakeEvent_ = SDL_RegisterEvents(1);
+    if (!wakeEvent_) wakeEvent_ = SDL_EVENT_USER; // Only wakes the loop; handleEvent() ignores it
 
     if (const char* factor = SDL_getenv("VELO_SCALE")) setScaleFactor(static_cast<float>(SDL_atof(factor)));
     fontsFor(1.0f); // Reports a font that can't be loaded now rather than with the first window
@@ -130,6 +133,8 @@ Application::~Application() {
     SDL_RemoveEventWatch(&Application::liveResizeWatch, this);
     // Newest first: dialogs go before the windows they belong to
     while (!windows_.empty()) windows_.pop_back();
+    posted_.clear(); // Not run
+    SDL_DestroyMutex(postLock_);
     for (const Fonts& fonts : fonts_) {
         for (TTF_Font* font : fonts.styles) {
             if (font) TTF_CloseFont(font);
@@ -280,6 +285,7 @@ bool Application::processEvents() {
     while (!quitting_ && SDL_PollEvent(&event)) {
         handleEvent(event);
     }
+    if (!quitting_) runPosted();
 
     // Indexed loops: windows may open (dialogs) while these run
     const Uint64 now = SDL_GetTicks();
@@ -308,6 +314,31 @@ bool Application::processEvents() {
 
 void Application::quit() {
     quitting_ = true;
+}
+
+void Application::post(std::function<void()> fn) {
+    if (!fn) return;
+    SDL_LockMutex(postLock_);
+    const bool first = posted_.empty();
+    posted_.push_back(std::move(fn));
+    SDL_UnlockMutex(postLock_);
+    if (first) {
+        // Wakes run() from SDL_WaitEvent(); later ones run along with this one
+        SDL_Event wake{};
+        wake.type = wakeEvent_;
+        SDL_PushEvent(&wake);
+    }
+}
+
+void Application::runPosted() {
+    std::vector<std::function<void()>> due;
+    SDL_LockMutex(postLock_);
+    due.swap(posted_); // Functions posted while these run wait for the next call
+    SDL_UnlockMutex(postLock_);
+    for (const auto& fn : due) {
+        if (quitting_) break;
+        fn();
+    }
 }
 
 void Application::setTheme(const Theme& theme) {
@@ -366,6 +397,7 @@ void Application::handleEvent(const SDL_Event& event) {
         case SDL_EVENT_MOUSE_BUTTON_UP:   id = event.button.windowID; break;
         case SDL_EVENT_MOUSE_WHEEL:       id = event.wheel.windowID; break;
         case SDL_EVENT_TEXT_INPUT:        id = event.text.windowID; break;
+        case SDL_EVENT_DROP_FILE:         id = event.drop.windowID; break;
         default:                          return;
         }
     }

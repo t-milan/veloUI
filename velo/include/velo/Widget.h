@@ -221,6 +221,23 @@ struct GridCell {
 
 class Window;
 class ContextMenu;
+class Widget;
+
+namespace detail {
+
+// What a widget tree tells the window that shows it. Window sets itself as
+// the host of its trees' roots; widgets reach it through their root.
+class TreeHost {
+public:
+    virtual void invalidated(bool layout) = 0;
+    virtual void notify(Widget& widget, std::function<void()> callback) = 0; // See Widget::notify()
+    virtual void removing(Widget& subtree) = 0; // Before it leaves the tree
+
+protected:
+    ~TreeHost() = default;
+};
+
+} // namespace detail
 
 // Layout runs in two passes, started by layoutTree():
 //   1. measure(): every widget computes its desired size, given the space
@@ -417,6 +434,13 @@ public:
 
     void addChild(std::unique_ptr<Widget> child);
 
+    // Takes child out of the tree and returns it; null if it isn't a child.
+    // Its window lets go of it first: the focus moves from a widget inside it
+    // to the nearest widget around it that accepts focus, its tooltip and
+    // context menu close, and getById() no longer finds its widgets. Use
+    // TabControl::removeTab() for tabs.
+    std::unique_ptr<Widget> removeChild(Widget& child);
+
 protected:
     // Desired size of the content, within available: the space for it, less
     // the margin and within an explicit width or height (either length may be
@@ -427,6 +451,13 @@ protected:
 
     // A logical size in window pixels at the widget's scale()
     int px(int logical) const { return scaled(logical, scale_); }
+
+    // For a widget's callbacks, such as ScrollViewer::onScrolled: calls
+    // callback now, or while its window is laying out, once that layout is
+    // done, so the callback can change widgets (set a label's text, add or
+    // remove widgets) and see the new layout. Changes that need layout then
+    // get it before the window repaints. Outside a window, calls it now.
+    void notify(std::function<void()> callback);
 
     // Called when isFocused() changes, e.g. to cancel a key press in progress
     virtual void focusChanged(bool) {}
@@ -468,8 +499,10 @@ private:
 
     void setFocused(bool focused);
 
-    // Set by Window on the roots of its trees; invalidate() calls the root's
-    std::function<void(bool layout)> invalidated_;
+    // Set by Window on the roots of its trees; invalidate(), notify() and
+    // removeChild() call the root's
+    detail::TreeHost* host_ = nullptr;
+    detail::TreeHost* host() const;
 
     int width_     = 0;
     int height_    = 0;

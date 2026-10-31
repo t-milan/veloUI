@@ -245,7 +245,8 @@ public:
     // tab control's selected tab). It is the widget the menu belongs to or one
     // inside it; for a shortcut, the target Shift+F10 would have. Kept once
     // the menu has closed, so its commands can use it; null until it first
-    // opens.
+    // opens. If it is removed from the tree, the target becomes the menu's
+    // widget.
     Widget* target() const { return target_; }
 
     bool isOpen() const { return open_; }
@@ -296,6 +297,8 @@ protected:
     SDL_Point measureContent(const LayoutContext& ctx, SDL_Point available) override; // The open menu's size
 
 private:
+    friend class Window; // Retargets the menu when its target leaves the tree
+
     void place(); // box_ for anchor_ and area_, and the items in it
     void choose(MenuItem& item);
 

@@ -49,7 +49,16 @@ box items, a tab header, `setWidth()`, `setMargin()`, `setHAlign()`, a
 panel's `setPadding()`) re-run it before the next repaint. Repaints caused
 by input (hover, press) and setters that can't change sizes (a check mark, a
 scroll offset) skip layout, and so do setters given the value a widget
-already has.
+already has. `Window::updateLayout()` runs a pending layout at once, when code
+needs the new bounds or a scroll viewer's new extent before the next repaint
+(see [Scrolling](scrolling.md)).
+
+Callbacks that report a change made during layout, such as
+`ScrollViewer::onScrolled` for an offset that layout clamped, run once the
+layout is done (`Widget::notify()`), so they can change widgets: the window
+then lays out again before it repaints. `addChild()` and `removeChild()`
+change the tree; removing a widget makes its window let go of it first (the
+focus, a tooltip or context menu, its ids).
 
 ## Margins
 

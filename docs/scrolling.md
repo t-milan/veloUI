@@ -39,6 +39,9 @@ towards the pointer.
   Shift+wheel scrolls sideways. The wheel scrolls the innermost scroll viewer
   under the pointer that can still move that way, so a list inside a
   scrolling page scrolls first and the page takes over at its end.
+- **Ctrl+wheel** zooms a scroll viewer that has `onZoom` instead of
+  scrolling it (see below); the innermost one under the pointer with
+  `onZoom` gets it. Without one, Ctrl+wheel scrolls like the wheel.
 - **Keys**: Up/Down and Left/Right scroll 48 px, PgUp/PgDn a page (less 48
   px, so a little stays in view), Home/End to the top and bottom. They go to
   the scroll viewers around the focused widget, innermost first, once the
@@ -59,6 +62,37 @@ auto* list = window.getById<velo::ScrollViewer>("list");
 list->scrollTo(0, INT_MAX);                       // To the bottom; clamped to the content
 list->bringIntoView(window.getById<velo::Widget>("txtNotes")->bounds);
 SDL_Point at = list->offset(), most = list->maxOffset();
+```
+
+`onScrolled` runs whenever `offset()` changes, however it changed: the
+wheel, the bars, keys, `scrollTo()`, `bringIntoView()`, the focus moving into
+view, and a layout that clamps the offset (the content shrank or the
+viewport grew) or rescales it at another scale. It can change widgets, such
+as a "Page 3 / 12" label, or free what is far out of view. A change made
+outside layout reports at once; one made during layout reports once the
+layout is done, so the callback sees the new layout and its own changes get
+laid out before the window repaints (see `Widget::notify()`).
+
+`onZoom(notches, at)` receives Ctrl+wheel: `notches` is positive for zooming
+in (the wheel turned away from you), fractional from touchpads, and `at` is
+the pointer in window coordinates, to zoom around it.
+
+Zooming changes the content's size, but a scroll viewer clamps to the extent
+of the last layout, which runs before the next repaint. To scroll past the old
+end right away, e.g. to keep your place after zooming in near the end, or to
+go to a page by its new bounds, lay out first with `Window::updateLayout()`:
+
+```cpp
+viewer->onScrolled = [&] { pageLabel->setText("Page " + std::to_string(pageAt(viewer->offset().y))); };
+viewer->onZoom = [&](float notches, SDL_Point at) {
+    const float before = zoom;
+    zoom = std::clamp(zoom * std::pow(1.1f, notches), 0.25f, 8.0f);
+    const SDL_Rect& view = viewer->viewport();
+    const float y = viewer->offset().y + (at.y - view.y);  // Content under the pointer
+    resizePages(zoom);
+    window.updateLayout();                                  // The new extent and page bounds
+    viewer->scrollTo(viewer->offset().x, static_cast<int>(y * zoom / before) - (at.y - view.y));
+};
 ```
 
 Scrolling only moves the content, without measuring it again, and repaints

@@ -1,7 +1,8 @@
 // Margins and ScrollViewer: margin layout and parsing, viewport and scroll bar
 // layout, clamping and bringIntoView, then in windows (on SDL's offscreen
 // video driver) the wheel, nested scroll viewers, the scroll bar, scroll keys,
-// scrolling the focus into view and clipped mouse input. Also ClipScope.
+// scrolling the focus into view and clipped mouse input, onScrolled,
+// Window::updateLayout() and Ctrl+wheel zooming. Also ClipScope.
 #include <velo/Application.h>
 #include <velo/Document.h>
 #include <velo/ScrollViewer.h>
@@ -13,6 +14,7 @@
 
 #include <climits>
 #include <string>
+#include <vector>
 
 using velo::Button;
 using velo::ScrollViewer;
@@ -75,7 +77,7 @@ constexpr const char* kWindow = R"(
         <Grid rows="40,*">
             <Label id="header" text="Header" />
             <ScrollViewer id="sv" row="1">
-                <StackPanel padding="0" spacing="0">
+                <StackPanel id="list" padding="0" spacing="0">
                     <Button id="b0" text="0" width="auto" height="50" />
                     <Button id="b1" text="1" width="auto" height="50" />
                     <Button id="b2" text="2" width="auto" height="50" />
@@ -535,6 +537,168 @@ TEST_CASE(scroll_nested_viewers_both_bring_the_focus_into_view) {
 }
 
 // --- ClipScope ---
+
+// --- Scroll notifications, layout on demand and zooming ---
+
+TEST_CASE(scroll_viewer_reports_every_offset_change) {
+    AppFixture f;
+    Window& window = f.app.createWindow(kWindow);
+    ScrollViewer& sv = viewer(window);
+    std::vector<std::string> seen;
+    sv.onScrolled = [&] { seen.push_back(str(sv.offset())); };
+
+    wheel(window, 150, 100, -1.0f);
+    f.app.processEvents();
+    tap(window, SDLK_DOWN); // Nothing focused: the window's first scroll viewer
+    f.app.processEvents();
+    click(window, 294, 190); // The track below the thumb: a page down
+    f.app.processEvents();
+    CHECK_EQ(seen.size(), size_t{3});
+    if (seen.size() == 3) {
+        CHECK_EQ(seen[0], std::string("0,48"));
+        CHECK_EQ(seen[1], std::string("0,96"));
+        CHECK_EQ(seen[2], std::string("0,208"));
+    }
+
+    // From code, at once; nothing when the offset stays
+    seen.clear();
+    CHECK(sv.scrollTo(0, 10));
+    CHECK_EQ(seen.size(), size_t{1});
+    CHECK(!sv.scrollTo(0, 10));
+    CHECK(sv.bringIntoView(window.getById<Button>("b9")->bounds));
+    CHECK_EQ(seen.size(), size_t{2});
+    CHECK_EQ(seen.back(), std::string("0,340"));
+    CHECK(!sv.scrollTo(0, INT_MAX)); // Already at the bottom
+    CHECK_EQ(seen.size(), size_t{2});
+}
+
+TEST_CASE(scroll_viewer_reports_a_layout_clamping_its_offset_once_laid_out) {
+    AppFixture f;
+    Window& window = f.app.createWindow(kWindow);
+    ScrollViewer& sv = viewer(window);
+    auto* header     = window.getById<velo::Label>("header");
+    sv.scrollTo(0, INT_MAX);
+
+    // The callback sees the new layout and may change widgets, which are laid
+    // out again before the window repaints
+    int calls = 0;
+    SDL_Point most = {0, 0};
+    sv.onScrolled = [&] {
+        ++calls;
+        most = sv.maxOffset();
+        header->setText("Scrolled to " + std::to_string(sv.offset().y) + " of a longer header");
+    };
+    const int before = header->desiredSize().x;
+    window.getById<Button>("b9")->setHeight(10); // 40 px less content: at most 300
+    f.app.processEvents();
+    CHECK_EQ(calls, 1);
+    CHECK_EQ(str(sv.offset()), std::string("0,300"));
+    CHECK_EQ(str(most), std::string("0,300"));
+    CHECK(header->desiredSize().x > before);
+    CHECK_EQ(header->getText(), std::string("Scrolled to 300 of a longer header"));
+
+    // One that removes a widget and lays out again: the window lays out for
+    // its changes and raises the next clamp
+    int later = 0;
+    bool removed = false;
+    sv.onScrolled = [&] {
+        ++later;
+        auto* list = window.getById<velo::StackPanel>("list");
+        if (!removed) {
+            removed = true;
+            list->removeChild(*window.getById<Button>("b9")); // 10 px
+            window.updateLayout();
+        }
+    };
+    window.getById<Button>("b8")->setHeight(10); // At most 260, then 250
+    f.app.processEvents();
+    CHECK_EQ(later, 2);
+    CHECK_EQ(sv.offset().y, 250);
+    CHECK(window.getById<Button>("b9") == nullptr);
+}
+
+TEST_CASE(update_layout_lets_scroll_to_pass_the_old_maximum) {
+    AppFixture f;
+    Window& window = f.app.createWindow(kWindow);
+    ScrollViewer& sv = viewer(window);
+    sv.scrollTo(0, 500);
+    CHECK_EQ(sv.offset().y, 340); // The extent from the last layout
+
+    // Zooming in: the content grows to 700 px, which the viewer doesn't know yet
+    window.getById<Button>("b0")->setHeight(250);
+    sv.scrollTo(0, 500);
+    CHECK_EQ(sv.offset().y, 340);
+    window.updateLayout();
+    CHECK_EQ(sv.extent().y, 700);
+    CHECK_EQ(window.getById<Button>("b1")->bounds.y, 40 + 250 - 340); // Fresh bounds
+    CHECK(sv.scrollTo(0, 500));
+    CHECK_EQ(sv.offset().y, 500);
+    f.app.processEvents();
+    CHECK_EQ(sv.offset().y, 500);
+
+    window.updateLayout(); // Nothing pending: nothing happens
+    CHECK_EQ(sv.offset().y, 500);
+}
+
+TEST_CASE(ctrl_wheel_zooms_instead_of_scrolling) {
+    AppFixture f;
+    Window& window = f.app.createWindow(kWindow);
+    ScrollViewer& sv = viewer(window);
+    float zoomed   = 0;
+    SDL_Point at   = {0, 0};
+    sv.onZoom = [&](float notches, SDL_Point where) {
+        zoomed += notches;
+        at = where;
+    };
+    SDL_SetModState(SDL_KMOD_LCTRL);
+    wheel(window, 150, 100, 1.0f); // Away from you: zoom in
+    wheel(window, 150, 100, -0.5f);
+    wheel(window, 150, 20, 1.0f); // Over the header: nothing
+    f.app.processEvents();
+    CHECK_EQ(zoomed, 0.5f);
+    CHECK_EQ(str(at), std::string("150,100"));
+    CHECK_EQ(sv.offset().y, 0);
+
+    sv.onZoom = nullptr; // Without it, Ctrl+wheel scrolls
+    wheel(window, 150, 100, -1.0f);
+    f.app.processEvents();
+    SDL_SetModState(SDL_KMOD_NONE);
+    CHECK_EQ(sv.offset().y, 48);
+}
+
+TEST_CASE(ctrl_wheel_goes_to_the_innermost_viewer_that_zooms) {
+    AppFixture f;
+    Window& window = f.app.createWindow(R"(
+        <Window title="Nested" width="300" height="200" chrome="system">
+            <ScrollViewer id="outer">
+                <StackPanel padding="0" spacing="0">
+                    <ScrollViewer id="inner" height="100">
+                        <Button text="Inner" width="auto" height="150" />
+                    </ScrollViewer>
+                    <Button text="Outer" width="auto" height="400" />
+                </StackPanel>
+            </ScrollViewer>
+        </Window>)");
+    ScrollViewer& outer = viewer(window, "outer");
+    ScrollViewer& inner = viewer(window, "inner");
+    int outerZooms = 0, innerZooms = 0;
+    outer.onZoom = [&](float, SDL_Point) { ++outerZooms; };
+
+    SDL_SetModState(SDL_KMOD_LCTRL);
+    wheel(window, 100, 50, -1.0f); // Over the inner one, which doesn't zoom: the outer one does
+    f.app.processEvents();
+    CHECK_EQ(outerZooms, 1);
+    CHECK_EQ(inner.offset().y, 0);
+
+    inner.onZoom = [&](float, SDL_Point) { ++innerZooms; };
+    wheel(window, 100, 50, -1.0f);
+    wheel(window, 100, 150, -1.0f); // Below it
+    f.app.processEvents();
+    SDL_SetModState(SDL_KMOD_NONE);
+    CHECK_EQ(innerZooms, 1);
+    CHECK_EQ(outerZooms, 2);
+    CHECK_EQ(outer.offset().y, 0);
+}
 
 TEST_CASE(clip_scopes_nest_and_restore) {
     SDL_Surface* surface   = SDL_CreateSurface(100, 100, SDL_PIXELFORMAT_RGBA32);

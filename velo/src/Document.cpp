@@ -398,7 +398,8 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
         return combo;
     } else if (node.tag == "TabControl") {
         // Its children are its tabs
-        checkAttributes(node, {"placement", "tabstyle", "compact", "selectedindex", "allowreorder", "allowrename"});
+        checkAttributes(node, {"placement", "tabstyle", "compact", "selectedindex", "allowreorder", "allowrename",
+                               "closebuttons"});
         using Placement = TabControl::Placement;
         auto tabs       = std::make_unique<TabControl>();
         tabs->setPlacement(attrs.keyword("placement", Placement::Top,
@@ -412,6 +413,7 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
         tabs->setCompact(attrs.flag("compact", false));
         tabs->allowReorder = attrs.flag("allowreorder", false);
         tabs->allowRename  = attrs.flag("allowrename", false);
+        tabs->setCloseButtons(attrs.flag("closebuttons", false));
         for (const auto& child : node.children) {
             if (isContextMenu(child)) continue;
             if (child.tag != "TabItem") fail(child, "<TabControl> can contain only <TabItem>s, found " + element(child));
@@ -423,8 +425,10 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
         addContextMenu(*tabs, node, doc);
         return tabs;
     } else if (node.tag == "TabItem") {
-        checkAttributes(node, {"header"});
-        widget = std::make_unique<TabItem>(attrs.text("header"));
+        checkAttributes(node, {"header", "closable"});
+        auto tab = std::make_unique<TabItem>(attrs.text("header"));
+        tab->setClosable(attrs.flag("closable", true));
+        widget = std::move(tab);
     } else if (node.tag == "Item") {
         fail(node, "<Item> must be inside a <ComboBox>");
     } else if (node.tag == "MenuItem" || node.tag == "Separator") {

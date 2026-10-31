@@ -516,10 +516,33 @@ void Widget::addChild(std::unique_ptr<Widget> child) {
     invalidate();
 }
 
-void Widget::invalidate(bool layout) {
-    Widget* root = this;
+std::unique_ptr<Widget> Widget::removeChild(Widget& child) {
+    const auto it = std::find_if(children.begin(), children.end(), [&](const auto& c) { return c.get() == &child; });
+    if (it == children.end()) return nullptr;
+    if (detail::TreeHost* window = host()) window->removing(child); // While it is still in the tree
+    std::unique_ptr<Widget> removed = std::move(*it);
+    children.erase(it);
+    removed->parent_ = nullptr;
+    invalidate();
+    return removed;
+}
+
+detail::TreeHost* Widget::host() const {
+    const Widget* root = this;
     while (root->parent_) root = root->parent_;
-    if (root->invalidated_) root->invalidated_(layout);
+    return root->host_;
+}
+
+void Widget::invalidate(bool layout) {
+    if (detail::TreeHost* window = host()) window->invalidated(layout);
+}
+
+void Widget::notify(std::function<void()> callback) {
+    if (detail::TreeHost* window = host()) {
+        window->notify(*this, std::move(callback));
+    } else if (callback) {
+        callback();
+    }
 }
 
 void Widget::setFocused(bool focused) {

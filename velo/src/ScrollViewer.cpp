@@ -30,6 +30,16 @@ bool innerScrolls(const Widget& widget, int x, int y, float dx, float dy) {
     return false;
 }
 
+// True if an enabled scroll viewer inside widget, under x, y, has onZoom
+bool innerZooms(const Widget& widget, int x, int y) {
+    for (const auto& child : widget.getChildren()) {
+        if (!contains(child->bounds, x, y) || !child->isEnabled()) continue;
+        if (auto* viewer = dynamic_cast<const ScrollViewer*>(child.get()); viewer && viewer->onZoom) return true;
+        if (contains(child->childClip(), x, y) && innerZooms(*child, x, y)) return true;
+    }
+    return false;
+}
+
 } // namespace
 
 std::pair<bool, bool> ScrollViewer::barsFor(SDL_Point wants, SDL_Point area) const {
@@ -86,6 +96,7 @@ void ScrollViewer::layout(const SDL_Rect& rect) {
                  std::max(rect.h - (barH_ ? barSize : 0), 0)};
 
     // At another scale, the same content is scrolled the same part of the way
+    const SDL_Point before = offset_;
     if (scale() != offsetScale_) {
         const float ratio = scale() / offsetScale_;
         offset_      = {static_cast<int>(SDL_lroundf(offset_.x * ratio)), static_cast<int>(SDL_lroundf(offset_.y * ratio))};
@@ -99,6 +110,14 @@ void ScrollViewer::layout(const SDL_Rect& rect) {
     offset_   = {std::clamp(offset_.x, 0, most.x), std::clamp(offset_.y, 0, most.y)};
     laidOut_  = true;
     arrangeContent();
+    if (offset_.x != before.x || offset_.y != before.y) scrolled();
+}
+
+void ScrollViewer::scrolled() {
+    if (!onScrolled) return;
+    notify([this] {
+        if (onScrolled) onScrolled(); // May have been cleared since
+    });
 }
 
 void ScrollViewer::arrangeContent() {
@@ -121,6 +140,7 @@ bool ScrollViewer::scrollTo(int x, int y) {
     offset_ = to;
     if (laidOut_) arrangeContent();
     invalidate(false); // Moves the content without measuring it
+    scrolled();
     return true;
 }
 
@@ -223,6 +243,15 @@ bool ScrollViewer::wheel(const SDL_Event& event) {
 
     // Wheel up (positive y) scrolls up; Shift+wheel scrolls sideways
     const float flip = e.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.0f : 1.0f;
+
+    // Ctrl+wheel zooms the innermost scroll viewer that zooms
+    if ((SDL_GetModState() & SDL_KMOD_CTRL) && e.y != 0.0f) {
+        if (contains(viewport_, x, y) && innerZooms(*this, x, y)) return Widget::handleEvent(event);
+        if (onZoom) {
+            onZoom(e.y * flip, {x, y});
+            return true;
+        }
+    }
     float dx = e.x * flip, dy = -e.y * flip;
     if ((SDL_GetModState() & SDL_KMOD_SHIFT) && dx == 0.0f) std::swap(dx, dy);
 

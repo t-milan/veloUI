@@ -1,6 +1,7 @@
-// Application and Window: event routing, dialogs, closing and quitting, and
-// message boxes. Runs SDL's offscreen "dummy" video driver, so real windows
-// and the software renderer work without anything appearing on screen.
+// Application and Window: event routing, dialogs, closing and quitting,
+// post() from other threads, dropped files and message boxes. Runs SDL's
+// offscreen "dummy" video driver, so real windows and the software renderer
+// work without anything appearing on screen.
 #include <velo/Application.h>
 #include <velo/MessageBox.h>
 #include <velo/Widgets.h>
@@ -262,4 +263,136 @@ TEST_CASE(built_in_themes_differ_where_they_should) {
     // Classic's default button looks like the others apart from its border
     CHECK(sameColor(classic.accentNormal, classic.btnNormal));
     CHECK(!sameColor(light.accentNormal, light.btnNormal));
+}
+
+TEST_CASE(app_post_runs_functions_on_the_ui_thread_in_order) {
+    AppFixture f;
+    f.app.createWindow(kMarkup);
+    struct Shared {
+        Application* app;
+        std::vector<int> order;
+        SDL_ThreadID ranOn[3] = {};
+    } shared{&f.app, {}, {}};
+    SDL_Thread* thread = SDL_CreateThread(
+        [](void* data) {
+            auto* s = static_cast<Shared*>(data);
+            for (int i = 0; i < 3; ++i) {
+                s->app->post([s, i] {
+                    s->order.push_back(i);
+                    s->ranOn[i] = SDL_GetCurrentThreadID();
+                });
+            }
+            return 0;
+        },
+        "poster", &shared);
+    SDL_WaitThread(thread, nullptr);
+    CHECK(shared.order.empty()); // Not until the event loop runs
+    f.app.processEvents();
+    CHECK_EQ(shared.order.size(), size_t{3});
+    if (shared.order.size() == 3) {
+        CHECK(shared.order[0] == 0 && shared.order[1] == 1 && shared.order[2] == 2);
+        for (SDL_ThreadID id : shared.ranOn) CHECK(id == SDL_GetCurrentThreadID());
+    }
+
+    // From the UI thread: after the current events; one posted while they run waits for the next round
+    int runs = 0;
+    f.app.post([&] {
+        ++runs;
+        f.app.post([&] { ++runs; });
+    });
+    CHECK_EQ(runs, 0);
+    f.app.processEvents();
+    CHECK_EQ(runs, 1);
+    f.app.processEvents();
+    CHECK_EQ(runs, 2);
+}
+
+TEST_CASE(app_post_wakes_the_event_loop) {
+    AppFixture f;
+    f.app.createWindow(kMarkup);
+    // run() sleeps in SDL_WaitEvent until the posted function wakes it; a
+    // timer quits after a few seconds if it never does
+    bool ran = false;
+    SDL_TimerID timeout = SDL_AddTimer(
+        5000,
+        [](void*, SDL_TimerID, Uint32) -> Uint32 {
+            SDL_Event quit{};
+            quit.type = SDL_EVENT_QUIT;
+            SDL_PushEvent(&quit);
+            return 0;
+        },
+        nullptr);
+    struct Shared {
+        Application* app;
+        bool* ran;
+    } shared{&f.app, &ran};
+    SDL_Thread* thread = SDL_CreateThread(
+        [](void* data) {
+            auto* s = static_cast<Shared*>(data);
+            SDL_Delay(100); // Until run() sleeps
+            Application* app = s->app;
+            bool* ran        = s->ran;
+            app->post([app, ran] {
+                *ran = true;
+                app->quit();
+            });
+            return 0;
+        },
+        "poster", &shared);
+    const Uint64 start = SDL_GetTicks();
+    f.app.run();
+    SDL_WaitThread(thread, nullptr);
+    SDL_RemoveTimer(timeout);
+    CHECK(ran);
+    CHECK(SDL_GetTicks() - start < 4000);
+}
+
+TEST_CASE(app_post_skips_functions_left_when_quitting) {
+    AppFixture f;
+    f.app.createWindow(kMarkup);
+    int runs = 0;
+    f.app.post([&] {
+        ++runs;
+        f.app.quit();
+    });
+    f.app.post([&] { ++runs; });
+    CHECK(!f.app.processEvents());
+    CHECK_EQ(runs, 1);
+}
+
+TEST_CASE(window_on_file_dropped_gets_each_file) {
+    AppFixture f;
+    Window& window = f.app.createWindow(kMarkup);
+    std::vector<std::string> files;
+    SDL_Point at = {0, 0};
+    window.onFileDropped = [&](const std::string& path, SDL_Point where) {
+        files.push_back(path);
+        at = where;
+    };
+    auto drop = [&](Window& target, const char* path) {
+        SDL_Event e{};
+        e.type          = SDL_EVENT_DROP_FILE;
+        e.drop.windowID = idOf(target);
+        e.drop.x        = 60.5f;
+        e.drop.y        = 70.0f;
+        e.drop.data     = path;
+        push(e);
+    };
+    drop(window, "C:/Docs/a.pdf");
+    drop(window, "C:/Docs/b.pdf");
+    f.app.processEvents();
+    CHECK_EQ(files.size(), size_t{2});
+    if (files.size() == 2) {
+        CHECK_EQ(files[0], std::string("C:/Docs/a.pdf"));
+        CHECK_EQ(files[1], std::string("C:/Docs/b.pdf"));
+    }
+    CHECK(at.x == 60 && at.y == 70);
+
+    // Not while a dialog is open
+    Window& dialog = window.openDialog(kDialog);
+    drop(window, "C:/Docs/c.pdf");
+    f.app.processEvents();
+    CHECK_EQ(files.size(), size_t{2});
+    dialog.close();
+    f.app.processEvents();
 }

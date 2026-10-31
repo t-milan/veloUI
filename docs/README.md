@@ -7,12 +7,14 @@ Start with the [README](../README.md) for building VeloUI and a first program.
 - [Markup reference](markup.md): elements, attributes and markup errors
 - [Layout](layout.md): the two layout passes, `StackPanel`, `Grid`, margins
   and wrapping text
-- [Scrolling](scrolling.md): `ScrollViewer`, scroll bars, the wheel and keys
+- [Scrolling](scrolling.md): `ScrollViewer`, scroll bars, the wheel and keys,
+  following the scroll position and zooming
 - [Menus](menus.md): the menu bar, access keys and shortcuts
 - [Context menus](context-menus.md): right-click menus, which one opens
   where, and the text box's standard menu
 - [Windows and dialogs](windows-and-dialogs.md): several windows, modal
-  dialogs, message boxes and closing
+  dialogs, message boxes, closing, dropped files and running code on the UI
+  thread
 - [Keyboard focus](keyboard-focus.md): Tab order, default and cancel buttons,
   key routing and focus in custom widgets
 - [Disabled widgets](disabled-widgets.md)
@@ -21,7 +23,7 @@ Start with the [README](../README.md) for building VeloUI and a first program.
   where their fonts come from
 - [Text boxes](text-boxes.md)
 - [Check boxes, radio buttons and combo boxes](choices.md)
-- [Tabs](tabs.md): `TabControl`, reordering and renaming tabs
+- [Tabs](tabs.md): `TabControl`, reordering, renaming and closing tabs
 - [Themes](themes.md): the built-in themes and making your own
 - [High DPI](high-dpi.md): scaling, logical pixels and `VELO_SCALE`
 - [Window chrome](window-chrome.md): the custom title bar
@@ -34,7 +36,7 @@ Most guides end with what isn't supported yet in their area.
 
 ```
 velo/include/velo/
-  Application.h          SDL lifetime, fonts and the event loop; creates windows
+  Application.h          SDL lifetime, fonts and the event loop; creates windows; post() to the UI thread
   ComboBox.h             drop-down list
   Document.h             UIDocument and UIFactory (markup -> widget tree)
   Grid.h                 Grid panel and GridLength track sizes
@@ -50,13 +52,14 @@ velo/include/velo/
   ToggleButton.h         CheckBox and RadioButton
   Widget.h               Widget base class, two-pass layout and margins, scaling (scaled(), px()),
                          tooltips and context menus (setToolTip(), setContextMenu()),
+                         addChild() and removeChild(), notify() for callbacks during layout,
                          TextStyle and the contexts' fontFor(),
                          focus/text input/tick/popup hooks, drawing helpers (incl. rounded
                          rectangles, glyphs and ClipScope),
                          WrappedText (line breaking) and CachedText
   Widgets.h              StackPanel, Label, ButtonBase, Button
-  Window.h               a window or dialog: getById<T>(), markDirty(), openDialog(), close(), focus, theme(),
-                         when context menus open and tooltips show
+  Window.h               a window or dialog: getById<T>(), markDirty(), updateLayout(), openDialog(), close(),
+                         focus, theme(), onFileDropped, when context menus open and tooltips show
 velo/src/
   PlatformChrome.cpp     Windows-specific window fixes: borderless maximize, corners, dark frame
   Theme.cpp              the built-in themes and Theme::system()

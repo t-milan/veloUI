@@ -12,7 +12,9 @@ ctest --test-dir build --output-on-failure
   - scroll viewers: markup, viewport and scroll bar layout, clamping,
     bringing rects into view; in windows the wheel (also nested and
     sideways), the scroll bar, scroll keys, scrolling the focus into view,
-    no clicks on content scrolled out of view; nested clipping
+    no clicks on content scrolled out of view; `onScrolled` from every
+    source and after a layout that clamps, `Window::updateLayout()`,
+    Ctrl+wheel zooming; nested clipping
   - button hover/press/click logic and the built-in icon
   - the title bar: caption buttons, drag area, resize-edge hit testing
   - the menu bar: markup, shortcut parsing, dropdown layout, mouse and
@@ -25,7 +27,10 @@ ctest --test-dir build --output-on-failure
   - tooltips: which one shows (innermost, disabled widgets, tabs), the
     delays and duration, what hides them and keeps them away, text changes
   - windows and dialogs: event routing, modality, closing and quitting,
-    message boxes, sizing to content
+    message boxes, sizing to content, `Application::post()` from another
+    thread and waking the event loop, dropped files
+  - removing widgets: the window letting go of the focus, tooltips, context
+    menus, their pending commands and ids
   - keyboard focus: Tab order, click to focus, button keys, default and
     cancel buttons, key routing with a menu bar
   - disabled widgets: markup and inheritance; in windows no clicks, focus or
@@ -40,7 +45,8 @@ ctest --test-dir build --output-on-failure
   - tab controls: markup, strip and page layout on every side, strip
     scrolling; in windows selecting with the mouse and keys, Ctrl+Tab from
     inside a page and nested tab controls, the focus leaving hidden pages,
-    dragging tabs, renaming them
+    dragging tabs, renaming them, close buttons, `onTabCloseRequested`,
+    `removeTab()` and `closeTab()`
   - themes: the presets, theme colors from markup, switching themes
   - text styles: Segoe UI Variable's variants, Segoe UI's semibold file and
     SDL_ttf's bold (each skipped where the font isn't installed), fonts kept

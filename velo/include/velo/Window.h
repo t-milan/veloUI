@@ -7,6 +7,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace velo {
@@ -58,7 +59,7 @@ class ToolTip;
 // key is pressed; then it only shows again once the pointer has moved to
 // another widget. Only active windows show tooltips, and none while a button
 // is held or a menu, popup or dialog is open.
-class Window {
+class Window : private detail::TreeHost {
 public:
     // Asked when the user closes the window (title bar, Alt+F4, taskbar).
     // Return false to keep it open, e.g. to ask about unsaved changes first.
@@ -70,6 +71,11 @@ public:
     // Key presses that neither the focused widget, the menu bar, focus
     // navigation (Tab) nor a scroll viewer used. Return true if the key was handled.
     std::function<bool(const SDL_KeyboardEvent&)> onKeyDown;
+
+    // A file dropped on the window, e.g. from Explorer: once per file, with its
+    // path (UTF-8) and where it was dropped, in window coordinates. Not while
+    // a dialog is open.
+    std::function<void(const std::string& path, SDL_Point at)> onFileDropped;
 
     Window(const Window&)            = delete;
     Window& operator=(const Window&) = delete;
@@ -95,6 +101,14 @@ public:
     // themselves, and a custom widget's own setters can call invalidate(); this
     // is for anything else the layout or drawing depends on.
     void markDirty() { dirty_ = layoutDirty_ = true; }
+
+    // Lays out now, if a change since the last layout needs it, rather than
+    // before the next repaint, as WPF's UpdateLayout(): widgets' bounds,
+    // ScrollViewer::extent() and the like are then up to date, e.g. to scroll
+    // to a page right after resizing the pages. Callbacks the layout raises
+    // (see Widget::notify()) have run when it returns. Does nothing while the
+    // window is laying out.
+    void updateLayout();
 
     void setTitle(const std::string& title);
     const std::string& title() const { return doc_.title; }
@@ -145,6 +159,12 @@ public:
 
 private:
     friend class Application;
+
+    // detail::TreeHost: what its widgets tell the window
+    void invalidated(bool layout) override;
+    void notify(Widget& widget, std::function<void()> callback) override;
+    void removing(Widget& subtree) override;
+    void runNotifications(); // Those raised during layout
 
     Window(Application& app, UIDocument document, Window* parent);
 
@@ -204,7 +224,8 @@ private:
     void pointerLeft();                       // The pointer left the window or the dropdown popup
     void requestClose();
 
-    void layoutWindow(int w, int h);
+    void layoutWindow(int w, int h); // Then runs the callbacks layout raised, laying out again for their changes
+    void layoutTrees(int w, int h);  // One layout pass over the title bar, menu bar and content
     void relayout();     // Lays out for the current window size, unless already done
     void paint();        // Lays out if needed and renders, if anything changed
     void renderFrame();
@@ -233,10 +254,18 @@ private:
     SDL_Rect textInputArea_ = {0, 0, 0, 0}; // Last given to SDL_SetTextInputArea
     bool defaultIcon_  = false;   // Drawn by VeloUI in the theme's accent color, for the scale
     bool dropText_     = false;   // The last key press went to the menu: its text must not be typed
+    bool inLayout_     = false;   // In layoutTrees(): notify() waits until it is done
+
+    // Callbacks raised during layout, by widget, and the batches running now
+    // (a callback can lay out again); removing() drops those of widgets that
+    // leave the tree
+    using Notifications = std::vector<std::pair<Widget*, std::function<void()>>>;
+    Notifications notifications_;
+    std::vector<Notifications*> runningNotifications_;
 
     // The widget whose context menu opened last, which may still be open, and
-    // those whose menus may have commands pending. Widgets live as long as
-    // their window.
+    // those whose menus may have commands pending. removing() lets go of
+    // them when their widget leaves the tree.
     Widget* contextOwner_ = nullptr;
     std::vector<Widget*> commandOwners_;
     bool rightPress_      = false; // The right button went down over the content, not to close a menu
