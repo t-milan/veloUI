@@ -204,7 +204,8 @@ control's; over the rest of the strip, the strip's own.
   except in a menu row with a [bottom line](menus.md#a-line-under-the-row)
   (`<Menu bottomline="true">`): with the strip at the `top`, the tabs sit on
   the line and the selected one is drawn over it, opening onto the page
-  below. Elsewhere the selector style suits a strip best.
+  below; `openontoline="false"` (`setOpenOntoLine(false)`) keeps the line
+  unbroken under it. Elsewhere the selector style suits a strip best.
 - A disabled strip greys out its tabs and takes no input; Ctrl+Tab from the
   pages still works.
 - A tab control has one strip at most: binding another unbinds the first.

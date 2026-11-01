@@ -785,7 +785,7 @@ void TabControl::renderStrip(RenderContext& ctx) {
     // joining it. A TabStrip has no pane, but on a menu bar's bottom line the
     // tab covers that line the same way.
     const SDL_Rect strip = stripBox();
-    const bool join      = folder() && (!stripWidget_ || stripWidget_->opensOntoLine());
+    const bool join      = folder() && (!stripWidget_ || stripWidget_->drawsOverLine());
     ClipScope clip(ctx.renderer, join ? growAcross(strip, 0, px(1)) : strip);
     if (clip.empty()) return;
     const bool onTop = dragging_ || folder();
@@ -1006,8 +1006,8 @@ void TabStrip::layout(const SDL_Rect& rect) {
     if (control_) control_->placeStrip();
 }
 
-bool TabStrip::opensOntoLine() const {
-    if (!control_ || !control_->folder() || control_->placement() != TabControl::Placement::Top) return false;
+bool TabStrip::drawsOverLine() const {
+    if (!openOntoLine_ || !control_ || !control_->folder() || control_->placement() != TabControl::Placement::Top) return false;
     // In the menu bar's row, maybe inside a panel there, right above its line
     for (const Widget* widget = parent(); widget; widget = widget->parent()) {
         if (const auto* bar = dynamic_cast<const MenuBar*>(widget)) {

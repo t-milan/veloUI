@@ -565,11 +565,12 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
         return tabs;
     } else if (node.tag == "TabStrip") {
         // Bound once the whole document is built
-        checkAttributes(node, {"for"});
+        checkAttributes(node, {"for", "openontoline"});
         checkNoContent(node);
         const std::string target = attrs.text("for");
         if (target.empty()) fail(node, "<TabStrip> needs for=\"...\", the id of its <TabControl>");
         auto strip = std::make_unique<TabStrip>();
+        strip->setOpenOntoLine(attrs.flag("openontoline", true));
         if (pendingStrips) pendingStrips->push_back({strip.get(), target, &node});
         widget = std::move(strip);
     } else if (node.tag == "TreeView") {

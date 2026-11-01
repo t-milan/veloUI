@@ -514,6 +514,20 @@ TEST_CASE(menu_bottom_line_ends_the_trailing_slot_above_it) {
           std::string::npos);
 }
 
+TEST_CASE(tab_strip_openontoline_attribute) {
+    auto doc = velo::UIFactory::loadFromMarkup(std::string(R"(
+        <Window>
+            <Menu bottomline="true">
+                <TabStrip id="strip" for="tabs" openontoline="false" />
+            </Menu>
+            <TabControl id="tabs">)") + kTabs + "</TabControl></Window>");
+    CHECK(!doc.getById<velo::TabStrip>("strip")->opensOntoLine());
+    CHECK(velo::TabStrip().opensOntoLine()); // On by default
+    CHECK(loadError(std::string(R"(<Window><Menu><TabStrip for="tabs" openontoline="no" /></Menu>
+            <TabControl id="tabs">)") + kTabs + "</TabControl></Window>")
+              .find("'true' or 'false'") != std::string::npos);
+}
+
 TEST_CASE(menu_bottom_line_has_a_gap_under_the_selected_folder_tab) {
     auto doc = velo::UIFactory::loadFromMarkup(std::string(R"(
         <Window>
@@ -564,6 +578,21 @@ TEST_CASE(menu_bottom_line_has_a_gap_under_the_selected_folder_tab) {
     tabs.setPlacement(TabControl::Placement::Bottom);
     draw();
     CHECK(sameColor(pixelColor(surface, middle, line), theme.menuBarLine));
+
+    // Opted out, the selected tab sits on the line like the others, still in its own color
+    tabs.setPlacement(TabControl::Placement::Top);
+    auto& strip = *doc.getById<velo::TabStrip>("strip");
+    CHECK(strip.opensOntoLine());
+    strip.setOpenOntoLine(false);
+    draw();
+    CHECK_EQ(str(tabs.tabRect(1)), std::string("128,0 40x27"));
+    CHECK(sameColor(pixelColor(surface, middle, line), theme.menuBarLine));
+    CHECK(sameColor(pixelColor(surface, selected.x, line), theme.menuBarLine));
+    CHECK(sameColor(pixelColor(surface, middle, line - 1), theme.inputBg));
+    CHECK(!sameColor(pixelColor(surface, 92, line - 1), theme.inputBg)); // The others aren't
+    strip.setOpenOntoLine(true);
+    draw();
+    CHECK(sameColor(pixelColor(surface, middle, line), theme.inputBg));
 
     // Without the line, the folder tabs fill the row as before
     tabs.setPlacement(TabControl::Placement::Top);

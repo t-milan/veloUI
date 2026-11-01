@@ -118,7 +118,9 @@ Folder-style tabs in a [`TabStrip`](tabs.md#tab-strips) there, with the
 strip at the `top` and right above the line, sit on it; the selected tab is
 drawn over it, leaving a gap, so the tab opens onto the page below as it
 would join its tab control's pane. The selector style and tabs at the
-`bottom` leave the line whole.
+`bottom` leave the line whole, and so does `openontoline="false"` on the
+strip (`TabStrip::setOpenOntoLine(false)`): the selected tab still sits on
+the line, lighter and a little higher than the others.
 
 [Context menus](context-menus.md) hold the same `MenuItem`s and `Separator`s
 and behave like a dropdown, but open from a right-click or Shift+F10. Their

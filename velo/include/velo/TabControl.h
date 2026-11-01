@@ -368,7 +368,8 @@ private:
 // without the selector style's line or the folder style's pane. In a menu
 // bar's row with a bottom line (MenuBar::setBottomLine()), folder tabs at the
 // Top sit on that line and the selected one is drawn over it, joining the
-// page below as it would join the pane.
+// page below as it would join the pane; setOpenOntoLine(false) keeps the line
+// unbroken under every tab, the selected one still lighter and a little higher.
 //  - Mouse: selecting, dragging, closing, double-clicking to rename and the
 //    wheel, as in the tab control. A press on a tab focuses the strip.
 //  - Keys while the strip is focused: those of a focused tab control (arrows,
@@ -394,6 +395,12 @@ public:
     TabControl* tabControl() const { return control_; }
     void setTabControl(TabControl* control); // Null unbinds; the tabs go back into the control
 
+    // Whether the selected folder tab is drawn over a menu bar's bottom line
+    // under the strip, opening onto the page below; on by default. Off, the
+    // line runs unbroken under every tab.
+    bool opensOntoLine() const { return openOntoLine_; }
+    void setOpenOntoLine(bool open) { setField(openOntoLine_, open, false); }
+
     bool acceptsFocus() const override { return control_ != nullptr; }
     bool inTabOrder() const override { return control_ && control_->isStripShown(); }
     bool takesFocusAt(int x, int y) const override;
@@ -417,10 +424,12 @@ private:
     friend class TabControl;
 
     // Folder style with Top placement, right above a menu bar's bottom line
-    // (MenuBar::setBottomLine()): the selected tab is drawn over the line
-    bool opensOntoLine() const;
+    // (MenuBar::setBottomLine()), and opensOntoLine(): the selected tab is
+    // drawn over the line
+    bool drawsOverLine() const;
 
     TabControl* control_ = nullptr;
+    bool openOntoLine_   = true;
 };
 
 } // namespace velo
