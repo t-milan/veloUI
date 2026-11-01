@@ -247,6 +247,7 @@ public:
     virtual void invalidated(bool layout) = 0;
     virtual void notify(Widget& widget, std::function<void()> callback) = 0; // See Widget::notify()
     virtual void removing(Widget& subtree) = 0; // Before it leaves the tree
+    virtual Window* hostWindow() = 0;
 
 protected:
     ~TreeHost() = default;
@@ -437,6 +438,11 @@ public:
     // Null for the root of a tree. Parts kept outside the children (a menu's
     // items, a tab control's rename box) have their owner as parent.
     Widget* parent() const { return parent_; }
+
+    // The window that shows the widget, found through the root of its tree;
+    // null outside a window (being built, or taken out with removeChild() or
+    // TabControl::removeTab()). Follows the widget into another window.
+    Window* window() const;
     const std::vector<std::unique_ptr<Widget>>& getChildren() const { return children; }
 
     // Where children are visible and take the mouse: the bounds, or a
@@ -469,10 +475,13 @@ public:
     void addChild(std::unique_ptr<Widget> child);
 
     // Takes child out of the tree and returns it; null if it isn't a child.
-    // Its window lets go of it first: the focus moves from a widget inside it
-    // to the nearest widget around it that accepts focus, its tooltip and
-    // context menu close, and getById() no longer finds its widgets. Use
-    // TabControl::removeTab() for tabs.
+    // Its window lets go of it first: nothing inside it stays pressed,
+    // dragged or hovered, the focus moves from a widget inside it to the
+    // nearest widget around it that accepts focus, its tooltip and context
+    // menu close, and getById() no longer finds its widgets. It can then go
+    // into another tree, also in another window, with addChild(); widgets
+    // added from code, like those, aren't found by getById(). Use
+    // TabControl::removeTab() and insertTab() for tabs.
     std::unique_ptr<Widget> removeChild(Widget& child);
 
 protected:
@@ -576,7 +585,8 @@ public:
     ~CachedText() { destroy(); }
 
     void destroy();
-    // Re-renders only when text, color, font or renderer changed. A null font
+    // Re-renders only when text, color, font or renderer changed, also for a
+    // widget that moved to another window, whose renderer may be gone. A null font
     // uses ctx.font. Lines separated by '\n' are drawn one under the other, a
     // line skip apart, as WrappedText measures them.
     void update(RenderContext& ctx, const std::string& newText, SDL_Color newColor, TTF_Font* newFont = nullptr);
@@ -590,6 +600,7 @@ private:
     SDL_Color color        = {0, 0, 0, 0};
     TTF_Font* font         = nullptr;
     SDL_Renderer* renderer = nullptr;
+    SDL_PropertiesID rendererProps = 0; // Unique to the renderer, unlike its address; gone with it
 };
 
 } // namespace velo

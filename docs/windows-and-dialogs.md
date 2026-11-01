@@ -46,6 +46,40 @@ Closing:
   `onClosed` runs. The `Window` stays valid until control returns to the event
   loop, so it's safe to close a window from its own button.
 - The application quits once its last top-level window has closed.
+- `Application::quit()` makes `run()` return after the current events; `run()`
+  then closes the windows still open, newest first, without asking
+  `onCloseRequested`, and each window's `onClosed` runs. With
+  `processEvents()` driving the loop instead, nothing is closed: the windows
+  go, without `onClosed`, along with the `Application`.
+
+A `WindowPlacement` sizes and places a top-level window before it shows,
+so it doesn't open centered and then jump:
+
+```cpp
+velo::WindowPlacement place = window.placement(); // Position, size, maximized
+place.position->x += 32;                          // Cascaded
+place.position->y += 32;
+velo::Window& next = app.createWindow(markup, place);
+```
+
+- `position` is the top-left corner in SDL screen coordinates (pixels on
+  Windows); unset, the window opens centered on the primary display. It isn't
+  kept on a display: check `SDL_GetDisplayUsableBounds()` for that.
+- `size` is in logical pixels, but of the whole window: title bar and menu bar
+  included with custom chrome, what is inside the system's frame with system
+  chrome. Unset, the document's `width` and `height` size the content.
+- `maximized` opens a resizable window maximized; `position` and `size` are
+  then where it restores to.
+- `Window::placement()` gives the same for an open window. A maximized or
+  minimized one gives where it restores to, so a window opened with its
+  placement restores the same way. `setPosition(screen)` moves a window, as
+  `position`; it does nothing while the window is maximized.
+
+`Window::isActive()` says whether a window has the keyboard focus, as SDL
+last reported; a new window starts active. `onActivated` runs when a window
+becomes the active one again, e.g. to remember the last active window, which
+is where a document opened from the command line can go.
+`Widget::window()` finds the window that shows a widget, wherever it moves.
 
 `onKeyDown` receives the key presses that nothing else used (see
 [Keyboard focus](keyboard-focus.md)). `setTitle()` renames a window.

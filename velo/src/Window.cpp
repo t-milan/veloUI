@@ -103,7 +103,7 @@ Button* findButton(Widget& widget, bool cancel) {
 
 } // namespace
 
-Window::Window(Application& app, UIDocument document, Window* parent)
+Window::Window(Application& app, UIDocument document, Window* parent, const WindowPlacement* placement)
     : app_(app), parent_(parent), doc_(std::move(document)), toolTip_(std::make_unique<detail::ToolTip>()) {
     ctx_.theme = app_.theme_;
 
@@ -114,10 +114,17 @@ Window::Window(Application& app, UIDocument document, Window* parent)
     const bool customChrome = doc_.customChrome;
     const bool dialog       = parent_ != nullptr;
 
-    // The scale where the window will open: on its parent's display, or centered
-    // on the primary display. Checked again once the window exists.
-    const float displayScale = dialog ? SDL_GetWindowDisplayScale(parent_->window_)
-                                      : SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay());
+    // The scale where the window will open: on its parent's display, the
+    // display at its placed position, or centered on the primary display.
+    // Checked again once the window exists.
+    const WindowPlacement place = placement ? *placement : WindowPlacement{};
+    float displayScale          = 0.0f;
+    if (dialog) {
+        displayScale = SDL_GetWindowDisplayScale(parent_->window_);
+    } else {
+        const SDL_DisplayID display = place.position ? SDL_GetDisplayForPoint(&*place.position) : 0;
+        displayScale = SDL_GetDisplayContentScale(display ? display : SDL_GetPrimaryDisplay());
+    }
     useScale((displayScale > 0.0f ? displayScale : 1.0f) * app_.scaleFactor_);
 
     // Window icon (taskbar, Alt+Tab and the custom title bar). Dialogs have
@@ -147,7 +154,10 @@ Window::Window(Application& app, UIDocument document, Window* parent)
                              (doc_.menu ? scaled(MenuBar::kHeight, scale_) : 0);
     int width              = scaled(doc_.width, scale_);
     int height             = scaled(doc_.height, scale_);
-    if (width <= 0 || height <= 0) {
+    if (place.size) { // The whole window
+        width  = scaled(place.size->x, scale_);
+        height = std::max(scaled(place.size->y, scale_), 1);
+    } else if (width <= 0 || height <= 0) {
         const SDL_Point space   = {width > 0 ? width : kUnbounded, height > 0 ? height : kUnbounded};
         const SDL_Point content = doc_.root ? doc_.root->measure(layoutCtx_, space) : SDL_Point{0, 0};
         if (width <= 0) {
@@ -158,7 +168,7 @@ Window::Window(Application& app, UIDocument document, Window* parent)
         if (height <= 0) height = content.y;
     }
     width = std::max(width, 1);
-    height += chromeHeight;
+    if (!place.size) height += chromeHeight;
 
     // Created hidden and shown after the renderer exists, so renderer creation
     // never shows as an empty window
@@ -170,7 +180,10 @@ Window::Window(Application& app, UIDocument document, Window* parent)
     }
 
     int x = SDL_WINDOWPOS_CENTERED, y = SDL_WINDOWPOS_CENTERED;
-    if (dialog) {
+    if (place.position) {
+        x = place.position->x;
+        y = place.position->y;
+    } else if (dialog) {
         int parentX, parentY, parentW, parentH;
         SDL_GetWindowPosition(parent_->window_, &parentX, &parentY);
         SDL_GetWindowSize(parent_->window_, &parentW, &parentH);
@@ -206,6 +219,8 @@ Window::Window(Application& app, UIDocument document, Window* parent)
         SDL_SetWindowIcon(window_, icon); // Copies it
         if (!titleBar_) SDL_DestroySurface(icon);
     }
+    restoredScale_ = scale_;
+    trackRestored(); // Where a maximized window restores to
 
     // The software renderer unless the markup asks for the GPU: it opens the window
     // at once, where a GPU renderer takes ~155 ms and ~35 MB. Hardware has vsync and
@@ -238,7 +253,17 @@ Window::Window(Application& app, UIDocument document, Window* parent)
     if (!updateScale(true)) updateMinimumSize();
     relayout();
     if (dialog) setFocus(nextTabStop(false)); // Needs the layout: empty widgets are no tab stops
-    SDL_ShowWindow(window_);
+    if (place.maximized && doc_.resizable && !dialog) {
+        // SDL maximizes a hidden window as it shows it; it is laid out for
+        // that size before its first frame
+        SDL_MaximizeWindow(window_);
+        SDL_ShowWindow(window_);
+        SDL_SyncWindow(window_);
+        if (titleBar_) titleBar_->setMaximized((SDL_GetWindowFlags(window_) & SDL_WINDOW_MAXIMIZED) != 0);
+        relayout();
+    } else {
+        SDL_ShowWindow(window_);
+    }
     renderFrame();
     dirty_ = false;
 }
@@ -359,7 +384,7 @@ Window& Window::openDialog(UIDocument document) {
     closeContextMenu();
     releasePointer();
     buttonsHeld_ = 0; // The dialog gets the release
-    return app_.addWindow(std::move(document), this);
+    return app_.addWindow(std::move(document), this, nullptr);
 }
 
 bool Window::hasDialog() const {
@@ -440,6 +465,9 @@ void Window::handleWindowEvent(const SDL_Event& event) {
         requestClose();
         break;
     case SDL_EVENT_WINDOW_MOVED:
+        trackRestored();
+        updatePopupArea();
+        break;
     case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
         updatePopupArea();
         break;
@@ -447,6 +475,7 @@ void Window::handleWindowEvent(const SDL_Event& event) {
         updateScale(true);
         break;
     case SDL_EVENT_WINDOW_RESIZED:
+        trackRestored();
         relayout(); // No-op if the live resize watch already laid out this size
         if (popupFailed_) updatePopupArea(); // Popups stay inside the window
         dirty_ = true;
@@ -860,9 +889,43 @@ void Window::focusAt(int x, int y, bool rightClick) {
 }
 
 void Window::setActive(bool active) {
-    active_ = active;
+    const bool activated = active && !active_;
+    active_              = active;
     if (focus_) focus_->setFocused(active);
     updateTextInput();
+    if (activated && onActivated) onActivated();
+}
+
+void Window::trackRestored() {
+    // Read when the event is handled: a move that maximizing caused comes
+    // once the window is maximized, and is skipped
+    if (SDL_GetWindowFlags(window_) & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_MINIMIZED | SDL_WINDOW_FULLSCREEN)) return;
+    SDL_GetWindowPosition(window_, &restored_.x, &restored_.y);
+    SDL_GetWindowSize(window_, &restored_.w, &restored_.h);
+    restoredScale_ = scale_;
+}
+
+WindowPlacement Window::placement() const {
+    WindowPlacement placement;
+    const SDL_WindowFlags flags = SDL_GetWindowFlags(window_);
+    placement.maximized         = (flags & SDL_WINDOW_MAXIMIZED) != 0;
+    SDL_Rect rect = restored_;
+    float scale   = restoredScale_;
+    if (!(flags & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_MINIMIZED | SDL_WINDOW_FULLSCREEN))) {
+        SDL_GetWindowPosition(window_, &rect.x, &rect.y); // Where it is now, also before SDL reports a move
+        SDL_GetWindowSize(window_, &rect.w, &rect.h);
+        scale = scale_;
+    }
+    const auto logical = [scale](int pixels) { return std::max(static_cast<int>(SDL_lroundf(pixels / scale)), 1); };
+    placement.position = SDL_Point{rect.x, rect.y};
+    placement.size     = SDL_Point{logical(rect.w), logical(rect.h)};
+    return placement;
+}
+
+void Window::setPosition(SDL_Point screen) {
+    if (!open_) return;
+    SDL_SetWindowPosition(window_, screen.x, screen.y);
+    trackRestored();
 }
 
 void Window::updateTextInput() {
@@ -1276,6 +1339,10 @@ void Window::removing(Widget& subtree) {
         }
         return false;
     };
+
+    // Nothing inside stays pressed, dragged or hovered, should it go into
+    // another tree (or window)
+    subtree.letGo();
 
     // The focus goes to the nearest widget around it that can take it
     if (inside(focus_)) {

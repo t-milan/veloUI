@@ -38,9 +38,19 @@ public:
 
     // Creates, paints and shows a top-level window. Throws std::runtime_error
     // if the window can't be created, MarkupError if the markup has mistakes
-    // (see UIFactory::loadFromMarkup()).
+    // (see UIFactory::loadFromMarkup()). Without a placement, it opens
+    // centered on the primary display, its content at the document's width
+    // and height; with one, it is sized, placed and maximized as that says
+    // before it shows (see WindowPlacement), e.g. beside another window:
+    //
+    //   velo::WindowPlacement place = window.placement();
+    //   place.position->x += 32;
+    //   place.position->y += 32;
+    //   app.createWindow(markup, place);
     Window& createWindow(std::string_view markup);
     Window& createWindow(UIDocument document);
+    Window& createWindow(std::string_view markup, const WindowPlacement& placement);
+    Window& createWindow(UIDocument document, const WindowPlacement& placement);
 
     // Runs the event loop, sleeping at 0% CPU until input or a window event
     // arrives, or a focused widget's tick() is due (a blinking caret). Returns
@@ -61,7 +71,11 @@ public:
     // still waiting when the application quits don't run.
     void post(std::function<void()> fn);
 
-    // Makes run() return after the current events, closing all windows
+    // Makes run() return after the current events. run() then closes the
+    // windows still open, newest first, without asking onCloseRequested;
+    // each window's onClosed runs, though functions they post() don't. When
+    // driving VeloUI with processEvents() instead, nothing is closed: the
+    // windows go, without onClosed, when the Application is destroyed.
     void quit();
     bool quitRequested() const { return quitting_; }
 
@@ -138,7 +152,7 @@ private:
     std::vector<StyleSource> styleSources_;  // By TextStyle; empty until findStyleSources()
     std::vector<StyleSource> italicSources_; // Their italics, likewise
 
-    Window& addWindow(UIDocument document, Window* parent);
+    Window& addWindow(UIDocument document, Window* parent, const WindowPlacement* placement);
     Window* findWindow(SDL_WindowID id) const; // Also finds a window by its dropdown popup
     Uint64 nextTick() const;                   // The earliest tick due in any window; 0 if none
     void applyTheme(const Theme& theme);       // To theme_ and every open window

@@ -5,6 +5,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -19,12 +20,24 @@ namespace detail {
 class ToolTip;
 }
 
+// Where a top-level window opens (Application::createWindow()), and where one
+// is (Window::placement()), e.g. to open the next one beside it or to restore
+// the windows of a session. Positions are SDL screen coordinates: pixels on
+// Windows. Sizes are logical pixels, as in markup, but of the whole window:
+// with custom chrome, title bar and menu bar included; with system chrome,
+// what is inside the system's frame (SDL's window size), menu bar included.
+struct WindowPlacement {
+    std::optional<SDL_Point> position; // The top-left corner; unset: centered on the primary display
+    std::optional<SDL_Point> size;     // Unset: from the document's width and height
+    bool maximized = false;            // Opens maximized, if resizable; position and size are where it restores to
+};
+
 // ============================================================================
 // WINDOW (One Document, Its Chrome and Its Renderer)
 // ============================================================================
 // Created by Application::createWindow() or, for a modal dialog, by
 // openDialog(), and owned by the Application. A window is painted and shown
-// when it is created. Widget setters (setText(), setWidth(), setChecked(),
+// when it is created, sized and placed first (see WindowPlacement). Widget setters (setText(), setWidth(), setChecked(),
 // addItem()...) make it lay out again or repaint on their own.
 //
 // With custom chrome (the default) the window is borderless and draws its own
@@ -78,6 +91,10 @@ public:
     // path (UTF-8) and where it was dropped, in window coordinates. Not while
     // a dialog is open.
     std::function<void(const std::string& path, SDL_Point at)> onFileDropped;
+
+    // The window became the active one, taking keyboard focus from another
+    // window or application. Not when it opens: a new window starts active.
+    std::function<void()> onActivated;
 
     Window(const Window&)            = delete;
     Window& operator=(const Window&) = delete;
@@ -144,6 +161,22 @@ public:
     // The window this dialog belongs to; null for top-level windows
     Window* parent() const { return parent_; }
 
+    // Whether the window has the keyboard focus, as SDL last reported. A new
+    // window starts active; the one it took the focus from is told when the
+    // event loop next runs. False once the window has closed.
+    bool isActive() const { return open_ && active_; }
+
+    // Its position, size and whether it is maximized, as createWindow() takes
+    // them. A maximized or minimized window gives where it restores to (as
+    // far as VeloUI saw it move and resize before), so a window opened with
+    // the same placement, e.g. offset a little, can be restored the same way.
+    WindowPlacement placement() const;
+
+    // Moves the window's top-left corner to screen, in SDL screen
+    // coordinates, as WindowPlacement::position. Not kept on a display. No
+    // effect while the window is maximized or fullscreen (as in SDL).
+    void setPosition(SDL_Point screen);
+
     // True while one of this window's dialogs is open
     bool hasDialog() const;
 
@@ -166,9 +199,12 @@ private:
     void invalidated(bool layout) override;
     void notify(Widget& widget, std::function<void()> callback) override;
     void removing(Widget& subtree) override;
+    Window* hostWindow() override { return this; }
     void runNotifications(); // Those raised during layout
 
-    Window(Application& app, UIDocument document, Window* parent);
+    // A null placement opens a dialog centered on its parent, a top-level
+    // window centered on the primary display
+    Window(Application& app, UIDocument document, Window* parent, const WindowPlacement* placement);
 
     void createTitleBar(SDL_Surface* icon);
     void useScale(float scale);         // Its fonts and contexts, no layout
@@ -197,6 +233,7 @@ private:
     void refreshHover();                      // Content moved under the pointer: hover what is now there
     Widget* nextTabStop(bool backward) const;
     void setActive(bool active);              // The window gained or lost the system's focus
+    void trackRestored();                     // Keeps restored_ while the window is neither maximized nor minimized
     void updateTextInput();                   // SDL text input on while a focused widget wants it
     void releasePointer();                    // Nothing stays hovered or pressed, e.g. under a menu
     Widget* menuTrailing() const;             // The menu bar's trailing widget; null if none
@@ -251,6 +288,8 @@ private:
     bool dirty_            = true;    // Repaint needed
     bool layoutDirty_      = true;    // Layout needed before the next repaint
     SDL_Point laidOutSize_ = {0, 0}; // Window size of the last layout
+    SDL_Rect restored_     = {0, 0, 0, 0}; // Where the window restores to: screen position, size in window pixels
+    float restoredScale_   = 1.0f;         // The scale restored_'s size was taken at
 
     Widget* focus_     = nullptr; // Kept while the window is inactive, when the widget isn't isFocused()
     bool focusVisible_ = false;

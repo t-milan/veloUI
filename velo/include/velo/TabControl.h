@@ -215,6 +215,16 @@ public:
     // No callbacks run.
     std::unique_ptr<TabItem> removeTab(int index);
 
+    // Adds item, one taken out with removeTab(), with its header, page,
+    // tooltip, context menu and state, as the tab at index (clamped; -1: the
+    // last). Also into a tab control in another window, at another scale: its
+    // widgets start over there, nothing pressed, hovered or focused. getById()
+    // finds widgets in it in neither window. Doesn't select it, unless it is
+    // the only tab; the selection stays on the same tab. Like removeTab(), it
+    // ends a drag or rename in progress; no other callbacks run. item must not
+    // be null.
+    TabItem& insertTab(std::unique_ptr<TabItem> item, int index = -1);
+
     // Closes the tab at index as its close button does: asks
     // onTabCloseRequested, then removes the tab unless that returned false.
     // Also works for tabs without a close button, e.g. for a Close Tab menu

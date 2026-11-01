@@ -120,8 +120,28 @@ window out again, so the strip comes and goes with them. While it is hidden:
   `onSelectionChanged` runs. `closeTab(index)` does the same from code, for
   any tab, e.g. for a Close Tab menu item with `Ctrl+W`; `removeTab(index)`
   just removes the tab and returns it, without callbacks. The window lets go
-  of a removed tab's widgets: the focus on its page moves to the tab control,
-  and `getById()` no longer finds them (see `Widget::removeChild()`).
+  of a removed tab's widgets: nothing on its page stays pressed or hovered,
+  the focus on it moves to the tab control, and `getById()` no longer finds
+  them (see `Widget::removeChild()`).
+- **Moving tabs**: `insertTab(std::move(item), index)` puts a tab that
+  `removeTab()` returned back into a tab control, the same one or another,
+  also in another window, as the tab at `index` (clamped; `-1`, the default:
+  the last). The tab keeps its header, page, tooltip, context menu and state,
+  and code holding the `TabItem*` keeps working. It isn't selected unless it
+  is the only tab, and no callbacks run. In another window its widgets start
+  over: laid out at that window's scale, drawn with its renderer (also once
+  the old window is gone), and found by `Widget::window()`. Neither window's
+  `getById()` finds them, as for widgets added from code.
+
+  ```cpp
+  // Move Tab to New Window
+  velo::WindowPlacement place = window.placement();
+  place.position->x += 32;
+  place.position->y += 32;
+  velo::Window& other = app.createWindow(markup, place);
+  auto* otherTabs     = other.getById<velo::TabControl>("tabs");
+  otherTabs->insertTab(tabs->removeTab(tabs->selectedIndex()));
+  ```
 - **Disabled tabs** (`enabled="false"` on a `TabItem`) are greyed out, can't
   be pressed, renamed or closed with the mouse, and the keys above skip them. `setSelectedIndex()`
   still selects one, showing its page with everything on it disabled.
@@ -234,7 +254,7 @@ control's; over the rest of the strip, the strip's own.
 ## Limitations
 
 - Tabs have no icons, and can't be dragged to another tab control or out
-  into a window. There's no built-in key for closing a tab; give the window a
+  into a window; code can move them (`insertTab()`). There's no built-in key for closing a tab; give the window a
   menu item with a shortcut that calls `closeTab()`.
 - A strip whose tabs don't fit scrolls with the wheel and to the selected
   tab, but has no scroll buttons, and doesn't scroll by itself while a tab is

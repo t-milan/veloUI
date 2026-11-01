@@ -290,11 +290,19 @@ Window& Application::createWindow(std::string_view markup) {
 }
 
 Window& Application::createWindow(UIDocument document) {
-    return addWindow(std::move(document), nullptr);
+    return addWindow(std::move(document), nullptr, nullptr);
 }
 
-Window& Application::addWindow(UIDocument document, Window* parent) {
-    windows_.push_back(std::unique_ptr<Window>(new Window(*this, std::move(document), parent)));
+Window& Application::createWindow(std::string_view markup, const WindowPlacement& placement) {
+    return createWindow(UIFactory::loadFromMarkup(markup), placement);
+}
+
+Window& Application::createWindow(UIDocument document, const WindowPlacement& placement) {
+    return addWindow(std::move(document), nullptr, &placement);
+}
+
+Window& Application::addWindow(UIDocument document, Window* parent, const WindowPlacement* placement) {
+    windows_.push_back(std::unique_ptr<Window>(new Window(*this, std::move(document), parent, placement)));
     return *windows_.back();
 }
 

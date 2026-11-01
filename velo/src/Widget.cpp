@@ -583,9 +583,13 @@ void Widget::addChild(std::unique_ptr<Widget> child) {
 }
 
 std::unique_ptr<Widget> Widget::removeChild(Widget& child) {
-    const auto it = std::find_if(children.begin(), children.end(), [&](const auto& c) { return c.get() == &child; });
-    if (it == children.end()) return nullptr;
+    const auto find = [&] {
+        return std::find_if(children.begin(), children.end(), [&](const auto& c) { return c.get() == &child; });
+    };
+    if (find() == children.end()) return nullptr;
     if (detail::TreeHost* window = host()) window->removing(child); // While it is still in the tree
+    const auto it = find(); // Again: letting go of a press can run callbacks
+    if (it == children.end()) return nullptr;
     std::unique_ptr<Widget> removed = std::move(*it);
     children.erase(it);
     removed->parent_ = nullptr;
@@ -597,6 +601,11 @@ detail::TreeHost* Widget::host() const {
     const Widget* root = this;
     while (root->parent_) root = root->parent_;
     return root->host_;
+}
+
+Window* Widget::window() const {
+    detail::TreeHost* window = host();
+    return window ? window->hostWindow() : nullptr;
 }
 
 void Widget::invalidate(bool layout) {
@@ -658,23 +667,27 @@ SDL_Surface* renderLines(TTF_Font* font, const std::string& text, SDL_Color colo
 } // namespace
 
 void CachedText::destroy() {
-    if (texture) {
-        SDL_DestroyTexture(texture);
-        texture = nullptr;
-    }
+    // A widget that moved to another window can outlive its old renderer,
+    // which took the texture with it. Every renderer has a name property;
+    // properties IDs, unlike addresses, aren't reused.
+    if (texture && SDL_HasProperty(rendererProps, SDL_PROP_RENDERER_NAME_STRING)) SDL_DestroyTexture(texture);
+    texture = nullptr;
 }
 
 void CachedText::update(RenderContext& ctx, const std::string& newText, SDL_Color newColor, TTF_Font* newFont) {
     if (!newFont) newFont = ctx.font;
+    // The properties tell a new renderer from a destroyed one at the same address
     if (texture && text == newText && font == newFont && renderer == ctx.renderer &&
-        color.r == newColor.r && color.g == newColor.g && color.b == newColor.b) {
+        color.r == newColor.r && color.g == newColor.g && color.b == newColor.b &&
+        SDL_GetRendererProperties(ctx.renderer) == rendererProps) {
         return; // Cache hit! Zero work needed.
     }
     destroy();
-    text     = newText;
-    color    = newColor;
-    font     = newFont;
-    renderer = ctx.renderer;
+    text          = newText;
+    color         = newColor;
+    font          = newFont;
+    renderer      = ctx.renderer;
+    rendererProps = SDL_GetRendererProperties(ctx.renderer);
     if (text.empty() || !font) return;
 
     SDL_Surface* surf = renderLines(font, text, color);

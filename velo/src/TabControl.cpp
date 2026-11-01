@@ -172,6 +172,22 @@ std::unique_ptr<TabItem> TabControl::removeTab(int index) {
     return std::unique_ptr<TabItem>(static_cast<TabItem*>(child.release()));
 }
 
+TabItem& TabControl::insertTab(std::unique_ptr<TabItem> item, int index) {
+    endDrag(true);
+    endRename(true);
+    pressed_ = hot_ = closeHot_ = closePressed_ = middlePressed_ = -1; // Indices after it move
+    TabItem& inserted = *item;
+    addChild(std::move(item));
+    const int last = tabCount() - 1;
+    movePage(last, index < 0 ? last : std::min(index, last)); // Keeps the selection on its tab
+    if (selected_ < 0) selected_ = 0;
+    if (laidOut_) {
+        scrollToTab(selected_);
+        arrangePages();
+    }
+    return inserted;
+}
+
 bool TabControl::closeTab(int index) {
     TabItem* closing = tab(index);
     if (!closing) return false;
