@@ -224,12 +224,19 @@ int TabControl::nextUsable(int from, int step, bool wrap) const {
 
 // --- Measuring and layout ---
 void TabControl::measureHeader(TabItem& tab, const LayoutContext& ctx) {
-    tab.textWidth_   = tab.measured_.measure(ctx, tab.header_, headerFont(ctx)).x;
-    const Sizes& s   = sizes();
-    const float at   = ctx.scale;
-    tab.size_        = vertical() ? scaled(s.tabHeight, at)
-                                  : std::max(tab.textWidth_ + scaled(s.paddingX, at) * 2 + closeRoom(tab, at),
-                                             scaled(s.minTabWidth, at));
+    const Sizes& s = sizes();
+    const float at = ctx.scale;
+    tab.textRoom_  = kUnbounded;
+    if (maxTabWidth_ > 0) {
+        // What the limit leaves for the header: the padding and close button keep their room
+        const int limit = std::max(scaled(maxTabWidth_, at), scaled(vertical() ? s.minStripWidth : s.minTabWidth, at));
+        const int ends  = scaled(vertical() ? s.verticalInset : s.paddingX, at) * 2;
+        tab.textRoom_   = std::max(limit - ends - closeRoom(tab, at), 0);
+    }
+    tab.textWidth_ = std::min(tab.measured_.measure(ctx, tab.header_, headerFont(ctx)).x, tab.textRoom_);
+    tab.size_      = vertical() ? scaled(s.tabHeight, at)
+                                : std::max(tab.textWidth_ + scaled(s.paddingX, at) * 2 + closeRoom(tab, at),
+                                           scaled(s.minTabWidth, at));
 }
 
 SDL_Point TabControl::measureStrip(const LayoutContext& ctx) {
@@ -469,7 +476,8 @@ void TabControl::endRename(bool keep) {
         invalidate(false); // The box goes
         return;
     }
-    tab.header_ = name;
+    tab.header_      = name;
+    tab.fittedWidth_ = -1;
     measureHeader(tab, metrics_);
     placeTabs();
     if (laidOut_) scrollToTab(index);
@@ -862,7 +870,10 @@ void TabControl::renderHeader(RenderContext& ctx, int index, const SDL_Rect& fac
     // Centered on a horizontal tab, after the inset on a vertical one, either
     // way clear of the close button
     TabItem& tab = item(index);
-    tab.cache_.update(ctx, tab.header_, color, headerFont(ctx));
+    TTF_Font* font = headerFont(ctx) ? headerFont(ctx) : ctx.font;
+    if (maxTabWidth_ <= 0) tab.fittedWidth_ = -1;
+    const std::string& shown = maxTabWidth_ > 0 ? tab.fitHeader(font, tab.textRoom_) : tab.header_;
+    tab.cache_.update(ctx, shown, color, font);
     if (!tab.cache_.texture) return;
     const int textInset = px(sizes().verticalInset), close = closeRoom(tab);
     const int textX     = vertical() ? face.x + textInset : face.x + (face.w - close - tab.cache_.width) / 2;

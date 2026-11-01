@@ -605,3 +605,25 @@ TEST_CASE(menu_bottom_line_has_a_gap_under_the_selected_folder_tab) {
     SDL_DestroyRenderer(renderer);
     SDL_DestroySurface(surface);
 }
+
+TEST_CASE(tab_strip_keeps_its_tab_controls_max_tab_width) {
+    // 80, 48 and 72 px without it: the first and last are cut to 60 px
+    velo::UIDocument doc = velo::UIFactory::loadFromMarkup(stripAbove(R"(tabstyle="selector" maxtabwidth="60")"));
+    velo::layoutTree(*doc.root, {0, 0, 400, 300}, fakeText());
+    auto& tabs = *doc.getById<TabControl>("tabs");
+    CHECK_EQ(str(doc.getById<TabStrip>("strip")->bounds), std::string("0,0 168x36"));
+    CHECK_EQ(str(tabs.tabRect(0)), std::string("0,0 60x36"));
+    CHECK_EQ(str(tabs.tabRect(2)), std::string("108,0 60x36"));
+
+    // Drawn in the menu row, the header is cut short
+    AppFixture f;
+    Window& window   = f.app.createWindow(kWindow);
+    TabControl& menu = *window.getById<TabControl>("tabs");
+    menu.setMaxTabWidth(100);
+    menu.tab(0)->setHeader("A really rather long document name.txt");
+    f.app.processEvents();
+    CHECK_EQ(menu.tabRect(0).w, 100);
+    const std::string shown = menu.tab(0)->shownHeader();
+    CHECK(shown.size() < menu.tab(0)->header().size());
+    CHECK_EQ(shown.substr(shown.size() - 3), std::string("\xE2\x80\xA6"));
+}

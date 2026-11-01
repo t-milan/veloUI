@@ -15,6 +15,7 @@
     <TabItem header="Home" closable="false"> ... </TabItem>
     <TabItem header="Report.pdf"> ... </TabItem>
 </TabControl>
+<TabControl maxtabwidth="220"> ... </TabControl>
 ```
 
 ```cpp
@@ -38,6 +39,8 @@ tabs->onTabCloseRequested = [&](int index) {
     return false;                         // Keeps it for now
 };
 std::unique_ptr<velo::TabItem> page = tabs->removeTab(0); // From code: no callbacks
+
+tabs->setMaxTabWidth(220); // Longer headers end in "…"; 0 lifts the limit
 ```
 
 A `TabControl` shows one of its `TabItem`s at a time, picked with a strip of
@@ -152,6 +155,22 @@ the line, and a dragged tab is lifted in `menuBg` with a `menuBorder`. A close
 button's cross has its header's color, over `menuHighlight` while hovered
 and twice that while pressed.
 
+## Long headers
+
+`maxtabwidth` (`setMaxTabWidth()`, in logical pixels) limits how long a tab
+can be, its padding and close button included; `0`, the default, sets no
+limit. A header too long for it is cut short with an ellipsis ("…"), at a
+character boundary and never right after a space, while the padding and the
+close button keep their room. It applies wherever the tabs are drawn,
+including a [tab strip](#tab-strips). For vertical tabs it limits the
+strip's width. It never makes a tab shorter than the minimum tab width (48
+px, 40 when compact) or a vertical strip narrower than its minimum (96 px, 72
+when compact).
+
+Only the drawn header is cut: `TabItem::header()` returns it whole, and
+renaming edits it whole. `TabItem::shownHeader()` returns the header as the
+tab last drew it, e.g. to give a cut tab a `tooltip` with the full name.
+
 ## Tab strips
 
 ```xml
@@ -220,6 +239,9 @@ control's; over the rest of the strip, the strip's own.
 - A strip whose tabs don't fit scrolls with the wheel and to the selected
   tab, but has no scroll buttons, and doesn't scroll by itself while a tab is
   dragged past its end.
-- Vertical tabs show their headers on one line, clipped if too long.
+- Vertical tabs show their headers on one line, clipped if too long unless
+  `maxtabwidth` cuts them short with an ellipsis.
+- A cut header doesn't show in full anywhere by itself: no tooltip appears
+  for it unless the `TabItem` has one.
 - A rename box is at least 120 px wide, so it can cover the neighbours of a
   short tab.

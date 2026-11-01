@@ -1320,3 +1320,94 @@ TEST_CASE(remove_tab_selects_a_neighbour_and_runs_no_callbacks) {
     f.app.processEvents(); // Lays out and draws with no tabs
     CHECK(window.focusedWidget() == &tabs);
 }
+
+// --- A max tab width ---
+
+TEST_CASE(max_tab_width_from_markup_limits_long_tabs) {
+    velo::UIDocument plain = layOut(threeTabs(""));
+    CHECK_EQ(plain.getById<TabControl>("tabs")->maxTabWidth(), 0); // No limit by default
+
+    // 80, 48 and 64 px wide without it: the first and last are cut to 60 px
+    velo::UIDocument doc = layOut(threeTabs(R"(maxtabwidth="60")"));
+    auto& tabs = *doc.getById<TabControl>("tabs");
+    CHECK_EQ(tabs.maxTabWidth(), 60);
+    CHECK_EQ(str(tabs.tabRect(0)), std::string("0,0 60x36"));
+    CHECK_EQ(str(tabs.tabRect(1)), std::string("60,0 48x36"));
+    CHECK_EQ(str(tabs.tabRect(2)), std::string("108,0 60x36"));
+    CHECK_EQ(headers(tabs), std::string("General|A|Colors")); // Kept whole
+
+    // The close button stays inside the limit
+    velo::UIDocument closer = layOut(threeTabs(R"(maxtabwidth="60" closebuttons="true")"));
+    auto& closing = *closer.getById<TabControl>("tabs");
+    CHECK_EQ(closing.tabRect(0).w, 60);
+    const SDL_Rect button = closing.closeButtonRect(0);
+    CHECK_EQ(button.x + button.w, 60 - 6);
+
+    // Never below the minimum tab width
+    velo::UIDocument narrow = layOut(threeTabs(R"(maxtabwidth="30")"));
+    CHECK_EQ(narrow.getById<TabControl>("tabs")->tabRect(0).w, 48);
+
+    // Vertical tabs: the strip's width, at least the minimum strip width
+    const std::string side = R"(<Window><TabControl id="tabs" placement="left" maxtabwidth="%">
+            <TabItem header="A rather long header" /><TabItem header="A" />
+        </TabControl></Window>)";
+    auto withLimit = [&](const char* limit) {
+        std::string markup = side;
+        markup.replace(markup.find('%'), 1, limit);
+        return markup;
+    };
+    velo::UIDocument wide = layOut(withLimit("0"));
+    CHECK_EQ(wide.getById<TabControl>("tabs")->stripRect().w, 160 + 32);
+    velo::UIDocument limited = layOut(withLimit("120"));
+    CHECK_EQ(limited.getById<TabControl>("tabs")->stripRect().w, 120);
+    velo::UIDocument tiny = layOut(withLimit("50"));
+    CHECK_EQ(tiny.getById<TabControl>("tabs")->stripRect().w, 96);
+
+    bool failed = false;
+    try {
+        velo::UIFactory::loadFromMarkup(R"(<Window><TabControl maxtabwidth="-5" /></Window>)");
+    } catch (const velo::MarkupError&) {
+        failed = true;
+    }
+    CHECK(failed); // Not negative
+}
+
+TEST_CASE(max_tab_width_cuts_the_drawn_header_with_an_ellipsis) {
+    const std::string kEllipsis = "\xE2\x80\xA6";
+    const std::string full      = "A really rather long document name.txt";
+    auto endsCut = [&](const std::string& shown) {
+        return shown.size() > kEllipsis.size() && shown.size() < full.size() &&
+               shown.compare(shown.size() - kEllipsis.size(), kEllipsis.size(), kEllipsis) == 0 &&
+               full.compare(0, shown.size() - kEllipsis.size(), shown, 0, shown.size() - kEllipsis.size()) == 0;
+    };
+    AppFixture f;
+    Window& window   = f.app.createWindow(windowWith(R"(maxtabwidth="140" closebuttons="true" allowrename="true")", 600));
+    TabControl& tabs = tabsOf(window);
+    tabs.tab(0)->setHeader(full);
+    f.app.processEvents();
+    CHECK_EQ(tabs.tabRect(0).w, 140);
+    CHECK_EQ(tabs.tab(0)->header(), full);
+    CHECK(endsCut(tabs.tab(0)->shownHeader()));
+    CHECK_EQ(tabs.tab(1)->shownHeader(), std::string("Advanced")); // Fits
+
+    // Renaming edits the whole header; a long new name is cut too
+    window.setFocus(&tabs);
+    CHECK(tabs.startRename(0));
+    CHECK_EQ(tabs.renameBox().getText(), full);
+    tabs.endRename(false);
+    CHECK(tabs.startRename(1));
+    tabs.renameBox().setText(full);
+    tabs.endRename(true);
+    f.app.processEvents();
+    CHECK_EQ(tabs.tab(1)->header(), full);
+    CHECK(endsCut(tabs.tab(1)->shownHeader()));
+
+    // A shorter header, or no limit, shows whole again
+    tabs.tab(1)->setHeader("Short");
+    f.app.processEvents();
+    CHECK_EQ(tabs.tab(1)->shownHeader(), std::string("Short"));
+    tabs.setMaxTabWidth(0);
+    f.app.processEvents();
+    CHECK_EQ(tabs.tab(0)->shownHeader(), full);
+    CHECK(tabs.tabRect(0).w > 140);
+}

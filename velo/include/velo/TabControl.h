@@ -3,6 +3,7 @@
 #include "velo/TextBox.h"
 #include "velo/Widget.h"
 
+#include <algorithm>
 #include <functional>
 #include <memory>
 #include <string>
@@ -21,10 +22,16 @@ public:
 
     void setHeader(const std::string& header) {
         if (header == header_) return;
-        header_ = header;
+        header_      = header;
+        fittedWidth_ = -1;
         invalidate(); // A new header can change the tab's size
     }
-    const std::string& header() const { return header_; }
+    const std::string& header() const { return header_; } // In full, also while its tab shows it cut short
+
+    // The header as its tab was last drawn: cut short with an ellipsis ("…")
+    // if it didn't fit the tab control's max tab width
+    // (TabControl::setMaxTabWidth()); header() until then, or without a limit
+    const std::string& shownHeader() const { return fittedWidth_ >= 0 ? fitted_ : header_; }
 
     // Whether its tab has a close button while the tab control shows them
     // (see TabControl::setCloseButtons()); true by default
@@ -38,13 +45,27 @@ public:
 private:
     friend class TabControl;
 
+    // The header cut short to width with font, kept until either or the header changes
+    const std::string& fitHeader(TTF_Font* font, int width) {
+        if (width != fittedWidth_ || font != fittedFont_) {
+            fitted_      = ellipsize(font, header_, width);
+            fittedFont_  = font;
+            fittedWidth_ = width;
+        }
+        return fitted_;
+    }
+
     std::string header_;
     bool closable_ = true;
     TextMeasureCache measured_;
     CachedText cache_;
-    int textWidth_ = 0; // From the last measure
-    int pos_       = 0; // The tab's start along the strip, in strip coordinates
-    int size_      = 0; // The tab's length along the strip
+    std::string fitted_; // From fitHeader()
+    TTF_Font* fittedFont_ = nullptr;
+    int fittedWidth_      = -1;         // -1: drawn in full
+    int textWidth_        = 0;          // From the last measure, no more than textRoom_
+    int textRoom_         = kUnbounded; // The most the header may take, from the max tab width
+    int pos_              = 0;          // The tab's start along the strip, in strip coordinates
+    int size_             = 0;          // The tab's length along the strip
 };
 
 // ============================================================================
@@ -86,6 +107,8 @@ private:
 // The tab control only takes focus from clicks on its tabs, not on the page.
 // A disabled TabItem's tab is greyed out, can't be pressed or renamed, and the
 // keys skip it; setSelectedIndex() still selects it, showing its disabled page.
+// setMaxTabWidth() limits how long a tab gets: a longer header is cut short
+// with an ellipsis, though renaming edits it in full.
 // With setCloseButtons(true), closable tabs get a close button at their end;
 // clicking it, or middle-clicking the tab, closes the tab (see closeTab()). A
 // click on a close button doesn't select the tab or take the focus.
@@ -173,6 +196,14 @@ public:
     // A close button at the end of each closable tab (TabItem::setClosable())
     bool hasCloseButtons() const { return closeButtons_; }
     void setCloseButtons(bool show) { setField(closeButtons_, show); }
+
+    // The longest a tab can be, in logical pixels, its padding and close
+    // button included; for vertical tabs, the strip's width. A header too long
+    // for it is cut short with an ellipsis ("…"), only where drawn: header()
+    // and renaming keep it whole (see TabItem::shownHeader()). It never cuts a
+    // tab below minTabWidth (minStripWidth). 0, the default: no limit.
+    int maxTabWidth() const { return maxTabWidth_; }
+    void setMaxTabWidth(int logical) { setField(maxTabWidth_, std::max(logical, 0)); }
 
     // Adds a page with content (may be null) as the last tab. The first tab added
     // is selected.
@@ -323,6 +354,7 @@ private:
     TabStyle tabStyle_   = TabStyle::Folder;
     bool compact_        = false;
     bool closeButtons_   = false;
+    int maxTabWidth_     = 0; // Logical; 0: no limit
     StripVisibility stripVisibility_ = StripVisibility::Always;
     TabStrip* stripWidget_ = nullptr; // Shows the strip elsewhere
     int selected_ = -1;
@@ -363,13 +395,14 @@ private:
 // Shows the tabs of the TabControl it is bound to wherever it is placed, e.g.
 // in the menu bar's row (MenuBar::setTrailing()) or a toolbar, and the tab
 // control then shows only its pages. The tabs look and work as they would in
-// the control: its placement, style, compact sizes, close buttons, reordering
-// and renaming apply, and so do its callbacks. The strip draws only the tabs,
-// without the selector style's line or the folder style's pane. In a menu
-// bar's row with a bottom line (MenuBar::setBottomLine()), folder tabs at the
-// Top sit on that line and the selected one is drawn over it, joining the
-// page below as it would join the pane; setOpenOntoLine(false) keeps the line
-// unbroken under every tab, the selected one still lighter and a little higher.
+// the control: its placement, style, compact sizes, close buttons, max tab
+// width, reordering and renaming apply, and so do its callbacks. The strip
+// draws only the tabs, without the selector style's line or the folder style's
+// pane. In a menu bar's row with a bottom line (MenuBar::setBottomLine()),
+// folder tabs at the Top sit on that line and the selected one is drawn over
+// it, joining the page below as it would join the pane; setOpenOntoLine(false)
+// keeps the line unbroken under every tab, the selected one still lighter and
+// a little higher.
 //  - Mouse: selecting, dragging, closing, double-clicking to rename and the
 //    wheel, as in the tab control. A press on a tab focuses the strip.
 //  - Keys while the strip is focused: those of a focused tab control (arrows,

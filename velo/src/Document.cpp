@@ -532,7 +532,7 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
     } else if (node.tag == "TabControl") {
         // Its children are its tabs
         checkAttributes(node, {"placement", "tabstyle", "compact", "selectedindex", "allowreorder", "allowrename",
-                               "closebuttons", "strip"});
+                               "closebuttons", "strip", "maxtabwidth"});
         using Placement = TabControl::Placement;
         auto tabs       = std::make_unique<TabControl>();
         tabs->setPlacement(attrs.keyword("placement", Placement::Top,
@@ -553,6 +553,7 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
         tabs->allowReorder = attrs.flag("allowreorder", false);
         tabs->allowRename  = attrs.flag("allowrename", false);
         tabs->setCloseButtons(attrs.flag("closebuttons", false));
+        tabs->setMaxTabWidth(attrs.number("maxtabwidth", 0, 0));
         for (const auto& child : node.children) {
             if (isContextMenu(child)) continue;
             if (child.tag != "TabItem") fail(child, "<TabControl> can contain only <TabItem>s, found " + element(child));
