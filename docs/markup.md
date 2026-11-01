@@ -21,7 +21,7 @@ one `Menu` (see [Menus](menus.md)), before or after the content.
 | `Grid`       | `rows` (`*`), `columns` (`*`), `padding` (0), `spacing` (0), `rowspacing`, `columnspacing` (both default to `spacing`) |
 | `GridSplitter` | `resizedirection` (`columns` or `rows`), `minsize` (0), `maxsize` (0: no limit). Goes in a `Grid` column (row) of its own; 5 px across. See [Grid splitters](layout.md#grid-splitters). |
 | `ScrollViewer` | `vscroll` (`auto`), `hscroll` (`disabled`): `auto`, `visible`, `hidden` or `disabled`; contains the content |
-| `Label`      | `text`, `color` (`primary`, `secondary` or `#RRGGBB`), `style` (`body`; also `caption`, `bodystrong`, `subtitle` or `title`, see [Text styles](text-styles.md)), `wrap` (`false`: `true` wraps the text to the width it gets, see [Wrapping](layout.md#wrapping)). Sizes to its text, at least 26 px tall. |
+| `Label`      | `text`, `color` (`primary`, `secondary` or `#RRGGBB`), `style` (`body`; also `caption`, `captionstrong`, `bodystrong`, `subtitle` or `title`, see [Text styles](text-styles.md)), `wrap` (`false`: `true` wraps the text to the width it gets, see [Wrapping](layout.md#wrapping)). Sizes to its text, at least 26 px tall. |
 | `Button`     | `text`, `width` (150), `height` (38), `default` (`false`), `cancel` (`false`) |
 | `TextBox`    | `text`, `placeholder`. 160 px wide unless stretched or given a `width`; at least 32 px tall. |
 | `CheckBox`   | `text`, `checked` (`false`). Left-aligned by default; at least 32 px tall. |
@@ -32,7 +32,7 @@ one `Menu` (see [Menus](menus.md)), before or after the content.
 | `Slider`     | `orientation` (`horizontal` or `vertical`), `minimum` (0), `maximum` (100), `value` (the minimum), `step` (1; 0: any value), `pagestep` (10), `tickfrequency` (0: none), `ticks` (values such as `25,50`). Wants 120 px along and 32 px across. See [Sliders](toolbars.md#sliders). |
 | `TabControl` | `placement` (`top`, `bottom`, `left` or `right`), `tabstyle` (`folder` or `selector`), `compact` (`false`), `strip` (`always`, `multiple` or `never`), `selectedindex` (0), `allowreorder` (`false`), `allowrename` (`false`), `closebuttons` (`false`); contains `TabItem`s |
 | `TabItem`    | `header`, `closable` (`true`); contains the page's content. Can't take `visible`. |
-| `TreeView`   | `monochromeicons` (`false`); contains `TreeViewItem`s. As tall as its shown rows: put it in a `ScrollViewer`. See [Tree views](tree-view.md). |
+| `TreeView`   | `monochromeicons` (`false`), `compact` (`false`: `true` for 20 px rows in the caption font); contains `TreeViewItem`s. As tall as its shown rows: put it in a `ScrollViewer`. See [Tree views](tree-view.md). |
 | `TreeViewItem` | `text`, `icon` (none), `expanded` (`false`), `selected` (`false`), `hasunrealizedchildren` (`false`), `bold` (`false`), `italic` (`false`), `color` (the theme's: `#RRGGBB` fixes one), and only `id`, `enabled` and `tooltip` of the common attributes; contains `TreeViewItem`s |
 | `Menu`       | Menu bar; contains top-level `MenuItem`s                      |
 | `MenuItem`   | `header`, `shortcut`, `enabled` (`true`), `checkable` (`false`), `checked` (`false`) |

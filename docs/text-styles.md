@@ -14,17 +14,19 @@ A `Label`'s `style` sets its font size and weight from a type ramp after
 Windows 11's. Sizes are logical pixels, so they scale with the window (see
 [High DPI](high-dpi.md)):
 
-| `style`      | Size  | Weight   | Segoe UI Variable variant |
-| ------------ | ----- | -------- | ------------------------- |
-| `caption`    | 13 px | regular  | Regular Small             |
-| `body`       | 16 px | regular  | the font itself (default) |
-| `bodystrong` | 16 px | semibold | Semibold Text             |
-| `subtitle`   | 20 px | semibold | Semibold Text             |
-| `title`      | 28 px | semibold | Semibold Display          |
+| `style`         | Size  | Weight   | Segoe UI Variable variant |
+| --------------- | ----- | -------- | ------------------------- |
+| `caption`       | 13 px | regular  | Regular Small             |
+| `captionstrong` | 13 px | semibold | Semibold Small            |
+| `body`          | 16 px | regular  | the font itself (default) |
+| `bodystrong`    | 16 px | semibold | Semibold Text             |
+| `subtitle`      | 20 px | semibold | Semibold Text             |
+| `title`         | 28 px | semibold | Semibold Display          |
 
 Body text is the 16 px font every other widget uses. Windows 11's own ramp
 has 14 px body text; VeloUI keeps its 16 px and the larger sizes of the
-ramp, with a caption at the 13 px of the title bar and menus. From code,
+ramp, with a caption at the 13 px of the title bar and menus, and a semibold
+caption for headings among caption text (a compact tree view's bold items). From code,
 `label->setTextStyle(velo::TextStyle::Title)` lays the window out again.
 
 ## Where the weights come from
@@ -54,8 +56,8 @@ also lists the font's variants, once per application.
 
 With Segoe UI Variable, a new font takes about 14 ms the first time it
 measures text (FreeType sets up the variable font), and listing the variants
-about 12 ms. The first window that uses all four styles beyond body opens
-about 70 ms later than with body text only; later windows pay nothing. Static
+about 12 ms. The first window that uses all five styles beyond body opens
+about 85 ms later than with body text only; later windows pay nothing. Static
 fonts such as Segoe UI take under a millisecond each. Windows that use only
 body text open no extra fonts.
 

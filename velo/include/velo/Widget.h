@@ -33,15 +33,16 @@ inline int scaled(int logical, float scale) {
 
 // Named text styles, a type ramp after Windows 11's. In logical pixels:
 //
-//   Caption     13, regular        BodyStrong  16, semibold
-//   Body        16, regular        Subtitle    20, semibold
-//                                  Title       28, semibold
+//   Caption     13, regular        CaptionStrong  13, semibold
+//   Body        16, regular        BodyStrong     16, semibold
+//                                  Subtitle       20, semibold
+//                                  Title          28, semibold
 //
 // With a variable font such as Segoe UI Variable, each style uses the font's
-// own variant for its weight and optical size (Small for Caption, Display for
-// Title, Text for the rest). With Segoe UI (Windows 10), the semibold styles
+// own variant for its weight and optical size (Small for Caption and
+// CaptionStrong, Display for Title, Text for the rest). With Segoe UI (Windows 10), the semibold styles
 // use its semibold file; with other fonts, SDL_ttf's bold.
-enum class TextStyle { Body, Caption, BodyStrong, Subtitle, Title };
+enum class TextStyle { Body, Caption, BodyStrong, Subtitle, Title, CaptionStrong };
 
 // The font for a text style at the context's scale, opened on first use by
 // the Application; null where there is none (no window, or no font)

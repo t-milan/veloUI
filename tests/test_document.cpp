@@ -158,8 +158,8 @@ TEST_CASE(attribute_values_that_dont_parse_are_errors) {
     CHECK_EQ(error(R"(color="#GG0000")"),
              std::string("line 1, column 9: invalid color=\"#GG0000\" on <Label>: expected 'primary', 'secondary' or a color as #RRGGBB"));
     CHECK_EQ(error(R"(style="heading")"),
-             std::string("line 1, column 9: invalid style=\"heading\" on <Label>: expected 'caption', 'body', 'bodystrong', "
-                         "'subtitle' or 'title'"));
+             std::string("line 1, column 9: invalid style=\"heading\" on <Label>: expected 'caption', 'captionstrong', "
+                         "'body', 'bodystrong', 'subtitle' or 'title'"));
 
     // Margins take one, two or four numbers
     for (const char* margin : {"1,2,3", "1,2,3,4,5", "wide", "1,,2", ""}) {

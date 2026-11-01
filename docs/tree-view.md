@@ -41,11 +41,37 @@ Windows 11's tree view. An item's items show below it, indented 20 px per
 level, while it is expanded; a chevron before its text points right while it
 is collapsed and down while it is expanded. Items without items have no
 chevron but keep its room, so the texts of an item's items line up. Each row
-is 32 px tall and holds the chevron, an optional 16 px icon and the text.
+is 32 px tall (20 px in a [compact](#compact) tree view) and holds the
+chevron, an optional 16 px icon and the text.
 
 One item at a time is selected: its row is shaded and marked with an accent
 bar, and the row under the pointer is shaded too. While the tree view has the
 focus and focus rings show, the selected row has one.
+
+## Compact
+
+```xml
+<TreeView id="outline" compact="true"> ... </TreeView>
+```
+
+`compact="true"` (`setCompact(true)`) packs more rows into the same height,
+for a long tree in a narrow pane such as a document outline: the texts are
+in the 13 px caption font (bold ones in its semibold, `CaptionStrong`)
+rather than the 16 px body font, rows are 20 px tall rather than 32, and
+everything across is tighter:
+
+|                                          | Regular | Compact |
+| ---------------------------------------- | ------- | ------- |
+| Row height                               | 32      | 20      |
+| Indent per level                         | 20      | 16      |
+| Room for the chevron                     | 24      | 16      |
+| Chevron                                  | 12      | 8       |
+| Between the icon and the text            | 8       | 4       |
+| Before the first chevron, after the text | 8       | 4       |
+| Selected row's accent bar                | 16      | 12      |
+
+Icons stay 16 px. `TreeView::kRegular` and `kCompact` hold the two sets of
+sizes.
 
 ## Size and scrolling
 
@@ -140,7 +166,7 @@ item at its level is selected, or else the one before, or else its parent.
 An item that was taken out can be added again, to this tree view or another.
 
 An item's text can be **bold** (`bold="true"`, `setBold(true)`, in the
-BodyStrong text style's font), *italic* (`italic="true"`, `setItalic(true)`)
+BodyStrong text style's font, or CaptionStrong's in a compact tree view), *italic* (`italic="true"`, `setItalic(true)`)
 or both, and have a **color** of its own (`color="#C42B1C"`,
 `setTextColor()`; `std::nullopt` goes back to the theme's), as PDF bookmarks
 can. A fixed color stays the same in every theme, so pick one that reads on
@@ -159,7 +185,7 @@ theme. Icons load like an `IconButton`'s; see
 
 | Element        | Attributes (default)                                       |
 | -------------- | ---------------------------------------------------------- |
-| `TreeView`     | `monochromeicons` (`false`), and the common attributes; contains `TreeViewItem`s |
+| `TreeView`     | `monochromeicons` (`false`), `compact` (`false`), and the common attributes; contains `TreeViewItem`s |
 | `TreeViewItem` | `text`, `icon` (none), `expanded` (`false`), `selected` (`false`), `hasunrealizedchildren` (`false`), `bold` (`false`), `italic` (`false`), `color` (the theme's text color, or `#RRGGBB`), `id`, `enabled` (`true`), `tooltip`; contains `TreeViewItem`s and a `ContextMenu` |
 
 A `TreeViewItem` takes only the attributes in the table: sizes, margins and
@@ -172,6 +198,7 @@ alignment are the tree view's. At most one item of a tree view can be
 
 - One selected item at a time; no multiple selection or check boxes.
 - Items can't be renamed in place, or dragged to reorder them.
-- No lines connecting the items, and no other row heights.
+- No lines connecting the items, and no row heights but the regular and
+  compact ones.
 - Items can't be hidden (`setVisible()`); remove them instead.
 - The tree view doesn't scroll by itself: put it in a `ScrollViewer`.

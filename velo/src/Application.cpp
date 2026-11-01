@@ -23,6 +23,7 @@ constexpr StyleSpec kStyleSpecs[] = {
     {16.0f, 600, "text"},    // BodyStrong
     {20.0f, 600, "text"},    // Subtitle
     {28.0f, 600, "display"}, // Title
+    {13.0f, 600, "small"},   // CaptionStrong
 };
 
 TTF_Font* openFont(const std::string& path, long face, float size) {

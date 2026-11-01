@@ -419,11 +419,12 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
         }
         label->setTextStyle(attrs.keyword("style", TextStyle::Body,
                                           {{"caption", TextStyle::Caption},
+                                           {"captionstrong", TextStyle::CaptionStrong},
                                            {"body", TextStyle::Body},
                                            {"bodystrong", TextStyle::BodyStrong},
                                            {"subtitle", TextStyle::Subtitle},
                                            {"title", TextStyle::Title}},
-                                          "'caption', 'body', 'bodystrong', 'subtitle' or 'title'"));
+                                          "'caption', 'captionstrong', 'body', 'bodystrong', 'subtitle' or 'title'"));
         label->setWrap(attrs.flag("wrap", false));
         widget = std::move(label);
     } else if (node.tag == "Button") {
@@ -534,9 +535,10 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
         return tabs;
     } else if (node.tag == "TreeView") {
         // Its children are its top-level items
-        checkAttributes(node, {"monochromeicons"});
+        checkAttributes(node, {"monochromeicons", "compact"});
         auto tree = std::make_unique<TreeView>();
         tree->setMonochromeIcons(attrs.flag("monochromeicons", false));
+        tree->setCompact(attrs.flag("compact", false));
         TreeViewItem* selected = nullptr;
         for (const auto& child : node.children) {
             if (isContextMenu(child)) continue;

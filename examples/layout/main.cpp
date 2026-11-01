@@ -8,7 +8,8 @@
 // box, check box and radio buttons (View > Options...). Tooltips explain the
 // buttons and tabs; right-clicking a tab offers to rename or move it, the system
 // summary to copy it, and the note's text box has its standard Cut/Copy/Paste menu.
-// The Devices tab holds a tree view whose USB devices load when first expanded.
+// The Devices tab holds a tree view whose USB devices load when first expanded;
+// right-clicking it offers its compact rows.
 #include <velo/Application.h>
 #include <velo/ComboBox.h>
 #include <velo/Grid.h>
@@ -88,6 +89,9 @@ int main(int argc, char* argv[]) try {
                     <TabItem header="Devices" tooltip="The devices of this PC, as a tree">
                         <ScrollViewer margin="0,12,0,0">
                             <TreeView id="treeDevices">
+                                <ContextMenu>
+                                    <MenuItem id="mnuCompactTree" header="_Compact" checkable="true" />
+                                </ContextMenu>
                                 <TreeViewItem text="Computer" expanded="true">
                                     <TreeViewItem text="Display adapters" expanded="true">
                                         <TreeViewItem text="GeForce 9600 GT" tooltip="Driver 340.52" />
@@ -199,6 +203,9 @@ int main(int argc, char* argv[]) try {
         item.addItem("USB optical mouse");
         item.addItem("USB flash drive");
     };
+    // Its context menu switches it to smaller rows in the caption font and back
+    auto* compactTree    = window.getById<velo::MenuItem>("mnuCompactTree");
+    compactTree->onClick = [devices, compactTree]() { devices->setCompact(compactTree->isChecked()); };
 
     // The system summary's context menu copies it, a line per row of its grid
     window.getById<velo::MenuItem>("mnuCopySummary")->onClick = [&]() {

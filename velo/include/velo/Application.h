@@ -105,7 +105,7 @@ public:
 private:
     friend class Window;
 
-    static constexpr int kTextStyles = 5; // TextStyle's values
+    static constexpr int kTextStyles = 6; // TextStyle's values
 
     // The fonts for a window scale, opened on first use and kept until the
     // application ends; a few at most, one per scale in use

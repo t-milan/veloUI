@@ -236,26 +236,26 @@ int TreeView::rowOf(const TreeViewItem& item) const {
 
 int TreeView::indentOf(const TreeViewItem& item) const {
     ensureRows(); // For its depth
-    return px(kPaddingX) + px(kIndent) * item.depth_;
+    return px(sizes().paddingX) + px(sizes().indent) * item.depth_;
 }
 
 SDL_Rect TreeView::rowRect(const TreeViewItem& item) const {
     const int row = rowOf(item);
     if (row < 0) return {0, 0, 0, 0};
-    const int h = px(kRowHeight);
+    const int h = px(sizes().rowHeight);
     return {bounds.x, bounds.y + row * h, bounds.w, h};
 }
 
 SDL_Rect TreeView::chevronRect(const TreeViewItem& item) const {
     const SDL_Rect row = rowRect(item);
     if (row.h == 0 || !item.isExpandable()) return {0, 0, 0, 0};
-    return {row.x + indentOf(item), row.y, px(kChevronWidth), row.h};
+    return {row.x + indentOf(item), row.y, px(sizes().chevronWidth), row.h};
 }
 
 int TreeView::rowAt(int x, int y) const {
     if (!contains(bounds, x, y)) return -1;
     ensureRows();
-    const int row = (y - bounds.y) / px(kRowHeight);
+    const int row = (y - bounds.y) / px(sizes().rowHeight);
     return row < static_cast<int>(rows_.size()) ? row : -1;
 }
 
@@ -287,7 +287,7 @@ void TreeView::bringIntoView(TreeViewItem& item) {
 
 void TreeView::scrollToRow(int row) {
     if (row < 0) return;
-    const int h = px(kRowHeight);
+    const int h = px(sizes().rowHeight);
     scrollIntoView(*this, {bounds.x, bounds.y + row * h, bounds.w, h});
 }
 
@@ -380,7 +380,7 @@ int TreeView::pageRows() const {
         const SDL_Rect clip = around->childClip();
         if (!SDL_GetRectIntersection(&visible, &clip, &visible)) return 1;
     }
-    return std::max(visible.h / px(kRowHeight) - 1, 1);
+    return std::max(visible.h / px(sizes().rowHeight) - 1, 1);
 }
 
 int TreeView::nextUsableRow(int from, int step) const {
@@ -510,17 +510,23 @@ bool TreeView::handleEvent(const SDL_Event& e) {
 
 // --- Layout and drawing ---
 
+TextStyle TreeView::textStyle(const TreeViewItem& item) const {
+    if (compact_) return item.bold_ ? TextStyle::CaptionStrong : TextStyle::Caption;
+    return item.bold_ ? TextStyle::BodyStrong : TextStyle::Body;
+}
+
 SDL_Point TreeView::measureContent(const LayoutContext& ctx, SDL_Point) {
     ensureRows();
-    int widest = 0;
+    const Sizes& size = sizes();
+    int widest        = 0;
     for (TreeViewItem* item : rows_) {
-        TTF_Font* font   = ctx.fontFor(item->bold_ ? TextStyle::BodyStrong : TextStyle::Body, item->italic_);
+        TTF_Font* font   = ctx.fontFor(textStyle(*item), item->italic_);
         item->textWidth_ = item->measured_.measure(ctx, item->text_, font).x;
-        int width        = indentOf(*item) + px(kChevronWidth) + item->textWidth_ + px(kPaddingX);
-        if (item->icon_) width += px(kIconSize) + px(kIconGap);
+        int width        = indentOf(*item) + px(size.chevronWidth) + item->textWidth_ + px(size.paddingX);
+        if (item->icon_) width += px(kIconSize) + px(size.iconGap);
         widest = std::max(widest, width);
     }
-    return {widest, static_cast<int>(rows_.size()) * px(kRowHeight)};
+    return {widest, static_cast<int>(rows_.size()) * px(size.rowHeight)};
 }
 
 int TreeView::placeSubtree(TreeViewItem& item, int rowHeight) {
@@ -536,7 +542,7 @@ void TreeView::layout(const SDL_Rect& rect) {
     bounds         = rect;
     layoutPending_ = false;
     ensureRows();
-    const int rowHeight = px(kRowHeight);
+    const int rowHeight = px(sizes().rowHeight);
     for (const auto& child : children) placeSubtree(itemOf(child), rowHeight);
     updateHot(); // The rows may have moved under the pointer
 
@@ -575,38 +581,41 @@ void TreeView::render(RenderContext& ctx) {
     // Only the rows in view
     SDL_Rect visible;
     SDL_GetRenderClipRect(renderer, &visible);
-    const int rowHeight = px(kRowHeight);
+    const Sizes& size   = sizes();
+    const int rowHeight = px(size.rowHeight);
     const int count     = static_cast<int>(rows_.size());
     const int first     = std::max((visible.y - bounds.y) / rowHeight, 0);
     const int last      = std::min((visible.y + visible.h - 1 - bounds.y) / rowHeight, count - 1);
 
     const bool treeEnabled = isEnabled();
     const int caret        = isFocused() && ctx.focusVisible ? caretRow() : -1;
-    const int radius = px(theme.cornerRadius), chevronSize = px(kChevronSize), iconSize = px(kIconSize);
+    const int radius = px(theme.cornerRadius), chevronSize = px(size.chevronSize), iconSize = px(kIconSize);
+    const int insetX = px(size.shadeInsetX), insetY = px(size.shadeInsetY), barHeight = px(size.barHeight);
+    const int chevronWidth = px(size.chevronWidth), paddingX = px(size.paddingX);
     for (int row = first; row <= last; ++row) {
         TreeViewItem& item = *rows_[row];
         const bool enabled = treeEnabled && item.isEnabled();
         const int top = bounds.y + row * rowHeight, cy = top + rowHeight / 2;
-        const SDL_Rect face = {bounds.x + px(4), top + px(2), bounds.w - px(8), rowHeight - px(4)};
+        const SDL_Rect face = {bounds.x + insetX, top + insetY, bounds.w - 2 * insetX, rowHeight - 2 * insetY};
 
         // As in the combo box list: the selected item is shaded and marked
         // with an accent bar, the hovered one shaded on top
         if (&item == selected_) fillRoundedRect(renderer, face, radius, theme.menuHighlight);
         if (&item == hot_ && enabled) fillRoundedRect(renderer, face, radius, theme.menuHighlight);
         if (&item == selected_) {
-            fillRoundedRect(renderer, {face.x, cy - px(8), px(3), px(16)}, px(1),
+            fillRoundedRect(renderer, {face.x, cy - barHeight / 2, px(3), barHeight}, px(1),
                             treeEnabled ? theme.accentNormal : theme.accentDisabled);
         }
         if (row == caret) strokeRoundedRect(renderer, face, radius, theme.focusRing, px(1));
 
         int x = bounds.x + indentOf(item);
         if (item.isExpandable()) {
-            const int cx = x + px(kChevronWidth) / 2;
+            const int cx = x + chevronWidth / 2;
             drawGlyph(renderer, item.expanded_ ? Glyph::ChevronDown : Glyph::ChevronRight,
                       {cx - chevronSize / 2, cy - chevronSize / 2, chevronSize, chevronSize},
                       enabled ? theme.textSecondary : theme.textDisabled);
         }
-        x += px(kChevronWidth);
+        x += chevronWidth;
         if (item.icon_) {
             const SDL_Rect dst = {x, cy - iconSize / 2, iconSize, iconSize};
             if (monochrome_) {
@@ -614,11 +623,11 @@ void TreeView::render(RenderContext& ctx) {
             } else {
                 item.icon_->draw(renderer, dst, enabled ? 255 : kDisabledAlpha);
             }
-            x += iconSize + px(kIconGap);
+            x += iconSize + px(size.iconGap);
         }
         // Cut short with an ellipsis where it would reach into the padding
-        TTF_Font* font      = ctx.fontFor(item.bold_ ? TextStyle::BodyStrong : TextStyle::Body, item.italic_);
-        const int room      = bounds.x + bounds.w - px(kPaddingX) - x;
+        TTF_Font* font      = ctx.fontFor(textStyle(item), item.italic_);
+        const int room      = bounds.x + bounds.w - paddingX - x;
         const SDL_Color ink = !enabled ? theme.textDisabled : item.color_ ? *item.color_ : theme.textPrimary;
         item.cache_.update(ctx, item.textWidth_ <= room ? item.text_ : item.fittedText(font, room), ink, font);
         if (item.cache_.texture) {

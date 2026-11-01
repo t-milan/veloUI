@@ -52,10 +52,11 @@ without a window.
   default and cancel buttons; see [Keyboard focus](docs/keyboard-focus.md).
 - **Themes.** Windows 11 light and dark, following the OS's dark mode as it
   changes, plus a classic and a Nord theme; see [Themes](docs/themes.md).
-- **Text styles.** Labels in caption, body, body strong, subtitle and title
-  styles after Windows 11's type ramp, using a variable font's own weights
-  and optical sizes; see [Text styles](docs/text-styles.md). Labels can
-  wrap their text to the width they get; see [Wrapping](docs/layout.md#wrapping).
+- **Text styles.** Labels in caption, caption strong, body, body strong,
+  subtitle and title styles after Windows 11's type ramp, using a variable
+  font's own weights and optical sizes; see [Text styles](docs/text-styles.md).
+  Labels can wrap their text to the width they get; see
+  [Wrapping](docs/layout.md#wrapping).
 - **Text entry.** A single-line `TextBox` with selection, clipboard, undo and
   word movement that behaves like a native edit box; see [Text boxes](docs/text-boxes.md).
 - **Choices.** `CheckBox`, `RadioButton` groups and a `ComboBox` drop-down
@@ -79,7 +80,8 @@ without a window.
 - **Tree views.** A collapsible `TreeView` of items with icons, expanded and
   collapsed with the mouse or the keys of Windows' tree view, items that load
   their children when first expanded, and per-item tooltips and context
-  menus; only the rows in view are drawn. See [Tree views](docs/tree-view.md).
+  menus, in regular or compact rows; only the rows in view are drawn. See
+  [Tree views](docs/tree-view.md).
 
 ## Project layout
 

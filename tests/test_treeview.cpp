@@ -23,7 +23,8 @@ using namespace sdltest;
 namespace {
 
 constexpr int kCharWidth = 8; // Fake metrics: every byte is 8 px wide, 16 px tall
-constexpr int kRow       = TreeView::kRowHeight;
+constexpr TreeView::Sizes kSize = TreeView::kRegular;
+constexpr int kRow              = kSize.rowHeight;
 
 velo::LayoutContext fakeMetrics() {
     velo::LayoutContext ctx;
@@ -119,7 +120,7 @@ std::string joined(const std::vector<std::string>& parts) {
 TEST_CASE(tree_view_is_built_from_markup) {
     velo::UIDocument doc = velo::UIFactory::loadFromMarkup(R"(
         <Window title="T">
-            <TreeView id="tree" monochromeicons="true">
+            <TreeView id="tree" monochromeicons="true" compact="true">
                 <TreeViewItem id="docs" text="Documents" expanded="true" tooltip="Your files">
                     <TreeViewItem text="Letters" />
                     <TreeViewItem id="reports" text="Reports" selected="true" enabled="false">
@@ -133,6 +134,7 @@ TEST_CASE(tree_view_is_built_from_markup) {
     CHECK(tree != nullptr);
     if (!tree) return;
     CHECK(tree->monochromeIcons());
+    CHECK(tree->isCompact());
     CHECK_EQ(tree->itemCount(), 2);
     auto* docs = doc.getById<TreeViewItem>("docs");
     CHECK(docs == tree->item(0));
@@ -198,16 +200,51 @@ TEST_CASE(tree_view_lists_the_shown_rows) {
 TEST_CASE(tree_view_sizes_to_its_rows) {
     TreeFixture f;
     // "Documents": padding, chevron, 9 characters, padding
-    const int top = TreeView::kPaddingX + TreeView::kChevronWidth + 9 * kCharWidth + TreeView::kPaddingX;
+    const int top = kSize.paddingX + kSize.chevronWidth + 9 * kCharWidth + kSize.paddingX;
     CHECK_EQ(f.tree.measure(fakeMetrics()).x, top);
     CHECK_EQ(f.tree.measure(fakeMetrics()).y, 3 * kRow);
     f.tree.expandAll();
     // The widest row is now "Draft", two levels in
-    const int draft = TreeView::kPaddingX + 2 * TreeView::kIndent + TreeView::kChevronWidth + 5 * kCharWidth +
-                      TreeView::kPaddingX;
+    const int draft = kSize.paddingX + 2 * kSize.indent + kSize.chevronWidth + 5 * kCharWidth + kSize.paddingX;
     CHECK(draft > top);
     CHECK_EQ(f.tree.measure(fakeMetrics()).x, draft);
     CHECK_EQ(f.tree.measure(fakeMetrics()).y, 7 * kRow);
+}
+
+TEST_CASE(compact_tree_view_has_smaller_rows) {
+    constexpr TreeView::Sizes kSmall = TreeView::kCompact;
+    TreeFixture f;
+    CHECK(!f.tree.isCompact());
+    f.tree.setCompact(true);
+    f.tree.expandAll();
+    f.layOut();
+    CHECK(kSmall.rowHeight < kRow);
+    CHECK_EQ(f.tree.bounds.h, 7 * kSmall.rowHeight);
+    // Documents, Letters, Draft, Reports, Music, Jazz, Pictures
+    const SDL_Rect row = f.tree.rowRect(*f.reports);
+    CHECK_EQ(row.y, 100 + 3 * kSmall.rowHeight);
+    CHECK_EQ(row.h, kSmall.rowHeight);
+    CHECK_EQ(f.letters->bounds.h, 2 * kSmall.rowHeight);
+    CHECK(f.tree.itemAt(20, 100 + 2 * kSmall.rowHeight + 5) == f.draft);
+    const SDL_Rect chevron = f.tree.chevronRect(*f.letters);
+    CHECK_EQ(chevron.x, 10 + kSmall.paddingX + kSmall.indent);
+    CHECK_EQ(chevron.w, kSmall.chevronWidth);
+
+    // "Documents": padding, chevron, 9 characters, padding; an icon adds itself and its gap
+    TreeView tree;
+    tree.setCompact(true);
+    TreeViewItem& documents = tree.addItem("Documents");
+    const int width         = kSmall.paddingX + kSmall.chevronWidth + 9 * kCharWidth + kSmall.paddingX;
+    CHECK_EQ(tree.measure(fakeMetrics()).x, width);
+    SDL_Surface* pixels = SDL_CreateSurface(4, 4, SDL_PIXELFORMAT_RGBA32);
+    documents.setIcon(velo::Image::fromSurface(pixels));
+    SDL_DestroySurface(pixels);
+    CHECK_EQ(tree.measure(fakeMetrics()).x, width + TreeView::kIconSize + kSmall.iconGap);
+
+    // Back to the regular sizes
+    f.tree.setCompact(false);
+    f.layOut();
+    CHECK_EQ(f.tree.bounds.h, 7 * kRow);
 }
 
 TEST_CASE(tree_view_lays_out_rows_and_item_bounds) {
@@ -233,8 +270,8 @@ TEST_CASE(tree_view_lays_out_rows_and_item_bounds) {
 
     // Chevrons, indented per level; none for items without items
     const SDL_Rect chevron = f.tree.chevronRect(*f.letters);
-    CHECK_EQ(chevron.x, 10 + TreeView::kPaddingX + TreeView::kIndent);
-    CHECK_EQ(chevron.w, TreeView::kChevronWidth);
+    CHECK_EQ(chevron.x, 10 + kSize.paddingX + kSize.indent);
+    CHECK_EQ(chevron.w, kSize.chevronWidth);
     CHECK_EQ(f.tree.chevronRect(*f.draft).w, 0);
 
     // Collapsing takes the size of the items under it at once
@@ -709,6 +746,17 @@ TEST_CASE(tree_view_item_text_styles) {
     ctx.measureText = [](const std::string& s) { return SDL_Point{static_cast<int>(s.size()) * 8, 16}; };
     tree.measure(ctx);
     CHECK_EQ(asked.size(), size_t{1}); // Only for the bold row
+
+    // A compact tree view's in the caption fonts
+    std::vector<velo::TextStyle> styles;
+    ctx.styleFonts = [&](velo::TextStyle style) {
+        styles.push_back(style);
+        return nullptr;
+    };
+    tree.setCompact(true);
+    tree.measure(ctx);
+    CHECK_EQ(styles.size(), size_t{2});
+    CHECK(styles[0] == velo::TextStyle::Caption && styles[1] == velo::TextStyle::CaptionStrong);
     (void)plain;
 }
 

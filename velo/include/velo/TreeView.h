@@ -33,7 +33,7 @@ public:
     void setText(const std::string& text);
 
     // How the text looks, as PDF bookmarks can: bold (in TextStyle::BodyStrong's
-    // font), italic, and in a color of its own instead of the theme's
+    // font, CaptionStrong's in a compact tree view), italic, and in a color of its own instead of the theme's
     // textPrimary (nullopt). A disabled item's text is textDisabled all the same.
     bool isBold() const { return bold_; }
     void setBold(bool bold) { setField(bold_, bold); }
@@ -145,13 +145,21 @@ private:
 // Its children are its top-level items: add them with addItem() or in markup.
 class TreeView : public Widget {
 public:
-    static constexpr int kRowHeight    = 32; // Of each row
-    static constexpr int kIndent       = 20; // Per level
-    static constexpr int kChevronWidth = 24; // Room for the chevron, before every item's icon or text
-    static constexpr int kChevronSize  = 12; // The chevron glyph
-    static constexpr int kIconSize     = 16;
-    static constexpr int kIconGap      = 8;  // Between an icon and the text
-    static constexpr int kPaddingX     = 8;  // Before the chevron of a top-level row, and after the text
+    // The sizes of the rows, in logical pixels
+    struct Sizes {
+        int rowHeight;    // Of each row
+        int indent;       // Per level
+        int chevronWidth; // Room for the chevron, before every item's icon or text
+        int chevronSize;  // The chevron glyph
+        int iconGap;      // Between an icon and the text
+        int paddingX;     // Before the chevron of a top-level row, and after the text
+        int shadeInsetX;  // Between the row's sides and its shading (selected, hovered, focus ring)
+        int shadeInsetY;  // Between the row's top and bottom and its shading
+        int barHeight;    // The selected row's accent bar
+    };
+    static constexpr Sizes kRegular = {32, 20, 24, 12, 8, 8, 4, 2, 16};
+    static constexpr Sizes kCompact = {20, 16, 16, 8, 4, 4, 2, 1, 12};
+    static constexpr int kIconSize  = 16; // Either way
 
     // After the user changed it, not after setSelectedItem() or a removal
     std::function<void()> onSelectionChanged;
@@ -202,6 +210,13 @@ public:
     // IconButton::setMonochrome()
     bool monochromeIcons() const { return monochrome_; }
     void setMonochromeIcons(bool monochrome) { setField(monochrome_, monochrome, false); }
+
+    // kCompact sizes and the caption fonts (TextStyle::Caption, CaptionStrong
+    // for bold items), for a dense tree such as a document outline: 20 px rows
+    // rather than 32
+    bool isCompact() const { return compact_; }
+    void setCompact(bool compact) { setField(compact_, compact); }
+    const Sizes& sizes() const { return compact_ ? kCompact : kRegular; }
 
     // The shown items, top to bottom, as of now (a change from code shows at
     // once, before the next layout)
@@ -266,6 +281,7 @@ private:
     int rowAt(int x, int y) const;
     int indentOf(const TreeViewItem& item) const; // From the row's left edge to its chevron
     bool updateHot();                             // From pointer_; true if that changed it
+    TextStyle textStyle(const TreeViewItem& item) const; // Its font's style
 
     mutable std::vector<TreeViewItem*> rows_;
     mutable bool rowsDirty_ = true;
@@ -275,6 +291,7 @@ private:
     TreeViewItem* reveal_   = nullptr; // To scroll into view after the next layout
     SDL_Point pointer_      = {-1, -1};
     bool monochrome_        = false;
+    bool compact_           = false;
     bool layoutPending_     = true;    // The rows changed since the last layout
 };
 
