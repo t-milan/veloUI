@@ -73,7 +73,20 @@ velo::Window& next = app.createWindow(markup, place);
 - `Window::placement()` gives the same for an open window. A maximized or
   minimized one gives where it restores to, so a window opened with its
   placement restores the same way. `setPosition(screen)` moves a window, as
-  `position`; it does nothing while the window is maximized.
+  `position`; it does nothing while the window is maximized or fullscreen.
+
+`setFullscreen(true)` makes a top-level window borderless fullscreen on its
+current monitor, at the desktop's resolution, covering the taskbar;
+`setFullscreen(false)` takes it back to normal or maximized, whichever it was
+before, at the same place. `isFullscreen()` tells which, and `placement()`
+meanwhile gives the state it goes back to, so a session saved while
+fullscreen restores as it would after leaving. With custom chrome the title
+bar goes (see [Window chrome](window-chrome.md#fullscreen)). Going in or out
+closes an open menu, popup, context menu and tooltip. Dialogs don't go
+fullscreen. If the system takes the window in or out of fullscreen on its
+own, `onFullscreenChanged` runs once the window has laid out for it (not
+after `setFullscreen()`), e.g. to update a View menu's check mark. To hide
+the menus and tabs too, hide the menu bar (see [Menus](menus.md#hiding-the-menu-bar)).
 
 `Window::isActive()` says whether a window has the keyboard focus, as SDL
 last reported; a new window starts active. `onActivated` runs when a window

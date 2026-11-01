@@ -60,16 +60,17 @@ void installBorderlessMaximizeFix(SDL_Window* window) {
     SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&chromeWndProc));
 }
 
-void styleBorderlessWindow(SDL_Window* window) {
+void styleBorderlessWindow(SDL_Window* window, bool rounded) {
     auto hwnd = static_cast<HWND>(
         SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
     if (!hwnd) return;
-    // DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND (the standard 8 px radius).
-    // DWM clips all content, including the title bar, and handles maximize/restore.
-    // Older Windows rejects the attribute and keeps square corners.
+    // DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND (the standard 8 px radius),
+    // or DWMWCP_DONOTROUND. DWM clips all content, including the title bar, and
+    // handles maximize/restore. Older Windows rejects the attribute and keeps
+    // square corners.
     const DWORD kCornerPreference = 33;
-    const int kRound              = 2;
-    DwmSetWindowAttribute(hwnd, kCornerPreference, &kRound, sizeof(kRound));
+    const int corners             = rounded ? 2 : 1;
+    DwmSetWindowAttribute(hwnd, kCornerPreference, &corners, sizeof(corners));
 }
 
 void setDarkFrame(SDL_Window* window, bool dark) {
@@ -96,7 +97,7 @@ void styleDropdownPopup(SDL_Window* popup) {
 #else
 
 void installBorderlessMaximizeFix(SDL_Window*) {}
-void styleBorderlessWindow(SDL_Window*) {}
+void styleBorderlessWindow(SDL_Window*, bool) {}
 void setDarkFrame(SDL_Window*, bool) {}
 void styleDropdownPopup(SDL_Window*) {}
 

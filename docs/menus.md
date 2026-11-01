@@ -122,6 +122,28 @@ would join its tab control's pane. The selector style and tabs at the
 strip (`TabStrip::setOpenOntoLine(false)`): the selected tab still sits on
 the line, lighter and a little higher than the others.
 
+## Hiding the menu bar
+
+```xml
+<Menu id="menu" visible="false"> ... </Menu>
+```
+
+```cpp
+// Full screen without menus or tabs; the shortcuts keep working
+void showFullscreen(velo::Window& window, bool on) {
+    window.setFullscreen(on);
+    window.document().menu->setVisible(!on);
+}
+```
+
+A hidden menu bar (`visible="false"`, `setVisible(false)`) keeps no row: the
+content moves up into its place, and the widget after its menus is hidden
+with it, so its tab stops, tooltips and context menus go too and the focus
+moves off it. Its open menu closes. Item shortcuts (Ctrl+O, F1...) still
+work, as do the context menu shortcuts that come before them; Alt, F10 and
+access keys don't bring the bar back, and its headers take no clicks.
+Showing it again puts the row back as it was.
+
 [Context menus](context-menus.md) hold the same `MenuItem`s and `Separator`s
 and behave like a dropdown, but open from a right-click or Shift+F10. Their
 shortcuts work too, for the focused widget, and come before the menu bar's.

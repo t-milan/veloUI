@@ -97,6 +97,11 @@ public:
     // window or application. Not when it opens: a new window starts active.
     std::function<void()> onActivated;
 
+    // The system took the window into or out of fullscreen on its own, e.g. on
+    // a keyboard shortcut of the window manager; not after setFullscreen().
+    // isFullscreen() gives the new state and the window has laid out for it.
+    std::function<void()> onFullscreenChanged;
+
     Window(const Window&)            = delete;
     Window& operator=(const Window&) = delete;
     ~Window();
@@ -171,7 +176,18 @@ public:
     // them. A maximized or minimized window gives where it restores to (as
     // far as VeloUI saw it move and resize before), so a window opened with
     // the same placement, e.g. offset a little, can be restored the same way.
+    // A fullscreen window gives the state it leaves fullscreen to: maximized
+    // or not, and where it restores to.
     WindowPlacement placement() const;
+
+    // Borderless fullscreen on the window's current monitor, covering the
+    // taskbar, at the desktop's resolution. With custom chrome the title bar
+    // isn't laid out or drawn, nothing drags or resizes the window, and its
+    // corners are square. Leaving fullscreen goes back to normal or
+    // maximized, whichever the window was before. Closes an open menu, popup,
+    // context menu or tooltip. Top-level windows only: no effect on a dialog.
+    void setFullscreen(bool fullscreen);
+    bool isFullscreen() const { return fullscreen_; }
 
     // Moves the window's top-left corner to screen, in SDL screen
     // coordinates, as WindowPlacement::position. Not kept on a display. No
@@ -236,6 +252,10 @@ private:
     Widget* nextTabStop(bool backward) const;
     void setActive(bool active);              // The window gained or lost the system's focus
     void trackRestored();                     // Keeps restored_ while the window is neither maximized nor minimized
+    void applyFullscreen(bool fullscreen);    // Chrome, popups and layout for the new state; fullscreen_ is set
+    void checkFullscreen();                   // Follows a change the system made; runs onFullscreenChanged
+    bool showsTitleBar() const { return titleBar_ && !fullscreen_; }
+    bool showsMenu() const { return doc_.menu && doc_.menu->isVisible(); }
     void updateTextInput();                   // SDL text input on while a focused widget wants it
     void releasePointer();                    // Nothing stays hovered or pressed, e.g. under a menu
     Widget* menuTrailing() const;             // The menu bar's trailing widget; null if none
@@ -292,6 +312,8 @@ private:
     SDL_Point laidOutSize_ = {0, 0}; // Window size of the last layout
     SDL_Rect restored_     = {0, 0, 0, 0}; // Where the window restores to: screen position, size in window pixels
     float restoredScale_   = 1.0f;         // The scale restored_'s size was taken at
+    bool fullscreen_       = false;
+    bool maximized_        = false;        // Kept while not fullscreen: what leaving fullscreen goes back to
 
     Widget* focus_     = nullptr; // Kept while the window is inactive, when the widget isn't isFocused()
     bool focusVisible_ = false;

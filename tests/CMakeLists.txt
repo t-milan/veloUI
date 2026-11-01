@@ -11,6 +11,7 @@ add_executable(velo_tests
     test_document.cpp
     test_enabled.cpp
     test_focus.cpp
+    test_fullscreen.cpp
     test_iconbutton.cpp
     test_image.cpp
     test_invalidate.cpp

@@ -151,7 +151,7 @@ Window::Window(Application& app, UIDocument document, Window* parent, const Wind
     // narrower than the title bar and the menu bar need. With a width, an auto
     // height fits text wrapped to that width.
     const int chromeHeight = (customChrome ? scaled(TitleBar::kHeight, scale_) : 0) +
-                             (doc_.menu ? scaled(MenuBar::kHeight, scale_) : 0);
+                             (showsMenu() ? scaled(MenuBar::kHeight, scale_) : 0);
     int width              = scaled(doc_.width, scale_);
     int height             = scaled(doc_.height, scale_);
     if (place.size) { // The whole window
@@ -259,7 +259,8 @@ Window::Window(Application& app, UIDocument document, Window* parent, const Wind
         SDL_MaximizeWindow(window_);
         SDL_ShowWindow(window_);
         SDL_SyncWindow(window_);
-        if (titleBar_) titleBar_->setMaximized((SDL_GetWindowFlags(window_) & SDL_WINDOW_MAXIMIZED) != 0);
+        maximized_ = (SDL_GetWindowFlags(window_) & SDL_WINDOW_MAXIMIZED) != 0;
+        if (titleBar_) titleBar_->setMaximized(maximized_);
         relayout();
     } else {
         SDL_ShowWindow(window_);
@@ -484,11 +485,20 @@ void Window::handleWindowEvent(const SDL_Event& event) {
         dirty_ = true; // Repaint only: the size, and so the layout, is unchanged
         break;
     case SDL_EVENT_WINDOW_MAXIMIZED:
-    case SDL_EVENT_WINDOW_RESTORED:
+    case SDL_EVENT_WINDOW_RESTORED: {
+        const SDL_WindowFlags flags = SDL_GetWindowFlags(window_);
+        if (!fullscreen_ && !(flags & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MINIMIZED))) {
+            maximized_ = (flags & SDL_WINDOW_MAXIMIZED) != 0;
+        }
         if (titleBar_) {
-            titleBar_->setMaximized((SDL_GetWindowFlags(window_) & SDL_WINDOW_MAXIMIZED) != 0);
+            titleBar_->setMaximized((flags & SDL_WINDOW_MAXIMIZED) != 0);
             dirty_ = true;
         }
+        break;
+    }
+    case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
+    case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN:
+        checkFullscreen();
         break;
     case SDL_EVENT_WINDOW_FOCUS_GAINED:
     case SDL_EVENT_WINDOW_FOCUS_LOST:
@@ -624,7 +634,7 @@ void Window::dispatch(const SDL_Event& input) {
             focusAt(x, y, true);
         }
     }
-    if (titleBar_) dirty_ |= titleBar_->handleEvent(event);
+    if (showsTitleBar()) dirty_ |= titleBar_->handleEvent(event);
     if (trailing && trailing->isEnabled() && trailing->isVisible()) dirty_ |= trailing->handleEvent(event);
     if (doc_.root && doc_.root->isEnabled() && doc_.root->isVisible()) dirty_ |= doc_.root->handleEvent(event);
 
@@ -908,10 +918,10 @@ void Window::trackRestored() {
 WindowPlacement Window::placement() const {
     WindowPlacement placement;
     const SDL_WindowFlags flags = SDL_GetWindowFlags(window_);
-    placement.maximized         = (flags & SDL_WINDOW_MAXIMIZED) != 0;
+    placement.maximized         = fullscreen_ ? maximized_ : (flags & SDL_WINDOW_MAXIMIZED) != 0;
     SDL_Rect rect = restored_;
     float scale   = restoredScale_;
-    if (!(flags & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_MINIMIZED | SDL_WINDOW_FULLSCREEN))) {
+    if (!fullscreen_ && !(flags & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_MINIMIZED | SDL_WINDOW_FULLSCREEN))) {
         SDL_GetWindowPosition(window_, &rect.x, &rect.y); // Where it is now, also before SDL reports a move
         SDL_GetWindowSize(window_, &rect.w, &rect.h);
         scale = scale_;
@@ -920,6 +930,53 @@ WindowPlacement Window::placement() const {
     placement.position = SDL_Point{rect.x, rect.y};
     placement.size     = SDL_Point{logical(rect.w), logical(rect.h)};
     return placement;
+}
+
+void Window::setFullscreen(bool fullscreen) {
+    if (!open_ || parent_ || fullscreen == fullscreen_) return;
+    if (fullscreen) {
+        const SDL_WindowFlags flags = SDL_GetWindowFlags(window_);
+        if (!(flags & SDL_WINDOW_MINIMIZED)) maximized_ = (flags & SDL_WINDOW_MAXIMIZED) != 0;
+        trackRestored(); // Where it is now, before SDL reports the last move
+    }
+    // Before the window changes size: the live resize watch lays it out for
+    // the new state already
+    applyFullscreen(fullscreen);
+    SDL_SetWindowFullscreenMode(window_, nullptr); // Borderless, at the desktop's resolution
+    if (!SDL_SetWindowFullscreen(window_, fullscreen)) {
+        applyFullscreen(!fullscreen);
+        return;
+    }
+    SDL_SyncWindow(window_);
+    if (!fullscreen && maximized_ && doc_.resizable && !(SDL_GetWindowFlags(window_) & SDL_WINDOW_MAXIMIZED)) {
+        SDL_MaximizeWindow(window_); // Where SDL doesn't go back to maximized itself
+        SDL_SyncWindow(window_);
+    }
+    if (titleBar_) titleBar_->setMaximized((SDL_GetWindowFlags(window_) & SDL_WINDOW_MAXIMIZED) != 0);
+    relayout();
+    updatePopupArea();
+    refreshHover();
+}
+
+void Window::applyFullscreen(bool fullscreen) {
+    fullscreen_ = fullscreen;
+    if (doc_.menu) doc_.menu->close();
+    closeContextMenu();
+    hideToolTip(false);
+    releasePointer(); // Closes the focused widget's popup; the content moves under the pointer
+    if (titleBar_) detail::styleBorderlessWindow(window_, !fullscreen);
+    markDirty();
+}
+
+void Window::checkFullscreen() {
+    const bool fullscreen = (SDL_GetWindowFlags(window_) & SDL_WINDOW_FULLSCREEN) != 0;
+    if (!open_ || fullscreen == fullscreen_) return; // Also for setFullscreen()'s own change
+    applyFullscreen(fullscreen);
+    if (titleBar_) titleBar_->setMaximized((SDL_GetWindowFlags(window_) & SDL_WINDOW_MAXIMIZED) != 0);
+    relayout();
+    updatePopupArea();
+    refreshHover();
+    if (onFullscreenChanged) onFullscreenChanged();
 }
 
 void Window::setPosition(SDL_Point screen) {
@@ -1214,9 +1271,10 @@ void Window::updatePopupArea() {
         SDL_Rect usable;
         int x, y;
         const SDL_DisplayID display = SDL_GetDisplayForWindow(window_);
-        if (!display || !SDL_GetDisplayUsableBounds(display, &usable) || !SDL_GetWindowPosition(window_, &x, &y)) {
-            return;
-        }
+        // A fullscreen window covers the taskbar: popups may too
+        const bool bounds = display && (fullscreen_ ? SDL_GetDisplayBounds(display, &usable)
+                                                    : SDL_GetDisplayUsableBounds(display, &usable));
+        if (!bounds || !SDL_GetWindowPosition(window_, &x, &y)) return;
         popupArea_ = {usable.x - x, usable.y - y, usable.w, usable.h};
         if (popup_ && doc_.menu) doc_.menu->setDropdownArea(popupArea_); // Else its dropdowns stay in the window
     }
@@ -1288,13 +1346,14 @@ void Window::layoutWindow(int w, int h) {
 void Window::layoutTrees(int w, int h) {
     inLayout_      = true;
     int contentTop = 0;
-    if (titleBar_) {
+    if (showsTitleBar()) {
         titleBar_->measure(layoutCtx_); // Takes the scale
         titleBar_->layout({0, 0, w, scaled(TitleBar::kHeight, scale_)});
         contentTop = titleBar_->bounds.h;
     }
     if (doc_.menu) {
-        const int menuHeight = scaled(MenuBar::kHeight, scale_);
+        // A hidden menu bar keeps no row, and its trailing widget no bounds
+        const int menuHeight = showsMenu() ? scaled(MenuBar::kHeight, scale_) : 0;
         layoutTree(*doc_.menu, {0, contentTop, w, menuHeight}, layoutCtx_);
         contentTop += menuHeight;
     }
@@ -1417,10 +1476,10 @@ void Window::renderFrame() {
     if (doc_.root && doc_.root->isVisible()) {
         doc_.root->render(ctx_);
     }
-    if (titleBar_) {
+    if (showsTitleBar()) {
         titleBar_->render(ctx_); // Drawn after the content so it never overlaps the chrome
     }
-    if (doc_.menu) {
+    if (showsMenu()) {
         doc_.menu->render(ctx_); // An in-window dropdown covers the content
     }
     if (!popup_) { // Without a popup window: over everything else
@@ -1462,9 +1521,10 @@ SDL_HitTestResult SDLCALL Window::hitTest(SDL_Window* window, const SDL_Point* p
     auto* self = static_cast<Window*>(data);
     // While a menu or a popup has the input, a click anywhere (even on the title
     // bar or an edge) must reach it so it can close. With a dialog open, nothing
-    // may move or resize the window, where the system doesn't disable it.
-    if ((self->doc_.menu && self->doc_.menu->capturesInput()) || (self->focus_ && self->focus_->popup()) ||
-        self->openContextMenu() || self->hasDialog()) {
+    // may move or resize the window, where the system doesn't disable it; nor
+    // anything a fullscreen one.
+    if (self->fullscreen_ || (self->doc_.menu && self->doc_.menu->capturesInput()) ||
+        (self->focus_ && self->focus_->popup()) || self->openContextMenu() || self->hasDialog()) {
         return SDL_HITTEST_NORMAL;
     }
     int w, h;

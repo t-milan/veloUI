@@ -109,6 +109,9 @@ private:
 //  - Shortcuts of enabled items work whenever no menu is open.
 //  - Disabling the open menu, or the bar, closes the menu; disabling the
 //    highlighted item only clears the highlight. A disabled bar takes no input.
+//  - Hiding the bar (setVisible(false)) closes its menu too, and Window gives
+//    it no row (its trailing widget is hidden with it). Item shortcuts still
+//    work; Alt, F10, access keys and clicks don't bring it back.
 // Activated items are queued and run by runPendingCommands(), which Window calls
 // after repainting, so a command that blocks (e.g. a modal dialog) never shows
 // above a stale dropdown.

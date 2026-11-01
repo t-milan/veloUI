@@ -673,10 +673,11 @@ std::unique_ptr<TreeViewItem> UIFactory::buildTreeItem(const MarkupNode& node, U
 }
 
 std::unique_ptr<MenuBar> UIFactory::buildMenu(const MarkupNode& node, UIDocument& doc) {
-    checkAttributes(node, {"id", "bottomline"}, false);
+    checkAttributes(node, {"id", "bottomline", "visible"}, false);
     auto bar = std::make_unique<MenuBar>();
     registerId(*bar, node, doc);
     bar->setBottomLine(Attributes(node).flag("bottomline", false));
+    bar->setVisible(Attributes(node).flag("visible", true));
     // Its menus, and one widget element for the rest of the row
     for (const auto& child : node.children) {
         if (child.tag == "MenuItem") {

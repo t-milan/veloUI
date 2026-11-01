@@ -20,6 +20,16 @@ Window management is still left to the OS, so it behaves like a native window:
 - Content is re-laid out and repainted from an SDL event watch while an edge
   is being dragged, rather than only when the mouse is released.
 
+## Fullscreen
+
+`Window::setFullscreen(true)` (see [Windows and dialogs](windows-and-dialogs.md))
+takes the title bar away: it isn't laid out or drawn, the menu row and the
+content move up to the top of the screen, and nothing drags or resizes the
+window, edges included. The corners are square on Windows 11. Leaving
+fullscreen brings the title bar back, with the maximize or restore glyph of
+the state the window went back to. A window whose tab control has a single
+tab doesn't follow a dragged tab while it is fullscreen.
+
 ## Limitations
 
 - Custom chrome has only been tested on Windows 11. The Windows 11 Snap

@@ -397,7 +397,7 @@ void MenuBar::closeMenus() {
 }
 
 bool MenuBar::closeDisabled() {
-    if (!isEnabled()) {
+    if (!isEnabled() || !isVisible()) {
         if (!capturesInput() && hotIndex_ < 0 && !altHeld_ && !keyboardCues_) return false;
         close();
         return true;
@@ -436,8 +436,15 @@ bool MenuBar::runPendingCommands() {
 }
 
 bool MenuBar::handleEvent(const SDL_Event& e) {
-    const bool closed = closeDisabled(); // Code may have disabled something since the last event
+    const bool closed = closeDisabled(); // Code may have disabled or hidden something since the last event
     if (!isEnabled()) return closed;
+    if (!isVisible()) {
+        // Hidden: only item shortcuts work; Alt, F10 and access keys don't bring the bar back
+        if (e.type == SDL_EVENT_KEY_DOWN) {
+            if (MenuItem* item = findShortcut(e.key)) pending_.push_back(item);
+        }
+        return closed;
+    }
     bool changed = false;
     switch (e.type) {
     case SDL_EVENT_KEY_DOWN:          changed = handleKeyDown(e.key); break;

@@ -67,6 +67,7 @@ bool TabDrag::begin(TabControl& control, SDL_Point pointer) {
     Window* window = control.window();
     TabItem* item  = control.selectedTab();
     if (!window || window->parent() || !item || !control.dragging_) return false;
+    if (control.tabCount() == 1 && window->isFullscreen()) return false; // The window can't follow the pointer
     Application& app = window->application();
     if (app.tabDrag_) return false;
 
