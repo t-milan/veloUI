@@ -574,6 +574,33 @@ TEST_CASE(scroll_nested_viewers_both_bring_the_focus_into_view) {
     CHECK_EQ(viewer(window, "outer").offset().y, 200); // Its end: the inner viewer's bottom, 300 + 100, at 200
 }
 
+TEST_CASE(scroll_focus_leaves_a_widget_that_fills_the_view) {
+    AppFixture f;
+    Window& window = f.app.createWindow(R"(
+        <Window title="Pages" width="300" height="200" chrome="system">
+            <ScrollViewer id="sv">
+                <StackPanel padding="0" spacing="0">
+                    <Button id="top" text="Top" width="auto" height="100" />
+                    <Button id="pages" text="Pages" width="auto" height="1000" />
+                </StackPanel>
+            </ScrollViewer>
+        </Window>)");
+    window.updateLayout();
+    ScrollViewer& sv = viewer(window);
+    Widget* pages    = window.getById<Widget>("pages");
+
+    sv.scrollTo(0, 500); // In the middle of the pages
+    CHECK(window.setFocus(pages));
+    CHECK_EQ(sv.offset().y, 500);
+
+    // Not filling the view: its top, with the room for the focus ring
+    window.setFocus(window.getById<Widget>("top"));
+    CHECK_EQ(sv.offset().y, 0);
+    sv.scrollTo(0, 50); // Part of Top still in view
+    window.setFocus(pages);
+    CHECK_EQ(sv.offset().y, 96);
+}
+
 // --- ClipScope ---
 
 // --- Scroll notifications, layout on demand and zooming ---

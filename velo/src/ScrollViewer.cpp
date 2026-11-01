@@ -151,8 +151,10 @@ bool ScrollViewer::canScroll(float dx, float dy) const {
 }
 
 bool ScrollViewer::bringIntoView(const SDL_Rect& rect) {
-    // Along one axis: the least movement that shows [start, start + size), its start if it can't fit
+    // Along one axis: the least movement that shows [start, start + size), its
+    // start if it can't fit, unless it already fills the view
     auto axis = [](int offset, int start, int size, int viewStart, int viewSize) {
+        if (start <= viewStart && start + size >= viewStart + viewSize) return offset;
         if (start < viewStart) return offset - (viewStart - start);
         const int past = start + size - (viewStart + viewSize);
         return past > 0 ? offset + std::min(past, start - viewStart) : offset;

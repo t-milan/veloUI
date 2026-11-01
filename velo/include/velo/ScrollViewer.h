@@ -75,7 +75,8 @@ public:
     bool scrollBy(int dx, int dy) { return scrollTo(offset_.x + dx, offset_.y + dy); }
 
     // Scrolls as little as possible to show rect, in window coordinates; if it is
-    // larger than the viewport, its top-left
+    // larger than the viewport, its top-left, unless it already fills the
+    // viewport (each axis on its own)
     bool bringIntoView(const SDL_Rect& rect);
 
     // A scroll key (arrows, PgUp/PgDn, Home/End). Returns true if it scrolled.
