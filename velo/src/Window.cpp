@@ -952,7 +952,7 @@ void Window::setFullscreen(bool fullscreen) {
         SDL_MaximizeWindow(window_); // Where SDL doesn't go back to maximized itself
         SDL_SyncWindow(window_);
     }
-    if (titleBar_) titleBar_->setMaximized((SDL_GetWindowFlags(window_) & SDL_WINDOW_MAXIMIZED) != 0);
+    styleChrome();
     relayout();
     updatePopupArea();
     refreshHover();
@@ -964,15 +964,23 @@ void Window::applyFullscreen(bool fullscreen) {
     closeContextMenu();
     hideToolTip(false);
     releasePointer(); // Closes the focused widget's popup; the content moves under the pointer
-    if (titleBar_) detail::styleBorderlessWindow(window_, !fullscreen);
     markDirty();
+}
+
+void Window::styleChrome() {
+    if (!titleBar_) return;
+    // After SDL has changed the window: it sets the corner preference itself
+    // as the window goes in and out of fullscreen, and its default leaves a
+    // borderless window square
+    detail::styleBorderlessWindow(window_, !fullscreen_);
+    titleBar_->setMaximized((SDL_GetWindowFlags(window_) & SDL_WINDOW_MAXIMIZED) != 0);
 }
 
 void Window::checkFullscreen() {
     const bool fullscreen = (SDL_GetWindowFlags(window_) & SDL_WINDOW_FULLSCREEN) != 0;
     if (!open_ || fullscreen == fullscreen_) return; // Also for setFullscreen()'s own change
     applyFullscreen(fullscreen);
-    if (titleBar_) titleBar_->setMaximized((SDL_GetWindowFlags(window_) & SDL_WINDOW_MAXIMIZED) != 0);
+    styleChrome();
     relayout();
     updatePopupArea();
     refreshHover();

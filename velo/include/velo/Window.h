@@ -252,7 +252,8 @@ private:
     Widget* nextTabStop(bool backward) const;
     void setActive(bool active);              // The window gained or lost the system's focus
     void trackRestored();                     // Keeps restored_ while the window is neither maximized nor minimized
-    void applyFullscreen(bool fullscreen);    // Chrome, popups and layout for the new state; fullscreen_ is set
+    void applyFullscreen(bool fullscreen);    // Popups and layout for the new state; fullscreen_ is set
+    void styleChrome();                       // Corners and caption glyph for the state SDL has put the window in
     void checkFullscreen();                   // Follows a change the system made; runs onFullscreenChanged
     bool showsTitleBar() const { return titleBar_ && !fullscreen_; }
     bool showsMenu() const { return doc_.menu && doc_.menu->isVisible(); }
