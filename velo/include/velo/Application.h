@@ -118,6 +118,7 @@ public:
 
 private:
     friend class Window;
+    friend class detail::TabDrag;
 
     static constexpr int kTextStyles = 6; // TextStyle's values
 
@@ -172,6 +173,7 @@ private:
     ToolTipTimes toolTipTimes_;
     std::vector<std::unique_ptr<Window>> windows_;
     bool quitting_ = false;
+    std::unique_ptr<detail::TabDrag> tabDrag_; // A tab dragged between windows; gets the mouse while it lasts
 
     // Functions post()ed from any thread, and the event that wakes run() for them
     SDL_Mutex* postLock_ = nullptr;

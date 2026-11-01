@@ -57,6 +57,12 @@ ctest --test-dir build --output-on-failure
     inside a page and nested tab controls, the focus leaving hidden pages,
     dragging tabs, renaming them, close buttons, `onTabCloseRequested`,
     `removeTab()` and `closeTab()`
+  - moving tabs: `insertTab()` within a window and into another one at
+    another scale, after the old window and its renderer are gone;
+    `Widget::window()`, `WindowPlacement`, `isActive()` and `onActivated`
+  - dragging tabs between windows: tearing off, following the pointer,
+    dropping on another window's strip, back on its own, Esc, a window's only
+    tab moving its window and merging, refusals, drag groups and hidden strips
   - tree views: markup and its errors, the shown rows and their layout,
     expanding and collapsing from code and by the user, selection, keys,
     mouse, items loaded on expanding, removing items; in windows scrolling
@@ -90,3 +96,22 @@ ctest --test-dir build --output-on-failure
 The tests share a tiny harness, `tests/support/check.h`, and
 `tests/support/sdl_events.h` provides an offscreen app fixture and synthetic
 SDL input for the window tests.
+
+### Dragging tabs between windows in tests
+
+A drag between windows follows the pointer on the screen. On a real desktop
+VeloUI asks SDL where it is; SDL's dummy and offscreen drivers don't know, so
+there the pointer is where each event says, in its window, plus the window's
+position. Tests can therefore drive a drag with queued events:
+
+- Open the windows at known places, with `createWindow(markup, placement)`.
+- Send every event of the drag to the window it began in, which keeps the
+  mouse, with coordinates relative to that window (they may be negative or
+  past its edges). Motion events need `motion.state = SDL_BUTTON_LMASK`: a
+  motion without the left button ends the drag, as a lost release would.
+- Press on a tab, move a few pixels along the strip (a reorder drag), then
+  more than `TabControl::kTearOffDistance` across it. Release, or tap Esc
+  (to the same window), to end the drag.
+
+`tests/test_tabdrag.cpp` has a small `Pointer` helper that does this in screen
+coordinates.

@@ -15,6 +15,7 @@ add_library(velo STATIC
     src/Slider.cpp
     src/Svg.cpp
     src/TabControl.cpp
+    src/TabDrag.cpp
     src/TreeView.cpp
     src/TextBox.cpp
     src/Theme.cpp

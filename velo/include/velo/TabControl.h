@@ -12,6 +12,11 @@
 namespace velo {
 
 class TabStrip;
+class Window;
+
+namespace detail {
+class TabDrag;
+}
 
 // --- TabItem ---
 // One page of a TabControl: a header, shown on its tab, and the page's content,
@@ -44,6 +49,7 @@ public:
 
 private:
     friend class TabControl;
+    friend class detail::TabDrag;
 
     // The header cut short to width with font, kept until either or the header changes
     const std::string& fitHeader(TTF_Font* font, int width) {
@@ -123,6 +129,35 @@ private:
 // The strip can also live outside the control, in a TabStrip bound to it (see
 // there): the control then shows only its pages.
 //
+// Tabs can be dragged between windows, as in a web browser, among tab controls
+// of the same non-empty dragGroup, out of those that allowTearOff:
+//  - Tearing off: pulling a dragged tab more than kTearOffDistance across the
+//    strip asks onTabTearOff for a window, which the application creates (and
+//    may size with a WindowPlacement); VeloUI moves the tab into that window's
+//    tab control of the same drag group, and the window follows the pointer,
+//    keeping the tab under it, until the button is released. A null window
+//    refuses: the drag stays a reorder until the button is released. The only
+//    tab of a window has nothing to tear off from: the whole window follows
+//    the pointer instead.
+//  - Dropping: while the pointer is over the strip of a tab control of the
+//    group in another window (or back over the strip it came from), the tab
+//    joins that strip, the other tabs making room as in a reorder, and the
+//    window that followed the pointer hides; that window comes to the front.
+//    Moving more than kTearOffDistance off the strip takes the tab out again.
+//    Releasing there leaves the tab in that strip, selected; releasing
+//    anywhere else leaves the window that followed the pointer where it is.
+//  - Esc cancels: the tab goes back to its place, the window made for it
+//    closes (its onClosed runs) and a window that followed the pointer goes
+//    back to where it was.
+//  - Once the button is released, onTabMovedOut runs on the tab control the
+//    tab came from and onTabMovedIn on the one it is in, if those differ, or
+//    onTabMoved if the tab only changed places. A window made for the tab that
+//    it left is closed; a window left without tabs is the application's to
+//    close, e.g. from onTabMovedOut.
+// Under the hood, the window the drag began in keeps getting the mouse; the
+// Application follows the pointer in screen coordinates (see docs/testing.md
+// for driving a drag in tests). Hidden strips (StripVisibility) take no tabs.
+//
 // Its children are its TabItems, in tab order: add them with addTab() or in
 // markup and remove them with removeTab(), not with addChild() and
 // removeChild(). It is as large as its strip (if shown in it) and its largest
@@ -152,9 +187,25 @@ public:
     static constexpr int kMinRenameWidth = 120; // Rename box over a narrower horizontal tab
     static constexpr int kPanePadding    = 8;   // Folder style: inside the pane's border, around the page
     static constexpr int kCloseGlyph     = 8;   // The cross on a close button
+    static constexpr int kTearOffDistance = 24; // Across the strip, from where a dragged tab tears off
 
     bool allowReorder   = false; // Tabs can be dragged to another place
     bool allowRename    = false; // Double-click or F2 edits a tab's header
+    bool allowTearOff   = false; // Tabs can be dragged out into a window (needs allowReorder and a dragGroup)
+
+    // Tabs move between windows only among tab controls of the same drag
+    // group; empty, the default, keeps them in this one
+    std::string dragGroup;
+
+    // A tab is being torn off: return the window it should go into, made
+    // for it, with a tab control of the same drag group, or null to refuse.
+    // index is the tab's, screen the pointer, in SDL screen coordinates.
+    std::function<Window*(int index, SDL_Point screen)> onTabTearOff;
+
+    // After a drag between windows ended: the tab at index left this tab
+    // control (it had that index here), or arrived as the tab at index
+    std::function<void(int index)> onTabMovedOut;
+    std::function<void(int index)> onTabMovedIn;
 
     // After the user changed them, not after setSelectedIndex(), moveTab() or setHeader()
     std::function<void()> onSelectionChanged;
@@ -299,6 +350,7 @@ protected:
 
 private:
     friend class TabStrip;
+    friend class detail::TabDrag;
 
     // The strip's parts that a TabStrip shares
     void attachStrip(TabStrip* strip);         // Binds or (null) unbinds it, ending a drag or rename
@@ -358,6 +410,7 @@ private:
     void beginDrag();
     void dragTo(int pointer);
     void endDrag(bool keep);
+    bool tearsOff(int x, int y) const; // A drag to x, y is far enough across the strip to tear off
     void movePage(int from, int to); // Reorders the children; no callbacks
 
     Placement placement_ = Placement::Top;
@@ -384,6 +437,7 @@ private:
     bool dragging_ = false;
     int dragFrom_  = 0;  // The dragged tab's index when the drag started
     int dragStart_ = 0;  // Where the dragged tab is drawn, in strip coordinates
+    bool tearOffRefused_ = false; // onTabTearOff refused during this press
 
     // Close buttons: the tab whose button is under the pointer, the one whose
     // button is pressed, and a middle-pressed tab, until release

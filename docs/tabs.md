@@ -166,6 +166,65 @@ window out again, so the strip comes and goes with them. While it is hidden:
   at once, and the window lays out again so a vertical strip can grow to fit
   it.
 
+## Between windows
+
+Tabs can be dragged out into a window of their own and onto another window's
+strip, as in a web browser, among tab controls with the same `draggroup`.
+The tab controls a tab can be dragged out of need `allowreorder="true"` and
+`allowtearoff="true"`; the application makes and closes the windows:
+
+```cpp
+tabs->allowReorder = tabs->allowTearOff = true;
+tabs->dragGroup    = "documents"; // Also in markup: draggroup="documents"
+tabs->onTabTearOff = [&](int index, SDL_Point screen) -> velo::Window* {
+    velo::WindowPlacement place = window.placement(); // Its size; VeloUI places it under the pointer
+    place.position  = screen;
+    place.maximized = false;
+    return &newViewerWindow(place).window(); // Has a tab control of the same group
+};
+tabs->onTabMovedOut = [&](int) {
+    if (tabs->tabCount() == 0) window.close(); // Left without tabs
+};
+tabs->onTabMovedIn = [&](int index) { showDocument(index); };
+```
+
+- **Tearing off**: dragging a tab more than 24 px (`kTearOffDistance`)
+  across its strip asks `onTabTearOff` for a window. VeloUI moves the tab into
+  that window's tab control of the same group, and the window follows the
+  pointer, the pointer staying where it was on the tab, until the button is
+  released. Returning null refuses, and the drag stays a reorder until
+  release. The only tab of a window has nothing to tear off from: dragging it
+  off the strip moves its whole window instead (restoring it first if it is
+  maximized).
+- **Dropping**: over the strip of a tab control of the group in another
+  window, or back over the strip it came from, the tab joins that strip, the
+  other tabs making room as in a reorder, the window that followed the
+  pointer hides, and the other window comes to the front. Moving more than 24
+  px off the strip takes the tab out again. Releasing there leaves the tab
+  there, selected; releasing anywhere else leaves the window that followed
+  the pointer where it is. Hidden strips (`strip="multiple"` with one tab, or
+  `"never"`) take no tabs: switch them to `"always"` while there are other
+  windows to drag between, if one-tab windows should take tabs.
+- **Esc** cancels: the tab goes back to its place, the window made for it is
+  closed (its `onClosed` runs), and a window that followed the pointer goes
+  back to where it was.
+- **Callbacks** run once the button is released: `onTabMovedOut(index)` on
+  the tab control the tab came from (with its index there) and
+  `onTabMovedIn(index)` on the one it is in now, if those differ; otherwise
+  `onTabMoved(from, to)` if it changed places. The window made for the tab is
+  closed if the tab left it again. A window left without tabs is the
+  application's to close, e.g. from `onTabMovedOut`; a window whose only tab
+  was dragged onto another strip is invisible until then, and shows again,
+  empty, if the application keeps it open.
+- While the drag lasts, the window it began in keeps the mouse and the
+  keyboard focus: windows shown or raised meanwhile don't take it, and the
+  window the tab ends up in becomes active on release. Other input waits.
+  `insertTab()` and `removeTab()` run no callbacks, so a window's other state
+  (its title, say) catches up in the callbacks.
+
+To move tabs from code, e.g. for Move Tab to New Window and Merge All Windows
+menu items, use `removeTab()` and `insertTab()` (see above).
+
 Folder tabs fill the pane and the selected tab with `inputBg` and border
 them with `dialogBorder`; the other tabs are as far below `windowBg` as
 `inputBg` is above it (darker in both light and dark themes), with
@@ -253,8 +312,9 @@ control's; over the rest of the strip, the strip's own.
 
 ## Limitations
 
-- Tabs have no icons, and can't be dragged to another tab control or out
-  into a window; code can move them (`insertTab()`). There's no built-in key for closing a tab; give the window a
+- Tabs have no icons. A tab dragged between windows can't be dropped onto
+  a hidden strip, there's no translucent preview of it while it is over
+  another strip, and the drag doesn't scroll a strip whose tabs don't fit. There's no built-in key for closing a tab; give the window a
   menu item with a shortcut that calls `closeTab()`.
 - A strip whose tabs don't fit scrolls with the wheel and to the selected
   tab, but has no scroll buttons, and doesn't scroll by itself while a tab is

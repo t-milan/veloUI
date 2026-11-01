@@ -1,5 +1,7 @@
 #include "velo/Application.h"
 
+#include "TabDrag.h"
+
 #include <algorithm>
 #include <cctype>
 #include <iostream>
@@ -140,6 +142,7 @@ Application::Application(const char* fontPath, std::optional<Theme> theme)
 
 Application::~Application() {
     SDL_RemoveEventWatch(&Application::liveResizeWatch, this);
+    tabDrag_.reset(); // Gives back the hints it changed
     // Newest first: dialogs go before the windows they belong to
     while (!windows_.empty()) windows_.pop_back();
     posted_.clear(); // Not run
@@ -431,6 +434,13 @@ Window* Application::findWindow(SDL_WindowID id) const {
 }
 
 void Application::handleEvent(const SDL_Event& event) {
+    // A tab dragged between windows takes the mouse and Esc, whichever window they are for
+    if (tabDrag_) {
+        const bool used = tabDrag_->handleEvent(event);
+        if (tabDrag_ && tabDrag_->done()) tabDrag_.reset();
+        if (used) return;
+    }
+
     SDL_WindowID id = 0;
     if (event.type >= SDL_EVENT_WINDOW_FIRST && event.type <= SDL_EVENT_WINDOW_LAST) {
         id = event.window.windowID;

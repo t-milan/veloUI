@@ -23,6 +23,7 @@ add_executable(velo_tests
     test_scroll.cpp
     test_slider.cpp
     test_splitter.cpp
+    test_tabdrag.cpp
     test_tabs.cpp
     test_tabstrip.cpp
     test_textbox.cpp

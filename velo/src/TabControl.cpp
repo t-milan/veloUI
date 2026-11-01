@@ -1,5 +1,6 @@
 #include "velo/TabControl.h"
 
+#include "TabDrag.h"
 #include "velo/Menu.h"
 
 #include <algorithm>
@@ -554,6 +555,14 @@ void TabControl::endDrag(bool keep) {
     }
 }
 
+bool TabControl::tearsOff(int x, int y) const {
+    if (!allowTearOff || dragGroup.empty() || tearOffRefused_) return false;
+    const SDL_Rect strip = stripBox();
+    const int distance   = px(kTearOffDistance);
+    return vertical() ? x < strip.x - distance || x >= strip.x + strip.w + distance
+                      : y < strip.y - distance || y >= strip.y + strip.h + distance;
+}
+
 // --- Input ---
 void TabControl::focusChanged(bool focused) {
     if (!stripWidget_) stripFocusChanged(focused); // Else the strip's focus counts
@@ -581,6 +590,10 @@ bool TabControl::handleStripEvent(const SDL_Event& e, bool& dirty) {
         if (pressed_ >= 0 && allowReorder) {
             const int at = along(x, y);
             if (!dragging_ && std::abs(at - pressAt_) >= px(kDragThreshold)) beginDrag();
+            if (dragging_ && tearsOff(x, y) && detail::TabDrag::begin(*this, {x, y})) {
+                dirty = true; // The Application has the drag now
+                return true;
+            }
             if (dragging_) {
                 dragTo(at);
                 dirty = true;
@@ -640,7 +653,8 @@ bool TabControl::handleStripEvent(const SDL_Event& e, bool& dirty) {
                 return true;
             }
             select(index, true);
-            pressed_ = index;
+            pressed_        = index;
+            tearOffRefused_ = false;
             pressAt_ = along(x, y);
             grab_    = pressAt_ - (stripStart() + item(index).pos_ - offset_);
             return true;

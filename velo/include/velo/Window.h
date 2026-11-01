@@ -17,6 +17,7 @@ class Application;
 class ContextMenu;
 
 namespace detail {
+class TabDrag;
 class ToolTip;
 }
 
@@ -194,6 +195,7 @@ public:
 
 private:
     friend class Application;
+    friend class detail::TabDrag;
 
     // detail::TreeHost: what its widgets tell the window
     void invalidated(bool layout) override;
