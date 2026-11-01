@@ -126,7 +126,7 @@ TEST_CASE(context_menu_markup_errors) {
     CHECK_EQ(error(R"(<Window><Label><Separator /></Label></Window>)"),
              std::string("line 1, column 16: <Label> can't contain elements other than a <ContextMenu>, found <Separator>"));
     CHECK_EQ(error(R"(<Window><Menu><ContextMenu /></Menu></Window>)"),
-             std::string("line 1, column 15: <Menu> can contain only <MenuItem>s, found <ContextMenu>"));
+             std::string("line 1, column 15: <Menu> can contain only <MenuItem>s and one widget element, found <ContextMenu>"));
 
     // Allowed in every widget element, also those with items or tabs
     const velo::UIDocument doc = velo::UIFactory::loadFromMarkup(R"(

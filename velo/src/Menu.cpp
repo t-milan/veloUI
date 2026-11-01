@@ -366,6 +366,18 @@ MenuItem* MenuBar::addMenu(std::unique_ptr<MenuItem> menu) {
     return menus_.back().get();
 }
 
+std::unique_ptr<Widget> MenuBar::setTrailing(std::unique_ptr<Widget> widget) {
+    std::unique_ptr<Widget> old = trailing() ? removeChild(*trailing()) : nullptr;
+    if (widget) addChild(std::move(widget));
+    invalidate();
+    return old;
+}
+
+SDL_Rect MenuBar::trailingSlot() const {
+    const int x = menus_.empty() ? bounds.x + px(kBarPadding) : menus_.back()->bounds.x + menus_.back()->bounds.w;
+    return {x, bounds.y, std::max(bounds.x + bounds.w - x, 0), bounds.h};
+}
+
 void MenuBar::close() {
     closeMenus();
     altHeld_ = altTap_ = false;
@@ -667,7 +679,7 @@ MenuItem* MenuBar::findShortcut(const SDL_KeyboardEvent& key) const {
     return nullptr;
 }
 
-SDL_Point MenuBar::measureContent(const LayoutContext& ctx, SDL_Point) {
+SDL_Point MenuBar::measureContent(const LayoutContext& ctx, SDL_Point available) {
     TTF_Font* font = ctx.chromeFont();
     int barWidth   = px(kBarPadding);
     for (auto& menu : menus_) {
@@ -676,6 +688,10 @@ SDL_Point MenuBar::measureContent(const LayoutContext& ctx, SDL_Point) {
         const SDL_Point size = MenuDropdown::measure(ctx, menu->items_, scale());
         menu->dropdown_.w    = size.x;
         menu->dropdown_.h    = size.y;
+    }
+    // The trailing widget gets the rest of the row
+    if (Widget* widget = trailing()) {
+        barWidth += widget->measure(ctx, {shrink(available.x, barWidth), px(kHeight)}).x;
     }
     return {barWidth, px(kHeight)};
 }
@@ -688,6 +704,7 @@ void MenuBar::layout(const SDL_Rect& rect) {
         menu->bounds = {x, rect.y, w, rect.h};
         x += w;
     }
+    if (Widget* widget = trailing()) widget->arrange(trailingSlot());
     placeDropdowns();
 }
 
@@ -729,6 +746,11 @@ void MenuBar::render(RenderContext& ctx) {
         }
         MenuDropdown::renderText(ctx, menu, box.x + px(kHeaderPadding), box.y + box.h / 2,
                                  menu.isEnabled() ? theme.menuText : theme.menuTextDisabled, font, accessKeysVisible());
+    }
+
+    if (Widget* widget = trailing(); widget && widget->isVisible()) {
+        ClipScope clip(ctx.renderer, bounds); // A focus ring stays in the row
+        if (!clip.empty()) widget->render(ctx);
     }
 
     if (dropdownInWindow) renderDropdown(ctx, {0, 0});

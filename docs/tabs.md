@@ -152,6 +152,62 @@ the line, and a dragged tab is lifted in `menuBg` with a `menuBorder`. A close
 button's cross has its header's color, over `menuHighlight` while hovered
 and twice that while pressed.
 
+## Tab strips
+
+```xml
+<Window title="Viewer" width="640" height="400">
+    <Menu>
+        <MenuItem header="_File"> ... </MenuItem>
+        <TabStrip id="strip" for="documents" />
+    </Menu>
+    <TabControl id="documents" compact="true" tabstyle="selector" strip="multiple"
+                closebuttons="true" allowreorder="true">
+        <TabItem header="Home" closable="false"> ... </TabItem>
+        <TabItem header="Report.pdf"> ... </TabItem>
+    </TabControl>
+</Window>
+```
+
+```cpp
+auto* strip = window.getById<velo::TabStrip>("strip");
+strip->tabControl();             // The documents tab control
+tabs->tabStrip();                // And back
+strip->setTabControl(nullptr);   // The tabs go back into the control
+toolbar->addChild(std::make_unique<velo::TabStrip>(tabs)); // Or from code
+```
+
+A `TabStrip` shows the tabs of the tab control its `for` names (its `id`;
+the control can come later in the markup, as in the menu row above) wherever
+the strip is placed: in the [menu row](menus.md#a-widget-after-the-menus), a
+toolbar, or a grid cell beside the pages. The tab control then shows only its
+pages, as with a hidden strip: the selected page takes the whole control, with
+no line or pane.
+
+The tabs look and work as they would in the control. The control's
+`placement` (horizontal tabs for `top` and `bottom`, the accent bar on the
+page's side), `tabstyle`, `compact`, `closebuttons`, `allowreorder` and
+`allowrename` apply, as do its callbacks and `tabRect()`, `tabAt()` and the
+like, now in the strip. Selecting, dragging, closing, renaming (double-click
+or F2), the wheel, tooltips and context menus work as described above; a
+press on a tab focuses the strip, which then takes the keys of a focused tab
+control. Ctrl+Tab and the like still work from the widgets on the pages,
+through the tab control, which takes the focus from a page that is hidden.
+Over a tab, the tooltip and context menu are its `TabItem`'s, or else the tab
+control's; over the rest of the strip, the strip's own.
+
+- It is as long as its tabs and as thick as the strip, unless it is stretched
+  (in the menu row it fills the rest of the row). The tabs scroll within it.
+- `strip` applies to it: with `multiple` and one tab, it takes no room, draws
+  nothing and is no tab stop. It draws nothing while the tab control is hidden.
+- It draws only the tabs. The selector style suits it best: the folder
+  style's selected tab has no pane to join, so it stands out only by its
+  color and by sitting a little higher.
+- A disabled strip greys out its tabs and takes no input; Ctrl+Tab from the
+  pages still works.
+- A tab control has one strip at most: binding another unbinds the first.
+  When either is destroyed, the other lets go of it. Remove both from the
+  window together, or unbind them first.
+
 ## Limitations
 
 - Tabs have no icons, and can't be dragged to another tab control or out

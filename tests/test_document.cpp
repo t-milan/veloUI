@@ -234,7 +234,7 @@ TEST_CASE(misplaced_elements_are_errors) {
     CHECK_EQ(loadError("<Window><StackPanel><MenuItem /></StackPanel></Window>"),
              std::string("line 1, column 21: <MenuItem> must be inside a <Menu>"));
     CHECK_EQ(loadError("<Window><Menu><Separator /></Menu></Window>"),
-             std::string("line 1, column 15: <Menu> can contain only <MenuItem>s, found <Separator>"));
+             std::string("line 1, column 15: <Menu> can contain only <MenuItem>s and one widget element, found <Separator>"));
     CHECK_EQ(loadError("<Window><Menu><MenuItem><Label /></MenuItem></Menu></Window>"),
              std::string("line 1, column 25: a menu can contain only <MenuItem>s and <Separator>s, found <Label>"));
     CHECK_EQ(loadError("<Window><Menu><MenuItem><MenuItem><MenuItem /></MenuItem></MenuItem></Menu></Window>"),

@@ -32,9 +32,10 @@ one `Menu` (see [Menus](menus.md)), before or after the content.
 | `Slider`     | `orientation` (`horizontal` or `vertical`), `minimum` (0), `maximum` (100), `value` (the minimum), `step` (1; 0: any value), `pagestep` (10), `tickfrequency` (0: none), `ticks` (values such as `25,50`). Wants 120 px along and 32 px across. See [Sliders](toolbars.md#sliders). |
 | `TabControl` | `placement` (`top`, `bottom`, `left` or `right`), `tabstyle` (`folder` or `selector`), `compact` (`false`), `strip` (`always`, `multiple` or `never`), `selectedindex` (0), `allowreorder` (`false`), `allowrename` (`false`), `closebuttons` (`false`); contains `TabItem`s |
 | `TabItem`    | `header`, `closable` (`true`); contains the page's content. Can't take `visible`. |
+| `TabStrip`   | `for` (required): the `id` of a `TabControl`, which then shows only its pages while the strip shows its tabs. The control can come later in the markup; each has one strip at most. See [Tab strips](tabs.md#tab-strips). |
 | `TreeView`   | `monochromeicons` (`false`), `compact` (`false`: `true` for 20 px rows in the caption font); contains `TreeViewItem`s. As tall as its shown rows: put it in a `ScrollViewer`. See [Tree views](tree-view.md). |
 | `TreeViewItem` | `text`, `icon` (none), `expanded` (`false`), `selected` (`false`), `hasunrealizedchildren` (`false`), `bold` (`false`), `italic` (`false`), `color` (the theme's: `#RRGGBB` fixes one), and only `id`, `enabled` and `tooltip` of the common attributes; contains `TreeViewItem`s |
-| `Menu`       | Menu bar; contains top-level `MenuItem`s                      |
+| `Menu`       | Menu bar; contains top-level `MenuItem`s, and at most one widget element for the rest of the row (see [Menus](menus.md#a-widget-after-the-menus)) |
 | `MenuItem`   | `header`, `shortcut`, `enabled` (`true`), `checkable` (`false`), `checked` (`false`) |
 | `Separator`  | Line between items of a dropdown or context menu              |
 | `ContextMenu` | `id`; contains `MenuItem`s and `Separator`s. Goes inside any widget element, at most one each (see [Context menus](context-menus.md)) |
@@ -96,8 +97,9 @@ markup (an unclosed or mismatched tag, an unquoted value), an unknown element
 or attribute, an attribute value that doesn't parse or is out of range, an
 element in the wrong place (a `TabItem` outside a `TabControl`, a
 `TreeViewItem` outside a `TreeView`, children of a
-`Button` other than a `ContextMenu`, two `ContextMenu`s in one element) or an
-`id` used twice, or an icon that doesn't load. Its `what()` gives the place, counting lines
+`Button` other than a `ContextMenu`, two `ContextMenu`s in one element, two
+widget elements in a `Menu`) or an `id` used twice, an icon that doesn't load,
+or a `TabStrip` whose `for` names no `TabControl`, or one that already has a strip. Its `what()` gives the place, counting lines
 from the start of the markup string; errors about an element or its
 attributes point at the element's `<`:
 

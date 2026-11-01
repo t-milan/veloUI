@@ -292,6 +292,29 @@ void checkNoContent(const MarkupNode& node) {
     }
 }
 
+// <TabStrip for="id">s waiting for the whole document, as the tab control can
+// come later in the markup (a strip in the <Menu> before the content)
+struct PendingStrip {
+    TabStrip* strip;
+    std::string target;
+    const MarkupNode* node;
+};
+thread_local std::vector<PendingStrip>* pendingStrips = nullptr;
+
+// Binds each pending strip to the tab control its for= names
+void bindStrips(const std::vector<PendingStrip>& pending, const UIDocument& doc) {
+    for (const PendingStrip& p : pending) {
+        const auto it = doc.idRegistry.find(p.target);
+        if (it == doc.idRegistry.end()) {
+            fail(*p.node, "invalid for=\"" + p.target + "\" on <TabStrip>: no element has that id");
+        }
+        auto* tabs = dynamic_cast<TabControl*>(it->second);
+        if (!tabs) fail(*p.node, "invalid for=\"" + p.target + "\" on <TabStrip>: '" + p.target + "' isn't a <TabControl>");
+        if (tabs->tabStrip()) fail(*p.node, "<TabControl> '" + p.target + "' already has a <TabStrip>");
+        p.strip->setTabControl(tabs);
+    }
+}
+
 void registerId(Widget& widget, const MarkupNode& node, UIDocument& doc) {
     widget.id = node.attr("id");
     if (!widget.id.empty() && !doc.idRegistry.emplace(widget.id, &widget).second) {
@@ -344,6 +367,12 @@ UIDocument UIFactory::loadFromMarkup(std::string_view markup) {
                                      "'software' or 'hardware'");
 
     // An optional <Menu> plus one content element, in either order
+    std::vector<PendingStrip> strips;
+    struct Collect { // Strips are collected while building, also if building throws
+        std::vector<PendingStrip>* previous;
+        explicit Collect(std::vector<PendingStrip>& into) : previous(std::exchange(pendingStrips, &into)) {}
+        ~Collect() { pendingStrips = previous; }
+    } collect(strips);
     for (const auto& child : rootNode.children) {
         if (child.tag == "Menu") {
             if (doc.menu) fail(child, "a <Window> can have only one <Menu>");
@@ -355,6 +384,7 @@ UIDocument UIFactory::loadFromMarkup(std::string_view markup) {
             doc.root = buildWidget(child, doc);
         }
     }
+    bindStrips(strips, doc);
     return doc;
 }
 
@@ -533,6 +563,15 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
         registerId(*tabs, node, doc);
         addContextMenu(*tabs, node, doc);
         return tabs;
+    } else if (node.tag == "TabStrip") {
+        // Bound once the whole document is built
+        checkAttributes(node, {"for"});
+        checkNoContent(node);
+        const std::string target = attrs.text("for");
+        if (target.empty()) fail(node, "<TabStrip> needs for=\"...\", the id of its <TabControl>");
+        auto strip = std::make_unique<TabStrip>();
+        if (pendingStrips) pendingStrips->push_back({strip.get(), target, &node});
+        widget = std::move(strip);
     } else if (node.tag == "TreeView") {
         // Its children are its top-level items
         checkAttributes(node, {"monochromeicons", "compact"});
@@ -633,9 +672,16 @@ std::unique_ptr<MenuBar> UIFactory::buildMenu(const MarkupNode& node, UIDocument
     checkAttributes(node, {"id"}, false);
     auto bar = std::make_unique<MenuBar>();
     registerId(*bar, node, doc);
+    // Its menus, and one widget element for the rest of the row
     for (const auto& child : node.children) {
-        if (child.tag != "MenuItem") fail(child, "<Menu> can contain only <MenuItem>s, found " + element(child));
-        bar->addMenu(buildMenuItem(child, doc, true));
+        if (child.tag == "MenuItem") {
+            bar->addMenu(buildMenuItem(child, doc, true));
+        } else if (child.tag == "Separator" || isContextMenu(child)) {
+            fail(child, "<Menu> can contain only <MenuItem>s and one widget element, found " + element(child));
+        } else {
+            if (bar->trailing()) fail(child, "a <Menu> can have only one element other than <MenuItem>s");
+            bar->setTrailing(buildWidget(child, doc));
+        }
     }
     return bar;
 }

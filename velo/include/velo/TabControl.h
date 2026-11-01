@@ -10,6 +10,8 @@
 
 namespace velo {
 
+class TabStrip;
+
 // --- TabItem ---
 // One page of a TabControl: a header, shown on its tab, and the page's content,
 // its children (stacked like in a plain container).
@@ -95,9 +97,12 @@ private:
 // still switch pages, but the tab control is no tab stop, and the keys for its
 // strip (arrows, Home, End, F2) do nothing.
 //
+// The strip can also live outside the control, in a TabStrip bound to it (see
+// there): the control then shows only its pages.
+//
 // Its children are its TabItems, in tab order: add them with addTab() or in
 // markup and remove them with removeTab(), not with addChild() and
-// removeChild(). It is as large as its strip (if shown) and its largest
+// removeChild(). It is as large as its strip (if shown in it) and its largest
 // page, so switching tabs doesn't resize it.
 class TabControl : public Widget {
 public:
@@ -140,6 +145,7 @@ public:
     std::function<bool(int index)> onTabCloseRequested;
 
     TabControl() { adopt(editor_); }
+    ~TabControl() override;
 
     Placement placement() const { return placement_; }
     void setPlacement(Placement placement) { setField(placement_, placement); }
@@ -158,7 +164,11 @@ public:
     // (Multiple), or Never, e.g. for pages switched from code
     StripVisibility stripVisibility() const { return stripVisibility_; }
     void setStripVisibility(StripVisibility visibility);
-    bool isStripShown() const; // With the current tabs; the layout follows
+    bool isStripShown() const; // With the current tabs, in the control or its TabStrip; the layout follows
+
+    // The TabStrip that shows its tabs elsewhere; null while the strip is part
+    // of the control. Bind one with TabStrip::setTabControl().
+    TabStrip* tabStrip() const { return stripWidget_; }
 
     // A close button at the end of each closable tab (TabItem::setClosable())
     bool hasCloseButtons() const { return closeButtons_; }
@@ -195,7 +205,8 @@ public:
 
     // Edits the header of the tab at index in place, as a double-click does.
     // Needs allowRename; the window only sends keys to its focused widget, so
-    // focus the tab control first. Returns false if it can't start.
+    // focus the tab control (its TabStrip, if it has one) first. Returns false
+    // if it can't start.
     bool startRename(int index);
     void endRename(bool keep); // Keeps or drops the new name; does nothing unless renaming
     bool isRenaming() const { return renaming_ >= 0; }
@@ -208,7 +219,9 @@ public:
     // the last layout. A tab can be partly or wholly outside the strip while the
     // strip scrolls; a dragged tab's rect is where it is drawn, following the pointer.
     // While the strip is hidden, its rect and the tabs' and close buttons' are empty.
-    const SDL_Rect& stripRect() const { return strip_; }
+    // With a TabStrip, the strip is the TabStrip's bounds (empty while it or
+    // the tab control is hidden).
+    SDL_Rect stripRect() const { return stripBox(); }
     const SDL_Rect& pageRect() const { return content_; }
     SDL_Rect tabRect(int index) const;
     int tabAt(int x, int y) const; // The tab at x, y; -1 if none
@@ -220,20 +233,22 @@ public:
     bool handleTabKey(const SDL_KeyboardEvent& key);
 
     bool showsChild(const Widget& child) const override { return &child == selectedTab(); }
-    // Also with the strip hidden: the focus from a page that is hidden comes here,
-    // where Ctrl+Tab still works, though Tab skips it
+    // Also with the strip hidden or in a TabStrip: the focus from a page that is
+    // hidden comes here, where Ctrl+Tab still works, though Tab skips it
     bool acceptsFocus() const override { return true; }
-    bool inTabOrder() const override { return isStripShown(); }
-    bool takesFocusAt(int x, int y) const override { return usable(tabAt(x, y)) && closeButtonAt(x, y) < 0; }
+    bool inTabOrder() const override { return stripInside(); }
+    bool takesFocusAt(int x, int y) const override {
+        return !stripWidget_ && usable(tabAt(x, y)) && closeButtonAt(x, y) < 0;
+    }
     Widget* contextTargetAt(int x, int y) override; // The TabItem of the tab at x, y
     SDL_Rect contextAnchor() const override;        // The selected tab, where it is visible
     bool handleEvent(const SDL_Event& e) override;
     bool handleKey(const SDL_KeyboardEvent& key) override;
-    bool wantsTextInput() const override { return isRenaming(); }
+    bool wantsTextInput() const override { return isRenaming() && !stripWidget_; }
     bool handleTextInput(std::string_view input) override;
     SDL_Rect textInputArea() const override { return isRenaming() ? editor_.bounds : bounds; }
-    Uint64 nextTick() const override { return isRenaming() ? editor_.nextTick() : 0; }
-    bool tick(Uint64 now) override { return isRenaming() && editor_.tick(now); }
+    Uint64 nextTick() const override { return isRenaming() && !stripWidget_ ? editor_.nextTick() : 0; }
+    bool tick(Uint64 now) override { return isRenaming() && !stripWidget_ && editor_.tick(now); }
     void layout(const SDL_Rect& rect) override;
     void render(RenderContext& ctx) override;
 
@@ -242,6 +257,20 @@ protected:
     void focusChanged(bool focused) override;
 
 private:
+    friend class TabStrip;
+
+    // The strip's parts that a TabStrip shares
+    void attachStrip(TabStrip* strip);         // Binds or (null) unbinds it, ending a drag or rename
+    SDL_Point measureStrip(const LayoutContext& ctx); // Measures the headers; {length, thickness}
+    void placeStrip();                          // After the strip's rect changed
+    bool handleStripEvent(const SDL_Event& e, bool& dirty); // True if the strip used the event up
+    bool handleStripKey(const SDL_KeyboardEvent& key);
+    void stripFocusChanged(bool focused);
+    void renderStrip(RenderContext& ctx);
+    bool stripInside() const { return isStripShown() && !stripWidget_; } // The strip takes room in the control
+    bool stripFocused() const; // The control, or its TabStrip
+    SDL_Rect stripBox() const; // Where the strip is now: in the control or the TabStrip; empty while hidden
+
     bool vertical() const { return placement_ == Placement::Left || placement_ == Placement::Right; }
     TabItem& item(int index) const { return static_cast<TabItem&>(*children[index]); }
     bool usable(int index) const { return tab(index) && item(index).isEnabled(); } // Its tab can be picked
@@ -256,10 +285,15 @@ private:
     bool scrollStrip(int to);
     void scrollToTab(int index);
     void placeEditor();
-    void measureHeader(TabItem& tab); // With the metrics of the last measure pass
+    void measureHeader(TabItem& tab, const LayoutContext& ctx); // Sizes the tab at ctx's scale
     bool hasCloseButton(const TabItem& tab) const { return closeButtons_ && tab.closable_; }
-    int closeRoom(const TabItem& tab) const { return hasCloseButton(tab) ? px(sizes().closeButton) : 0; }
+    // At scale: a TabStrip measured before the control knows the scale from its own pass
+    int closeRoom(const TabItem& tab, float scale) const {
+        return hasCloseButton(tab) ? scaled(sizes().closeButton, scale) : 0;
+    }
+    int closeRoom(const TabItem& tab) const { return closeRoom(tab, scale()); }
     SDL_Rect tabFace(int index) const; // Where the tab is drawn: the folder style's other tabs sit lower
+    bool tabEnabled(const TabItem& tab) const; // Drawn enabled: not while the control or its TabStrip is disabled
     bool closeByUser(int index);       // closeTab(), calling onSelectionChanged
     // The headers' font: the caption font when compact; null for the body font
     template <typename Context> TTF_Font* headerFont(const Context& ctx) const {
@@ -275,7 +309,10 @@ private:
     // tabs) moved out by stripSide, and the opposite edge by pageSide
     SDL_Rect growAcross(SDL_Rect r, int stripSide, int pageSide) const;
     int along(int x, int y) const { return vertical() ? y : x; }
-    int stripStart() const { return vertical() ? strip_.y : strip_.x; }
+    int stripStart() const {
+        const SDL_Rect strip = stripBox();
+        return vertical() ? strip.y : strip.x;
+    }
 
     void beginDrag();
     void dragTo(int pointer);
@@ -287,10 +324,11 @@ private:
     bool compact_        = false;
     bool closeButtons_   = false;
     StripVisibility stripVisibility_ = StripVisibility::Always;
+    TabStrip* stripWidget_ = nullptr; // Shows the strip elsewhere
     int selected_ = -1;
     int hot_      = -1; // The tab under the pointer
     int offset_   = 0;  // How far the strip is scrolled along
-    SDL_Rect strip_   = {0, 0, 0, 0};
+    SDL_Rect strip_   = {0, 0, 0, 0}; // In the control; a TabStrip's bounds are used instead
     SDL_Rect pane_    = {0, 0, 0, 0}; // Beside the strip: the page with its line, or the folder style's frame
     SDL_Rect content_ = {0, 0, 0, 0}; // The shown page
     int thickness_    = kRegular.tabHeight; // Of the strip, across it, from the last measure
@@ -317,6 +355,65 @@ private:
     int renameClicks_ = 0; // Of the double-click that started renaming: not the box's clicks
 
     LayoutContext metrics_; // From the last measure pass, to re-measure a renamed header
+};
+
+// ============================================================================
+// TAB STRIP (A Tab Control's Tabs, Placed Elsewhere)
+// ============================================================================
+// Shows the tabs of the TabControl it is bound to wherever it is placed, e.g.
+// in the menu bar's row (MenuBar::setTrailing()) or a toolbar, and the tab
+// control then shows only its pages. The tabs look and work as they would in
+// the control: its placement, style, compact sizes, close buttons, reordering
+// and renaming apply, and so do its callbacks. The strip draws only the tabs,
+// without the selector style's line or the folder style's pane.
+//  - Mouse: selecting, dragging, closing, double-clicking to rename and the
+//    wheel, as in the tab control. A press on a tab focuses the strip.
+//  - Keys while the strip is focused: those of a focused tab control (arrows,
+//    Home, End, F2, Ctrl+Tab...). Ctrl+Tab and the like still work from the
+//    widgets on the pages, through the tab control.
+//  - Tooltips and context menus: over a tab, its TabItem's, or else the tab
+//    control's (ContextMenu::target() is the TabItem); over the rest of the
+//    strip, the strip's own. Shift+F10 opens the selected tab's.
+// It follows the tab control's StripVisibility: while the strip isn't shown
+// (StripVisibility::Multiple with one tab), it takes no room, draws nothing
+// and is no tab stop. It is as long as its tabs and as thick as the strip.
+// It draws nothing while the tab control is hidden. A disabled strip greys out
+// its tabs and takes no input.
+//
+// Binding works both ways: tabControl() and TabControl::tabStrip(). A tab
+// control has one strip at most: binding another unbinds the first. Either
+// one destroyed unbinds the other; remove both, or unbind them, together.
+class TabStrip : public Widget {
+public:
+    explicit TabStrip(TabControl* control = nullptr) { setTabControl(control); }
+    ~TabStrip() override;
+
+    TabControl* tabControl() const { return control_; }
+    void setTabControl(TabControl* control); // Null unbinds; the tabs go back into the control
+
+    bool acceptsFocus() const override { return control_ != nullptr; }
+    bool inTabOrder() const override { return control_ && control_->isStripShown(); }
+    bool takesFocusAt(int x, int y) const override;
+    Widget* contextTargetAt(int x, int y) override; // The TabItem of the tab at x, y
+    SDL_Rect contextAnchor() const override;        // The selected tab, where it is visible
+    bool handleEvent(const SDL_Event& e) override;
+    bool handleKey(const SDL_KeyboardEvent& key) override;
+    bool wantsTextInput() const override { return control_ && control_->isRenaming(); }
+    bool handleTextInput(std::string_view input) override;
+    SDL_Rect textInputArea() const override;
+    Uint64 nextTick() const override;
+    bool tick(Uint64 now) override;
+    void layout(const SDL_Rect& rect) override;
+    void render(RenderContext& ctx) override;
+
+protected:
+    SDL_Point measureContent(const LayoutContext& ctx, SDL_Point available) override;
+    void focusChanged(bool focused) override;
+
+private:
+    friend class TabControl;
+
+    TabControl* control_ = nullptr;
 };
 
 } // namespace velo

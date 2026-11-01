@@ -69,6 +69,35 @@ It behaves like a native Windows menu bar:
   activates the item with that access key, and `Esc` steps back out.
 - The menu closes when the window loses focus.
 
+## A widget after the menus
+
+```xml
+<Menu>
+    <MenuItem header="_File"> ... </MenuItem>
+    <TabStrip for="documents" />
+</Menu>
+```
+
+```cpp
+auto* bar = window.document().menu.get();
+std::unique_ptr<velo::Widget> old = bar->setTrailing(std::make_unique<velo::Button>("Sync", 60, 24));
+```
+
+One widget element in `<Menu>`, other than its `MenuItem`s, or
+`MenuBar::setTrailing()` from code, puts a widget in the rest of the row:
+right of the last header, to the window's right edge, 28 px tall
+(`MenuBar::kHeight`, as tall as compact tabs). It is laid out in that slot like
+any widget (it stretches unless it has a size or an alignment), wherever it
+is in the markup, and drawn under a dropdown that opens over it.
+`trailing()` returns it, and `setTrailing()` replaces it, handing back the
+old one (null removes it).
+
+While no menu is open or has the keyboard (`capturesInput()`), it takes the
+mouse in its area, the focus, tooltips and context menus as the content's
+widgets do; its tab stops come before the content's. While one is, a click
+on it only closes the menu. Disabling the menu bar disables it too. A [`TabStrip`](tabs.md#tab-strips) there puts a tab control's
+tabs in the menu row, as browsers and editors do.
+
 [Context menus](context-menus.md) hold the same `MenuItem`s and `Separator`s
 and behave like a dropdown, but open from a right-click or Shift+F10. Their
 shortcuts work too, for the focused widget, and come before the menu bar's.
@@ -81,4 +110,6 @@ blocks (e.g. a native dialog) never shows over a stale dropdown. Items are
 ## Limitations
 
 - Menus can't nest (no submenus), and top-level menus must contain items.
+- The row holds one widget after the menus, none before them; put several in
+  a panel. There is no keyboard path from the menu bar's keyboard mode to it.
 - A dropdown taller than the screen doesn't scroll.

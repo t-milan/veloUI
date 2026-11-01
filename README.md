@@ -38,7 +38,8 @@ without a window.
   VeloUI (icon, title, minimize/maximize/close) that still behaves natively;
   see [Window chrome](docs/window-chrome.md).
 - **Menu bar.** An optional `File`/`Edit`/`Help` style menu bar with dropdowns,
-  access keys, shortcuts and native keyboard and mouse behavior; see
+  access keys, shortcuts and native keyboard and mouse behavior, and room
+  for a widget after the menus; see
   [Menus](docs/menus.md).
 - **Context menus and tooltips.** Any widget can have a right-click menu,
   also opened with Shift+F10 or the Menu key, and a tooltip; a panel's covers
@@ -75,7 +76,8 @@ without a window.
   Qt-like folder tabs or Windows 11 selector tabs, regular or compact,
   optionally reordered by dragging, renamed by double-clicking and closed
   with close buttons, with a strip that can hide while there is only one
-  tab; see
+  tab or live outside the control in a `TabStrip`, e.g. in the menu bar's
+  row; see
   [Tabs](docs/tabs.md).
 - **Tree views.** A collapsible `TreeView` of items with icons, expanded and
   collapsed with the mouse or the keys of Windows' tree view, items that load
@@ -266,7 +268,7 @@ The [docs](docs/README.md) cover each part of the library in depth:
 ## Current limitations
 
 - Widgets: `StackPanel`, `Grid`, `ScrollViewer`, `Label`, `Button`, `TextBox`,
-  `CheckBox`, `RadioButton`, `ComboBox`, `TabControl`, `TreeView`,
+  `CheckBox`, `RadioButton`, `ComboBox`, `TabControl`, `TabStrip`, `TreeView`,
   `IconButton` and `Slider`. Only labels wrap their text.
 - One font family, with text sizes and weights limited to five label styles.
 - Only Windows has been tested: the build, custom chrome (on Windows 11) and

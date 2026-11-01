@@ -118,6 +118,13 @@ private:
 // within its width. Window instead shows it in a popup window: it clears
 // dropdownInWindow, sets the monitor's work area as the dropdown area, and
 // draws the dropdown itself with renderDropdown().
+//
+// The row can also hold a widget after the menus (setTrailing()), such as a
+// TabStrip: it fills the rest of the row, right of the last header, and is
+// drawn under an in-window dropdown. Window gives it the mouse input, focus,
+// tooltips and context menus as it does the content, while no menu is open
+// or has keyboard focus (capturesInput()); its tab stops come before the
+// content's. Disabling the bar disables it too.
 class MenuBar : public Widget {
 public:
     static constexpr int kHeight = 28;
@@ -128,6 +135,13 @@ public:
 
     MenuItem* addMenu(std::unique_ptr<MenuItem> menu);
     const std::vector<std::unique_ptr<MenuItem>>& menus() const { return menus_; }
+
+    // The widget after the menus, filling the rest of the row (the bar's
+    // child); null for none. Replaces the one it had, which the window lets go
+    // of first (see Widget::removeChild()), and returns it.
+    std::unique_ptr<Widget> setTrailing(std::unique_ptr<Widget> widget);
+    Widget* trailing() const { return children.empty() ? nullptr : children.front().get(); }
+    SDL_Rect trailingSlot() const; // Its slot in the row, in window coordinates, from the last layout
 
     bool isOpen() const { return openIndex_ >= 0; }
     int openIndex() const { return openIndex_; }         // -1 if no dropdown is open

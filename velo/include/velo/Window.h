@@ -29,7 +29,9 @@ class ToolTip;
 //
 // With custom chrome (the default) the window is borderless and draws its own
 // TitleBar above the document; the document keeps its declared size. A <Menu>
-// adds a MenuBar between the title bar and the content. Its dropdowns, and
+// adds a MenuBar between the title bar and the content; a widget after its
+// menus (MenuBar::setTrailing()) takes input, focus, tooltips and context
+// menus like the content's widgets while no menu has the input. Its dropdowns, and
 // the popup of the focused widget (a combo box's list), open in a popup
 // window, so they can extend past the window.
 //
@@ -197,6 +199,8 @@ private:
     void setActive(bool active);              // The window gained or lost the system's focus
     void updateTextInput();                   // SDL text input on while a focused widget wants it
     void releasePointer();                    // Nothing stays hovered or pressed, e.g. under a menu
+    Widget* menuTrailing() const;             // The menu bar's trailing widget; null if none
+    Widget* contentAt(int x, int y) const;    // The innermost widget at x, y in the menu row's trailing widget or the content
 
     // Context menus. contextSource() finds, from target outwards, the first
     // widget for which has() is true, skipping those whose tooltip and context

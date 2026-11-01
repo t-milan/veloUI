@@ -584,17 +584,19 @@ void Window::dispatch(const SDL_Event& input) {
             return;
         }
     }
+    Widget* trailing = menuTrailing();
     if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
         // Before the widget reacts to the press
         const int x = toPixel(event.button.x), y = toPixel(event.button.y);
         if (event.button.button == SDL_BUTTON_LEFT) {
             focusAt(x, y, false);
         } else if (rightButton) {
-            rightPress_ = doc_.root && contains(doc_.root->bounds, x, y);
+            rightPress_ = (doc_.root && contains(doc_.root->bounds, x, y)) || (trailing && contains(trailing->bounds, x, y));
             focusAt(x, y, true);
         }
     }
     if (titleBar_) dirty_ |= titleBar_->handleEvent(event);
+    if (trailing && trailing->isEnabled() && trailing->isVisible()) dirty_ |= trailing->handleEvent(event);
     if (doc_.root && doc_.root->isEnabled() && doc_.root->isVisible()) dirty_ |= doc_.root->handleEvent(event);
 
     // Context menus open on release, like native ones
@@ -738,19 +740,36 @@ void Window::reveal(Widget& widget) {
 }
 
 void Window::refreshHover() {
-    if (!doc_.root || !doc_.root->isEnabled() || !doc_.root->isVisible() || SDL_GetMouseFocus() != window_) return;
+    if (SDL_GetMouseFocus() != window_) return;
+    Widget* trailing     = menuTrailing();
+    const bool toTrailing = trailing && trailing->isEnabled() && trailing->isVisible() &&
+                            !(doc_.menu && doc_.menu->capturesInput());
+    const bool toRoot     = doc_.root && doc_.root->isEnabled() && doc_.root->isVisible();
+    if (!toTrailing && !toRoot) return;
     SDL_Event motion = pointerOutside(SDL_GetWindowID(window_));
     SDL_GetMouseState(&motion.motion.x, &motion.motion.y);
     pointerInput(motion); // Another widget's tooltip may apply now
-    dirty_ |= doc_.root->handleEvent(motion);
+    if (toTrailing) dirty_ |= trailing->handleEvent(motion);
+    if (toRoot) dirty_ |= doc_.root->handleEvent(motion);
 }
 
 void Window::releasePointer() {
     if (focus_) focus_->closePopup();
     const SDL_Event outside = pointerOutside(SDL_GetWindowID(window_));
     if (titleBar_) titleBar_->handleEvent(outside);
+    if (Widget* trailing = menuTrailing()) trailing->handleEvent(outside);
     if (doc_.root) doc_.root->handleEvent(outside);
     dirty_ = true;
+}
+
+Widget* Window::menuTrailing() const {
+    return doc_.menu ? doc_.menu->trailing() : nullptr;
+}
+
+Widget* Window::contentAt(int x, int y) const {
+    Widget* trailing = menuTrailing();
+    if (trailing && contains(trailing->bounds, x, y)) return widgetAt(*trailing, x, y);
+    return doc_.root ? widgetAt(*doc_.root, x, y) : nullptr;
 }
 
 bool Window::setFocus(Widget* widget) {
@@ -811,6 +830,9 @@ bool Window::moveFocus(bool backward) {
 
 Widget* Window::nextTabStop(bool backward) const {
     std::vector<Widget*> stops;
+    if (Widget* trailing = menuTrailing(); trailing && trailing->isEnabled() && trailing->isVisible()) {
+        collectTabStops(*trailing, focus_, stops); // The menu row comes first
+    }
     if (doc_.root) collectTabStops(*doc_.root, focus_, stops);
     const auto current = std::find(stops.begin(), stops.end(), focus_);
     if (current == stops.end()) {
@@ -824,7 +846,10 @@ Widget* Window::nextTabStop(bool backward) const {
 }
 
 void Window::focusAt(int x, int y, bool rightClick) {
-    Widget* widget = doc_.root ? focusableAt(*doc_.root, x, y) : nullptr;
+    Widget* trailing = menuTrailing();
+    Widget* widget   = trailing && contains(trailing->bounds, x, y) ? focusableAt(*trailing, x, y)
+                       : doc_.root                                   ? focusableAt(*doc_.root, x, y)
+                                                                     : nullptr;
     if (!widget) return; // Clicking where nothing takes focus keeps it, as in native dialogs
     if (rightClick && !widget->takesFocusOnRightClick()) return;
     focusOn(widget);     // Without scrolling it into view: the press that follows must land where it was aimed
@@ -900,8 +925,8 @@ ContextMenu* Window::openContextMenu() const {
 }
 
 bool Window::openContextMenuAt(int x, int y) {
-    Widget* hit = doc_.root && doc_.root->isEnabled() ? widgetAt(*doc_.root, x, y) : nullptr;
-    return hit && showContextMenu(*hit->contextTargetAt(x, y), {x, y, 0, 0}, false);
+    Widget* hit = contentAt(x, y);
+    return hit && hit->isEnabled() && showContextMenu(*hit->contextTargetAt(x, y), {x, y, 0, 0}, false);
 }
 
 bool Window::openContextMenuByKey() {
@@ -978,7 +1003,7 @@ const SDL_Rect* Window::toolTipRect() const {
 }
 
 Widget* Window::toolTipAt(int x, int y) const {
-    Widget* hit = doc_.root ? widgetAt(*doc_.root, x, y) : nullptr;
+    Widget* hit = contentAt(x, y);
     if (!hit) return nullptr;
     return contextSource(hit->contextTargetAt(x, y), [](Widget& widget) { return !widget.toolTip().empty(); });
 }
@@ -1272,7 +1297,7 @@ void Window::removing(Widget& subtree) {
     }
     if (inside(contextOwner_)) contextOwner_ = nullptr;
     commandOwners_.erase(std::remove_if(commandOwners_.begin(), commandOwners_.end(), inside), commandOwners_.end());
-    std::vector<Widget*> pending = {doc_.root.get()};
+    std::vector<Widget*> pending = {doc_.root.get(), doc_.menu.get()}; // The menu bar for its trailing widget
     while (!pending.empty()) {
         Widget* widget = pending.back();
         pending.pop_back();

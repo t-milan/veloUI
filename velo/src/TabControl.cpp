@@ -82,6 +82,33 @@ void TabControl::setSelectedIndex(int index) {
     select(std::clamp(index, 0, tabCount() - 1), false);
 }
 
+TabControl::~TabControl() {
+    if (stripWidget_) stripWidget_->control_ = nullptr;
+}
+
+void TabControl::attachStrip(TabStrip* strip) {
+    if (strip == stripWidget_) return;
+    // Nothing goes on with tabs that move elsewhere
+    endDrag(true);
+    endRename(true);
+    pressed_ = hot_ = closeHot_ = closePressed_ = middlePressed_ = -1;
+    if (TabStrip* old = std::exchange(stripWidget_, strip)) {
+        old->control_ = nullptr;
+        old->invalidate();
+    }
+    invalidate(); // The strip takes room in the control, or no longer does
+}
+
+SDL_Rect TabControl::stripBox() const {
+    if (!stripWidget_) return strip_;
+    if (!isStripShown() || !isVisible()) return {0, 0, 0, 0};
+    return stripWidget_->bounds; // Empty while it is hidden
+}
+
+bool TabControl::stripFocused() const {
+    return stripWidget_ ? stripWidget_->isFocused() : isFocused();
+}
+
 bool TabControl::isStripShown() const {
     switch (stripVisibility_) {
     case StripVisibility::Always:   return true;
@@ -194,34 +221,46 @@ int TabControl::nextUsable(int from, int step, bool wrap) const {
 }
 
 // --- Measuring and layout ---
-void TabControl::measureHeader(TabItem& tab) {
-    tab.textWidth_ = tab.measured_.measure(metrics_, tab.header_, headerFont(metrics_)).x;
-    const Sizes& s = sizes();
-    tab.size_      = vertical() ? px(s.tabHeight)
-                                : std::max(tab.textWidth_ + px(s.paddingX) * 2 + closeRoom(tab), px(s.minTabWidth));
+void TabControl::measureHeader(TabItem& tab, const LayoutContext& ctx) {
+    tab.textWidth_   = tab.measured_.measure(ctx, tab.header_, headerFont(ctx)).x;
+    const Sizes& s   = sizes();
+    const float at   = ctx.scale;
+    tab.size_        = vertical() ? scaled(s.tabHeight, at)
+                                  : std::max(tab.textWidth_ + scaled(s.paddingX, at) * 2 + closeRoom(tab, at),
+                                             scaled(s.minTabWidth, at));
 }
 
-SDL_Point TabControl::measureContent(const LayoutContext& ctx, SDL_Point available) {
+SDL_Point TabControl::measureStrip(const LayoutContext& ctx) {
+    // In ctx's scale throughout: a TabStrip can be measured before the control
     metrics_ = ctx;
     editor_.measure(ctx);
     const int count = tabCount();
     if (selected_ >= count) selected_ = count - 1;
     if (selected_ < 0 && count > 0) selected_ = 0; // Tabs added with addChild()
 
-    // The strip first: the pages get the space beside it
     int length = 0, widest = 0;
     for (int i = 0; i < count; ++i) {
-        measureHeader(item(i));
+        measureHeader(item(i), ctx);
         length += item(i).size_;
-        widest = std::max(widest, item(i).textWidth_ + closeRoom(item(i)));
+        widest = std::max(widest, item(i).textWidth_ + closeRoom(item(i), ctx.scale));
     }
     const Sizes& s = sizes();
-    thickness_     = vertical() ? std::max(widest + px(s.verticalInset) * 2, px(s.minStripWidth))
-                                : std::max(ctx.textSize("Ag", headerFont(ctx)).y + px(s.textGap), px(s.tabHeight));
-    const int strip = thickness_ + px(1); // With the line between strip and page, the folder pane's border
+    const float at = ctx.scale;
+    thickness_     = vertical() ? std::max(widest + scaled(s.verticalInset, at) * 2, scaled(s.minStripWidth, at))
+                                : std::max(ctx.textSize("Ag", headerFont(ctx)).y + scaled(s.textGap, at),
+                                           scaled(s.tabHeight, at));
+    return {length, thickness_};
+}
+
+SDL_Point TabControl::measureContent(const LayoutContext& ctx, SDL_Point available) {
+    // The strip first: the pages get the space beside it
+    const int count  = tabCount();
+    const int length = measureStrip(ctx).x;
+    const int strip  = thickness_ + px(1); // With the line between strip and page, the folder pane's border
     // The folder style's pane also has a border on the other three sides, and
-    // padding all round. A hidden strip takes no room, nor does the pane then.
-    const bool shown      = isStripShown();
+    // padding all round. A hidden strip takes no room, nor does the pane then,
+    // nor do they with the strip in a TabStrip.
+    const bool shown      = stripInside();
     const int frame       = shown && folder() ? px(1) + px(kPanePadding) : 0;
     const int across      = !shown ? 0 : folder() ? strip + px(kPanePadding) * 2 + px(1) : strip;
     const SDL_Point space = vertical() ? SDL_Point{shrink(available.x, across), shrink(available.y, frame * 2)}
@@ -241,8 +280,8 @@ SDL_Point TabControl::measureContent(const LayoutContext& ctx, SDL_Point availab
 void TabControl::layout(const SDL_Rect& rect) {
     bounds   = rect;
     laidOut_ = true;
-    if (!isStripShown()) {
-        // The page takes the whole control
+    if (!stripInside()) {
+        // The page takes the whole control (a TabStrip places its tabs itself)
         strip_   = {0, 0, 0, 0};
         pane_    = {rect.x, rect.y, std::max(rect.w, 0), std::max(rect.h, 0)};
         content_ = pane_;
@@ -282,10 +321,14 @@ void TabControl::layout(const SDL_Rect& rect) {
     content_.w = std::max(content_.w, 0);
     content_.h = std::max(content_.h, 0);
 
+    placeStrip();
+    arrangePages();
+}
+
+void TabControl::placeStrip() {
     placeTabs();
     scrollStrip(offset_); // Clamped: the strip may have grown, or its tabs shrunk
     scrollToTab(selected_);
-    arrangePages();
 }
 
 void TabControl::placeTabs() {
@@ -319,7 +362,8 @@ int TabControl::stripLength() const {
 }
 
 int TabControl::stripView() const {
-    return vertical() ? strip_.h : strip_.w;
+    const SDL_Rect strip = stripBox();
+    return vertical() ? strip.h : strip.w;
 }
 
 bool TabControl::scrollStrip(int to) {
@@ -345,13 +389,15 @@ void TabControl::scrollToTab(int index) {
 SDL_Rect TabControl::tabRect(int index) const {
     const TabItem* tab = this->tab(index);
     if (!tab || !isStripShown()) return {0, 0, 0, 0};
-    const int pos   = dragging_ && index == selected_ ? dragStart_ : tab->pos_;
-    const int start = stripStart() + pos - offset_;
-    return vertical() ? SDL_Rect{strip_.x, start, strip_.w, tab->size_} : SDL_Rect{start, strip_.y, tab->size_, strip_.h};
+    const SDL_Rect strip = stripBox();
+    if (stripWidget_ && SDL_RectEmpty(&strip)) return {0, 0, 0, 0}; // The TabStrip or the control is hidden
+    const int pos        = dragging_ && index == selected_ ? dragStart_ : tab->pos_;
+    const int start      = (vertical() ? strip.y : strip.x) + pos - offset_;
+    return vertical() ? SDL_Rect{strip.x, start, strip.w, tab->size_} : SDL_Rect{start, strip.y, tab->size_, strip.h};
 }
 
 int TabControl::tabAt(int x, int y) const {
-    if (!contains(strip_, x, y)) return -1;
+    if (!contains(stripBox(), x, y)) return -1;
     if (dragging_ && contains(tabRect(selected_), x, y)) return selected_; // Drawn on top
     for (int i = 0; i < tabCount(); ++i) {
         if (contains(tabRect(i), x, y)) return i;
@@ -375,7 +421,7 @@ SDL_Rect TabControl::closeButtonRect(int index) const {
 }
 
 int TabControl::closeButtonAt(int x, int y) const {
-    if (!contains(strip_, x, y) || dragging_) return -1;
+    if (!contains(stripBox(), x, y) || dragging_) return -1;
     const int index = usableTabAt(x, y);
     return index >= 0 && contains(closeButtonRect(index), x, y) ? index : -1;
 }
@@ -387,13 +433,14 @@ Widget* TabControl::contextTargetAt(int x, int y) {
 
 SDL_Rect TabControl::contextAnchor() const {
     const SDL_Rect selected = tabRect(selected_);
+    const SDL_Rect strip    = stripBox();
     SDL_Rect visible;
-    return SDL_GetRectIntersection(&selected, &strip_, &visible) ? visible : bounds;
+    return SDL_GetRectIntersection(&selected, &strip, &visible) ? visible : bounds;
 }
 
 // --- Renaming ---
 bool TabControl::startRename(int index) {
-    if (!allowRename || !isFocused() || !usable(index) || dragging_ || !isStripShown()) return false;
+    if (!allowRename || !stripFocused() || !usable(index) || dragging_ || !isStripShown()) return false;
     if (index == renaming_) return true;
     endRename(true);
     select(index, false);
@@ -421,7 +468,7 @@ void TabControl::endRename(bool keep) {
         return;
     }
     tab.header_ = name;
-    measureHeader(tab);
+    measureHeader(tab, metrics_);
     placeTabs();
     if (laidOut_) scrollToTab(index);
     invalidate(); // The control or a vertical strip may grow to fit the header
@@ -430,14 +477,15 @@ void TabControl::endRename(bool keep) {
 
 void TabControl::placeEditor() {
     if (renaming_ < 0) return;
-    const SDL_Rect tab = tabRect(renaming_);
-    const int inset    = px(kInset), minWidth = px(kMinRenameWidth);
-    const int h        = std::min(std::max(editor_.desiredSize().y, 1), std::max(tab.h - inset * 2, 1));
-    SDL_Rect box       = {tab.x + inset, tab.y + (tab.h - h) / 2, std::max(tab.w - inset * 2, 1), h};
+    const SDL_Rect tab   = tabRect(renaming_);
+    const SDL_Rect strip = stripBox();
+    const int inset      = px(kInset), minWidth = px(kMinRenameWidth);
+    const int h          = std::min(std::max(editor_.desiredSize().y, 1), std::max(tab.h - inset * 2, 1));
+    SDL_Rect box         = {tab.x + inset, tab.y + (tab.h - h) / 2, std::max(tab.w - inset * 2, 1), h};
     if (!vertical() && box.w < minWidth) {
         // Wider than a short tab, over its neighbours, but inside the strip where it can be
-        box.w = std::min(minWidth, std::max(strip_.w - inset * 2, 1));
-        box.x = std::max(std::min(box.x, strip_.x + strip_.w - inset - box.w), strip_.x + inset);
+        box.w = std::min(minWidth, std::max(strip.w - inset * 2, 1));
+        box.x = std::max(std::min(box.x, strip.x + strip.w - inset - box.w), strip.x + inset);
     }
     editor_.arrange(box);
 }
@@ -482,6 +530,10 @@ void TabControl::endDrag(bool keep) {
 
 // --- Input ---
 void TabControl::focusChanged(bool focused) {
+    if (!stripWidget_) stripFocusChanged(focused); // Else the strip's focus counts
+}
+
+void TabControl::stripFocusChanged(bool focused) {
     if (focused) return;
     endDrag(false); // Moving the focus away (e.g. to another window) cancels a drag
     pressed_ = -1;
@@ -490,6 +542,12 @@ void TabControl::focusChanged(bool focused) {
 
 bool TabControl::handleEvent(const SDL_Event& e) {
     bool dirty = false;
+    if (!stripWidget_ && handleStripEvent(e, dirty)) return dirty;
+    if (TabItem* page = selectedTab(); page && page->isEnabled() && page->isVisible()) dirty |= page->handleEvent(e);
+    return dirty;
+}
+
+bool TabControl::handleStripEvent(const SDL_Event& e, bool& dirty) {
     switch (e.type) {
     case SDL_EVENT_MOUSE_MOTION: {
         const int x = toPixel(e.motion.x), y = toPixel(e.motion.y);
@@ -499,6 +557,7 @@ bool TabControl::handleEvent(const SDL_Event& e) {
             if (!dragging_ && std::abs(at - pressAt_) >= px(kDragThreshold)) beginDrag();
             if (dragging_) {
                 dragTo(at);
+                dirty = true;
                 return true;
             }
         }
@@ -526,7 +585,8 @@ bool TabControl::handleEvent(const SDL_Event& e) {
                 } else {
                     renameClicks_ = 0; // A new run of clicks
                 }
-                return editor_.handleEvent(press);
+                dirty |= editor_.handleEvent(press);
+                return true;
             }
             endRename(true); // A press anywhere else keeps the new name
             dirty = true;
@@ -535,17 +595,20 @@ bool TabControl::handleEvent(const SDL_Event& e) {
         // middle-click closes a tab with a close button
         if (e.button.button == SDL_BUTTON_LEFT && closeButtonAt(x, y) >= 0) {
             closePressed_ = closeButtonAt(x, y);
+            dirty         = true;
             return true;
         }
         if (e.button.button == SDL_BUTTON_MIDDLE) {
             const int middle = usableTabAt(x, y);
             if (middle >= 0 && hasCloseButton(item(middle))) {
                 middlePressed_ = middle;
+                dirty          = true;
                 return true;
             }
         }
         const int index = e.button.button == SDL_BUTTON_LEFT ? usableTabAt(x, y) : -1;
         if (index >= 0) {
+            dirty = true;
             if (e.button.clicks >= 2 && index == selected_ && startRename(index)) {
                 renameClicks_ = e.button.clicks;
                 return true;
@@ -569,6 +632,7 @@ bool TabControl::handleEvent(const SDL_Event& e) {
             if (over) closeByUser(closing);
             hot_      = usableTabAt(x, y); // Another tab may be there now
             closeHot_ = closeButtonAt(x, y);
+            dirty     = true;
             return true;
         }
         if (isRenaming()) dirty |= editor_.handleEvent(e);
@@ -583,7 +647,7 @@ bool TabControl::handleEvent(const SDL_Event& e) {
     }
     case SDL_EVENT_MOUSE_WHEEL: {
         const int x = toPixel(e.wheel.mouse_x), y = toPixel(e.wheel.mouse_y);
-        if (!contains(strip_, x, y)) break;
+        if (!contains(stripBox(), x, y)) break;
         // Down or right scrolls towards the last tab
         const float flip = e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.0f : 1.0f;
         wheelRest_ += (e.wheel.y != 0.0f ? -e.wheel.y : e.wheel.x) * flip * px(kWheelStep);
@@ -591,20 +655,27 @@ bool TabControl::handleEvent(const SDL_Event& e) {
         wheelRest_ -= static_cast<float>(by);
         if (!scrollStrip(offset_ + by)) {
             if (by) wheelRest_ = 0; // At the end: don't save up movement past it
-            return false;
+            return true;
         }
         hot_      = usableTabAt(x, y);
         closeHot_ = closeButtonAt(x, y);
+        dirty     = true;
         return true;
     }
     default:
         break;
     }
-    if (TabItem* page = selectedTab(); page && page->isEnabled() && page->isVisible()) dirty |= page->handleEvent(e);
-    return dirty;
+    return false;
 }
 
 bool TabControl::handleKey(const SDL_KeyboardEvent& key) {
+    // With a TabStrip, the keys for the strip are the strip's; focused from a
+    // hidden page, the control still takes Ctrl+Tab and the like
+    if (stripWidget_) return handleTabKey(key);
+    return handleStripKey(key);
+}
+
+bool TabControl::handleStripKey(const SDL_KeyboardEvent& key) {
     if (dragging_) {
         if (key.down && key.key == SDLK_ESCAPE) {
             endDrag(false);
@@ -680,12 +751,12 @@ bool TabControl::handleTabKey(const SDL_KeyboardEvent& key) {
 }
 
 bool TabControl::handleTextInput(std::string_view input) {
-    return isRenaming() && editor_.handleTextInput(input);
+    return isRenaming() && !stripWidget_ && editor_.handleTextInput(input);
 }
 
 // --- Rendering ---
 void TabControl::render(RenderContext& ctx) {
-    if (!isStripShown()) {
+    if (!stripInside()) {
         if (TabItem* page = selectedTab(); page && page->isVisible()) page->render(ctx);
         return;
     }
@@ -704,9 +775,14 @@ void TabControl::render(RenderContext& ctx) {
         case Placement::Right:  fillRect(renderer, {strip_.x - line, bounds.y, line, bounds.h}); break;
         }
     }
+    renderStrip(ctx);
+}
 
-    // The folder style's selected tab is drawn last, over the pane's border, joining it
-    ClipScope clip(renderer, folder() ? growAcross(strip_, 0, line) : strip_);
+void TabControl::renderStrip(RenderContext& ctx) {
+    // The folder style's selected tab is drawn last, over the pane's border,
+    // joining it; in a TabStrip there is no pane
+    const SDL_Rect strip = stripBox();
+    ClipScope clip(ctx.renderer, folder() && !stripWidget_ ? growAcross(strip, 0, px(1)) : strip);
     if (clip.empty()) return;
     const bool onTop = dragging_ || folder();
     for (int i = 0; i < tabCount(); ++i) {
@@ -743,7 +819,7 @@ void TabControl::renderTab(RenderContext& ctx, int index) {
     const int inset        = px(kInset);
     const SDL_Rect shade   = {slot.x + inset, slot.y + inset, slot.w - inset * 2, slot.h - inset * 2};
     const bool selected    = index == selected_;
-    const bool enabled     = tab.isEnabled(); // Also false while the whole control is disabled
+    const bool enabled     = tabEnabled(tab);
     const int radius       = px(theme.cornerRadius);
 
     // Like the items of a combo box list: the selected tab is shaded and marked
@@ -768,7 +844,7 @@ void TabControl::renderTab(RenderContext& ctx, int index) {
         }
         fillRoundedRect(renderer, bar, px(1), enabled ? theme.accentNormal : theme.accentDisabled);
     }
-    if (selected && isFocused() && ctx.focusVisible && !isRenaming()) {
+    if (selected && stripFocused() && ctx.focusVisible && !isRenaming()) {
         strokeRoundedRect(renderer, shade, radius, theme.focusRing, px(1));
     }
 
@@ -814,7 +890,7 @@ void TabControl::renderFolderTab(RenderContext& ctx, int index) {
     SDL_Renderer* renderer = ctx.renderer;
     TabItem& tab           = item(index);
     const bool selected    = index == selected_;
-    const bool enabled     = tab.isEnabled(); // Also false while the whole control is disabled
+    const bool enabled     = tabEnabled(tab);
     const int radius       = px(theme.cornerRadius), line = px(1);
 
     // Like Qt's Fusion tabs: the selected tab has the pane's color and stands out,
@@ -835,7 +911,7 @@ void TabControl::renderFolderTab(RenderContext& ctx, int index) {
                                       theme.dialogBorder, line);
         }
     }
-    if (selected && isFocused() && ctx.focusVisible && !isRenaming()) {
+    if (selected && stripFocused() && ctx.focusVisible && !isRenaming()) {
         const int inset = px(kFolderFocusInset);
         strokeRoundedRect(renderer, {face.x + inset, face.y + inset, face.w - inset * 2, face.h - inset * 2},
                           std::max(radius - line, 0), theme.focusRing, line);
@@ -845,6 +921,93 @@ void TabControl::renderFolderTab(RenderContext& ctx, int index) {
     const SDL_Color color = enabled ? theme.textPrimary : theme.textDisabled;
     renderHeader(ctx, index, face, color);
     renderCloseButton(ctx, index, color);
+}
+
+bool TabControl::tabEnabled(const TabItem& tab) const {
+    return tab.isEnabled() && (!stripWidget_ || stripWidget_->isEnabled());
+}
+
+// --- TabStrip ---
+TabStrip::~TabStrip() {
+    if (!control_) return;
+    // A drag or rename in progress ends without callbacks: the strip is going
+    TabControl& control   = *std::exchange(control_, nullptr);
+    control.endDrag(false);
+    control.endRename(false);
+    control.pressed_      = control.hot_ = control.closeHot_ = -1;
+    control.closePressed_ = control.middlePressed_ = -1;
+    control.stripWidget_  = nullptr;
+}
+
+void TabStrip::setTabControl(TabControl* control) {
+    if (control == control_) return;
+    if (control_) control_->attachStrip(nullptr); // Its tabs go back into it
+    if (control) control->attachStrip(this);      // Unbinds the strip it had
+    control_ = control;
+    invalidate();
+}
+
+bool TabStrip::takesFocusAt(int x, int y) const {
+    return control_ && control_->usable(control_->tabAt(x, y)) && control_->closeButtonAt(x, y) < 0;
+}
+
+Widget* TabStrip::contextTargetAt(int x, int y) {
+    TabItem* item = control_ ? control_->tab(control_->tabAt(x, y)) : nullptr;
+    return item ? static_cast<Widget*>(item) : this;
+}
+
+SDL_Rect TabStrip::contextAnchor() const {
+    if (!control_) return bounds;
+    const SDL_Rect selected = control_->tabRect(control_->selectedIndex());
+    const SDL_Rect strip    = control_->stripBox();
+    SDL_Rect visible;
+    return SDL_GetRectIntersection(&selected, &strip, &visible) ? visible : bounds;
+}
+
+bool TabStrip::handleEvent(const SDL_Event& e) {
+    if (!control_ || !control_->isEnabled()) return false;
+    bool dirty = false;
+    control_->handleStripEvent(e, dirty);
+    return dirty;
+}
+
+bool TabStrip::handleKey(const SDL_KeyboardEvent& key) {
+    return control_ && control_->handleStripKey(key);
+}
+
+bool TabStrip::handleTextInput(std::string_view input) {
+    return control_ && control_->isRenaming() && control_->editor_.handleTextInput(input);
+}
+
+SDL_Rect TabStrip::textInputArea() const {
+    return control_ && control_->isRenaming() ? control_->editor_.bounds : bounds;
+}
+
+Uint64 TabStrip::nextTick() const {
+    return control_ && control_->isRenaming() ? control_->editor_.nextTick() : 0;
+}
+
+bool TabStrip::tick(Uint64 now) {
+    return control_ && control_->isRenaming() && control_->editor_.tick(now);
+}
+
+SDL_Point TabStrip::measureContent(const LayoutContext& ctx, SDL_Point) {
+    if (!control_ || !control_->isStripShown()) return {0, 0};
+    const SDL_Point strip = control_->measureStrip(ctx); // {length, thickness}
+    return control_->vertical() ? SDL_Point{strip.y, strip.x} : strip;
+}
+
+void TabStrip::layout(const SDL_Rect& rect) {
+    bounds = rect;
+    if (control_) control_->placeStrip();
+}
+
+void TabStrip::render(RenderContext& ctx) {
+    if (control_ && control_->isStripShown()) control_->renderStrip(ctx);
+}
+
+void TabStrip::focusChanged(bool focused) {
+    if (control_) control_->stripFocusChanged(focused);
 }
 
 } // namespace velo
