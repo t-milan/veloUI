@@ -3,6 +3,7 @@ add_library(velo STATIC
     src/ComboBox.cpp
     src/Document.cpp
     src/Grid.cpp
+    src/GridSplitter.cpp
     src/Icon.cpp
     src/IconButton.cpp
     src/Image.cpp

@@ -35,6 +35,8 @@ std::optional<std::vector<GridLength>> parseGridLengths(std::string_view spec);
 // Children pick their cell with Widget::cell (row, column, spans) and are
 // arranged in it according to their alignment. Out-of-range cells are clamped
 // to the last row/column. Without rows/columns the grid has a single "*" track.
+// A row or column that holds widgets, all of them hidden (Widget::setVisible),
+// collapses whatever its size: it takes no space, nor the spacing next to it.
 class Grid : public Widget {
 public:
     const std::vector<GridLength>& rows() const { return rows_; }
@@ -69,6 +71,8 @@ private:
     std::vector<int> naturalColumns_;
     std::vector<int> rowSizes_;    // Final track sizes (arrange pass)
     std::vector<int> columnSizes_;
+    std::vector<bool> collapsedRows_; // Tracks whose widgets are all hidden (measure pass)
+    std::vector<bool> collapsedColumns_;
 };
 
 } // namespace velo

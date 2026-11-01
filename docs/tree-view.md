@@ -19,6 +19,7 @@
 ```cpp
 auto* tree = window.getById<velo::TreeView>("tree");
 tree->onSelectionChanged = [&] { std::cout << tree->selectedItem()->text() << "\n"; };
+tree->onItemClicked      = [&](velo::TreeViewItem& item) { show(item); };     // Every press on a row
 tree->onItemInvoked      = [&](velo::TreeViewItem& item) { open(item); };     // Enter, double-click
 tree->onExpandedChanged  = [&](velo::TreeViewItem& item) { remember(item); }; // By the user
 tree->onExpanding        = [&](velo::TreeViewItem& item) {                    // Before the user expands it
@@ -56,12 +57,14 @@ Moving the selection with the keyboard, `setSelectedItem()` and
 selected row; when expanding items has to make room first, the scrolling
 waits for the next layout, so the new rows are in place. Tabbing into a tree
 view scrolls to its selected row, not to its top. With `hscroll="auto"` on the
-scroll viewer, rows wider than the view scroll sideways too; otherwise long
-texts are cut off at the tree view's right edge.
+scroll viewer, rows wider than the view scroll sideways too; otherwise a text
+too long for its row is cut short with an ellipsis ("…"), as in a narrow side
+pane. To show the whole text, give the item a tooltip with it.
 
 ## Mouse and keys
 
-- **Mouse**: pressing a row selects it and focuses the tree view. Pressing a
+- **Mouse**: pressing a row selects it, focuses the tree view and calls
+  `onItemClicked`, also when the row was selected already. Pressing a
   chevron expands or collapses its item without selecting it. Double-clicking
   a row expands or collapses it and calls `onItemInvoked`. A right-click
   doesn't select: it opens the context menu of the item under it.
@@ -89,6 +92,21 @@ selects the collapsed item, as in Windows.
 user's changes, not after changes from code (`setSelectedItem()`,
 `setExpanded()`, `removeItem()`...). A collapse by the user that moves the
 selection calls `onExpandedChanged` and then `onSelectionChanged`.
+
+`onSelectionChanged` runs for every arrow key, so it suits a preview that
+follows the keys. To act only on a deliberate choice, such as jumping to a
+bookmark in a document outline, use `onItemClicked`, which runs for each
+left press on a row (after `onSelectionChanged`, if the press selected it),
+together with `onItemInvoked` for Enter:
+
+```cpp
+tree->onItemClicked = [&](velo::TreeViewItem& item) { goTo(item); };
+tree->onItemInvoked = [&](velo::TreeViewItem& item) { goTo(item); };
+```
+
+A double-click calls `onItemClicked` for both presses, then toggles the item
+and calls `onItemInvoked`; if `onItemClicked` selects another item or removes
+this one, the double-click does nothing more.
 
 `onExpanding` runs before the user expands an item, so a tree can fill
 itself as it is opened, such as a folder's contents. Give such an item
@@ -121,6 +139,16 @@ Removing an item lets the window go of it as `Widget::removeChild()` does
 item at its level is selected, or else the one before, or else its parent.
 An item that was taken out can be added again, to this tree view or another.
 
+An item's text can be **bold** (`bold="true"`, `setBold(true)`, in the
+BodyStrong text style's font), *italic* (`italic="true"`, `setItalic(true)`)
+or both, and have a **color** of its own (`color="#C42B1C"`,
+`setTextColor()`; `std::nullopt` goes back to the theme's), as PDF bookmarks
+can. A fixed color stays the same in every theme, so pick one that reads on
+both light and dark backgrounds. A disabled item is greyed out regardless.
+Italics come from the font family's italic files where VeloUI knows them
+(Segoe UI's, also with Segoe UI Variable, which has none), and otherwise
+from SDL_ttf slanting the regular glyphs.
+
 Icons are drawn in their own colors, at reduced opacity while disabled. With
 `monochromeicons="true"` (`setMonochromeIcons(true)`) the tree view draws
 every icon's shape in the text color instead, so monochrome icons follow the
@@ -132,7 +160,7 @@ theme. Icons load like an `IconButton`'s; see
 | Element        | Attributes (default)                                       |
 | -------------- | ---------------------------------------------------------- |
 | `TreeView`     | `monochromeicons` (`false`), and the common attributes; contains `TreeViewItem`s |
-| `TreeViewItem` | `text`, `icon` (none), `expanded` (`false`), `selected` (`false`), `hasunrealizedchildren` (`false`), `id`, `enabled` (`true`), `tooltip`; contains `TreeViewItem`s and a `ContextMenu` |
+| `TreeViewItem` | `text`, `icon` (none), `expanded` (`false`), `selected` (`false`), `hasunrealizedchildren` (`false`), `bold` (`false`), `italic` (`false`), `color` (the theme's text color, or `#RRGGBB`), `id`, `enabled` (`true`), `tooltip`; contains `TreeViewItem`s and a `ContextMenu` |
 
 A `TreeViewItem` takes only the attributes in the table: sizes, margins and
 alignment are the tree view's. At most one item of a tree view can be
@@ -145,4 +173,5 @@ alignment are the tree view's. At most one item of a tree view can be
 - One selected item at a time; no multiple selection or check boxes.
 - Items can't be renamed in place, or dragged to reorder them.
 - No lines connecting the items, and no other row heights.
+- Items can't be hidden (`setVisible()`); remove them instead.
 - The tree view doesn't scroll by itself: put it in a `ScrollViewer`.

@@ -19,6 +19,7 @@ one `Menu` (see [Menus](menus.md)), before or after the content.
 | `Window`     | `title` ("VeloUI Application"), `width` (420), `height` (250), `bg` (the theme's `windowBg`), `chrome` (`custom`), `resizable` (`true`), `icon` (built-in), `renderer` (`software`) |
 | `StackPanel` | `orientation` (`vertical` or `horizontal`), `padding` (24), `spacing` (14) |
 | `Grid`       | `rows` (`*`), `columns` (`*`), `padding` (0), `spacing` (0), `rowspacing`, `columnspacing` (both default to `spacing`) |
+| `GridSplitter` | `resizedirection` (`columns` or `rows`), `minsize` (0), `maxsize` (0: no limit). Goes in a `Grid` column (row) of its own; 5 px across. See [Grid splitters](layout.md#grid-splitters). |
 | `ScrollViewer` | `vscroll` (`auto`), `hscroll` (`disabled`): `auto`, `visible`, `hidden` or `disabled`; contains the content |
 | `Label`      | `text`, `color` (`primary`, `secondary` or `#RRGGBB`), `style` (`body`; also `caption`, `bodystrong`, `subtitle` or `title`, see [Text styles](text-styles.md)), `wrap` (`false`: `true` wraps the text to the width it gets, see [Wrapping](layout.md#wrapping)). Sizes to its text, at least 26 px tall. |
 | `Button`     | `text`, `width` (150), `height` (38), `default` (`false`), `cancel` (`false`) |
@@ -30,9 +31,9 @@ one `Menu` (see [Menus](menus.md)), before or after the content.
 | `IconButton` | `icon` (a PNG, BMP or SVG file; none), `iconsize` (16), `monochrome` (`false`), `checkable` (`false`), `checked` (`false`), `group` (none). The icon plus 4 px on every side; left-aligned and vertically centered by default. See [Icon buttons](toolbars.md#icon-buttons). |
 | `Slider`     | `orientation` (`horizontal` or `vertical`), `minimum` (0), `maximum` (100), `value` (the minimum), `step` (1; 0: any value), `pagestep` (10), `tickfrequency` (0: none), `ticks` (values such as `25,50`). Wants 120 px along and 32 px across. See [Sliders](toolbars.md#sliders). |
 | `TabControl` | `placement` (`top`, `bottom`, `left` or `right`), `tabstyle` (`folder` or `selector`), `compact` (`false`), `strip` (`always`, `multiple` or `never`), `selectedindex` (0), `allowreorder` (`false`), `allowrename` (`false`), `closebuttons` (`false`); contains `TabItem`s |
-| `TabItem`    | `header`, `closable` (`true`); contains the page's content    |
+| `TabItem`    | `header`, `closable` (`true`); contains the page's content. Can't take `visible`. |
 | `TreeView`   | `monochromeicons` (`false`); contains `TreeViewItem`s. As tall as its shown rows: put it in a `ScrollViewer`. See [Tree views](tree-view.md). |
-| `TreeViewItem` | `text`, `icon` (none), `expanded` (`false`), `selected` (`false`), `hasunrealizedchildren` (`false`), and only `id`, `enabled` and `tooltip` of the common attributes; contains `TreeViewItem`s |
+| `TreeViewItem` | `text`, `icon` (none), `expanded` (`false`), `selected` (`false`), `hasunrealizedchildren` (`false`), `bold` (`false`), `italic` (`false`), `color` (the theme's: `#RRGGBB` fixes one), and only `id`, `enabled` and `tooltip` of the common attributes; contains `TreeViewItem`s |
 | `Menu`       | Menu bar; contains top-level `MenuItem`s                      |
 | `MenuItem`   | `header`, `shortcut`, `enabled` (`true`), `checkable` (`false`), `checked` (`false`) |
 | `Separator`  | Line between items of a dropdown or context menu              |
@@ -53,6 +54,7 @@ Every widget element (all but `Window`, `Menu`, `MenuItem`, `Separator`,
 | `rowspan`, `columnspan` | Number of grid rows/columns to cover (default 1)    |
 | `tabstop`            | `false` leaves a focusable widget out of the Tab order |
 | `enabled`            | `false` disables the widget and everything inside it (see [Disabled widgets](disabled-widgets.md)) |
+| `visible`            | `false` hides the widget and everything inside it: no space, no drawing, no input (see [Hidden widgets](hidden-widgets.md)) |
 | `tooltip`            | Text shown when the pointer rests on the widget (see [Tooltips](tooltips.md)) |
 
 `width` and `height` are the content size: with custom chrome the window is

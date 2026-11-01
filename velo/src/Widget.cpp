@@ -225,11 +225,41 @@ TTF_Font* styleFont(const StyleFonts& styleFonts, TextStyle style, TTF_Font* bod
     return font ? font : body;
 }
 
+TTF_Font* italicFont(const StyleFonts& italicFonts, TextStyle style, TTF_Font* upright) {
+    TTF_Font* font = italicFonts ? italicFonts(style) : nullptr;
+    return font ? font : upright;
+}
+
 } // namespace
 
 TTF_Font* RenderContext::fontFor(TextStyle style) const { return styleFont(styleFonts, style, font); }
 
 TTF_Font* LayoutContext::fontFor(TextStyle style) const { return styleFont(styleFonts, style, font); }
+
+TTF_Font* RenderContext::fontFor(TextStyle style, bool italic) const {
+    return italic ? italicFont(italicFonts, style, fontFor(style)) : fontFor(style);
+}
+
+TTF_Font* LayoutContext::fontFor(TextStyle style, bool italic) const {
+    return italic ? italicFont(italicFonts, style, fontFor(style)) : fontFor(style);
+}
+
+std::string ellipsize(TTF_Font* font, const std::string& text, int maxWidth) {
+    static const std::string kEllipsis = "\xE2\x80\xA6"; // U+2026
+    int width = 0;
+    if (!font || text.empty() || (TTF_GetStringSize(font, text.c_str(), text.size(), &width, nullptr) && width <= maxWidth)) {
+        return text;
+    }
+    int ellipsisWidth = 0;
+    TTF_GetStringSize(font, kEllipsis.c_str(), kEllipsis.size(), &ellipsisWidth, nullptr);
+    size_t length = 0;
+    if (maxWidth > ellipsisWidth) TTF_MeasureString(font, text.c_str(), text.size(), maxWidth - ellipsisWidth, nullptr, &length);
+    while (length > 0 && (text[length - 1] == ' ' ||
+                          (length < text.size() && (static_cast<unsigned char>(text[length]) & 0xC0) == 0x80))) {
+        --length; // Not after a space, nor inside a character
+    }
+    return text.substr(0, length) + kEllipsis;
+}
 
 SDL_Point LayoutContext::textSize(const std::string& text, TTF_Font* withFont) const {
     if (measureText) return measureText(text);
@@ -395,27 +425,29 @@ VELO_NOINLINE void WrappedText::wrap(const LayoutContext& ctx, const std::string
 bool Widget::handleEvent(const SDL_Event& e) {
     bool dirty = false;
     for (auto& child : children) {
-        if (child->enabled_) dirty |= child->handleEvent(e); // Disabled ones take no input
+        if (child->enabled_ && child->visible_) dirty |= child->handleEvent(e); // Disabled and hidden ones take no input
     }
     return dirty;
 }
 
+void Widget::letGo() {
+    // It gets no mouse input from now on: release the button far away, then
+    // move the pointer away, so nothing inside stays pressed, dragged or hovered
+    constexpr float kFarAway = -1.0e9f;
+    SDL_Event release{};
+    release.type          = SDL_EVENT_MOUSE_BUTTON_UP;
+    release.button.button = SDL_BUTTON_LEFT;
+    release.button.x = release.button.y = kFarAway;
+    handleEvent(release);
+    SDL_Event away{};
+    away.type     = SDL_EVENT_MOUSE_MOTION;
+    away.motion.x = away.motion.y = kFarAway;
+    handleEvent(away);
+}
+
 void Widget::setEnabled(bool enabled) {
     if (enabled == enabled_) return;
-    if (!enabled) {
-        // It gets no mouse input from now on: release the button far away, then
-        // move the pointer away, so nothing inside stays pressed, dragged or hovered
-        constexpr float kFarAway = -1.0e9f;
-        SDL_Event release{};
-        release.type          = SDL_EVENT_MOUSE_BUTTON_UP;
-        release.button.button = SDL_BUTTON_LEFT;
-        release.button.x = release.button.y = kFarAway;
-        handleEvent(release);
-        SDL_Event away{};
-        away.type     = SDL_EVENT_MOUSE_MOTION;
-        away.motion.x = away.motion.y = kFarAway;
-        handleEvent(away);
-    }
+    if (!enabled && visible_) letGo();
     enabled_ = enabled;
     invalidate(false);
 }
@@ -427,8 +459,26 @@ bool Widget::isEnabled() const {
     return true;
 }
 
+void Widget::setVisible(bool visible) {
+    if (visible == visible_) return;
+    if (!visible && enabled_) letGo();
+    visible_ = visible;
+    invalidate();
+}
+
+bool Widget::isVisible() const {
+    for (const Widget* widget = this; widget; widget = widget->parent_) {
+        if (!widget->visible_) return false;
+    }
+    return true;
+}
+
 SDL_Point Widget::measure(const LayoutContext& ctx, SDL_Point available) {
-    scale_            = ctx.scale;
+    scale_ = ctx.scale;
+    if (!visible_) {
+        desired_ = {0, 0}; // Its content isn't measured: nothing of it shows
+        return desired_;
+    }
     const int marginX = px(margin_.left) + px(margin_.right);
     const int marginY = px(margin_.top) + px(margin_.bottom);
 
@@ -469,9 +519,19 @@ std::pair<int, int> alignAxis(Align align, int explicitSize, int desired, int st
     }
 }
 
+// No bounds for widget and everything inside it, so nothing of it takes clicks or focus
+void clearBounds(Widget& widget) {
+    widget.bounds = {0, 0, 0, 0};
+    for (const auto& child : widget.getChildren()) clearBounds(*child);
+}
+
 } // namespace
 
 void Widget::arrange(const SDL_Rect& slot) {
+    if (!visible_) {
+        clearBounds(*this);
+        return;
+    }
     const int left = px(margin_.left), top = px(margin_.top);
     const int marginX = left + px(margin_.right), marginY = top + px(margin_.bottom);
     auto [x, w] = alignAxis(hAlign_, width_, desired_.x - marginX, slot.x + left, slot.w - marginX);
@@ -498,6 +558,7 @@ void Widget::render(RenderContext& ctx) {
     SDL_Rect clip;
     const bool clipped = SDL_RenderClipEnabled(ctx.renderer) && SDL_GetRenderClipRect(ctx.renderer, &clip);
     for (auto& child : children) {
+        if (!child->visible_) continue;
         if (clipped) {
             const SDL_Rect& b    = child->bounds;
             const SDL_Rect area = {b.x - overdraw, b.y - overdraw, b.w + overdraw * 2, b.h + overdraw * 2};

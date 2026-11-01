@@ -2,6 +2,7 @@
 
 #include "velo/ComboBox.h"
 #include "velo/Grid.h"
+#include "velo/GridSplitter.h"
 #include "velo/IconButton.h"
 #include "velo/Image.h"
 #include "velo/ScrollViewer.h"
@@ -249,7 +250,7 @@ std::shared_ptr<Image> iconAt(const MarkupNode& node, const std::string& path) {
 // Attributes every widget element supports: see registerId() and applyCommonAttributes()
 constexpr std::string_view kCommonAttributes[] = {
     "id", "width", "height", "minwidth", "minheight", "margin", "halign",
-    "valign", "row", "column", "rowspan", "columnspan", "tabstop", "enabled", "tooltip",
+    "valign", "row", "column", "rowspan", "columnspan", "tabstop", "enabled", "visible", "tooltip",
 };
 
 // Throws for an attribute of node that is neither in allowed nor, for a
@@ -298,10 +299,12 @@ void registerId(Widget& widget, const MarkupNode& node, UIDocument& doc) {
     }
 }
 
-// Attributes every element supports: size, margin, alignment, grid cell, tab stop, enabled and tooltip
+// Attributes every element supports: size, margin, alignment, grid cell, tab
+// stop, enabled, visible and tooltip
 void applyCommonAttributes(Widget& widget, const MarkupNode& node) {
     const Attributes attrs(node);
     widget.setEnabled(attrs.flag("enabled", widget.isEnabled()));
+    widget.setVisible(attrs.flag("visible", widget.isVisible()));
     widget.tabStop = attrs.flag("tabstop", widget.tabStop);
     widget.setToolTip(attrs.text("tooltip", widget.toolTip()));
     widget.setWidth(attrs.size("width", widget.width()));
@@ -379,6 +382,21 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
         grid->setRowSpacing(attrs.number("rowspacing", spacing, 0));
         grid->setColumnSpacing(attrs.number("columnspacing", spacing, 0));
         widget = std::move(grid);
+    } else if (node.tag == "GridSplitter") {
+        checkAttributes(node, {"resizedirection", "minsize", "maxsize"});
+        checkNoContent(node);
+        using Direction = GridSplitter::ResizeDirection;
+        auto splitter   = std::make_unique<GridSplitter>();
+        splitter->setResizeDirection(attrs.keyword("resizedirection", Direction::Columns,
+                                                   {{"columns", Direction::Columns}, {"rows", Direction::Rows}},
+                                                   "'columns' or 'rows'"));
+        const int minSize = attrs.number("minsize", 0, 0);
+        splitter->setMinSize(minSize);
+        splitter->setMaxSize(attrs.number("maxsize", 0, 0));
+        if (splitter->maxSize() > 0 && splitter->maxSize() < minSize) {
+            attrs.invalid("maxsize", attrs.text("maxsize"), "0 (no limit) or at least minsize (" + std::to_string(minSize) + ")");
+        }
+        widget = std::move(splitter);
     } else if (node.tag == "ScrollViewer") {
         checkAttributes(node, {"vscroll", "hscroll"});
         auto viewer = std::make_unique<ScrollViewer>();
@@ -565,6 +583,7 @@ void UIFactory::addContent(Widget& widget, const MarkupNode& node, UIDocument& d
 
 std::unique_ptr<Widget> UIFactory::buildTabItem(const MarkupNode& node, UIDocument& doc) {
     checkAttributes(node, {"header", "closable"});
+    if (node.attributes.count("visible")) fail(node, "<TabItem> can't be hidden: remove the tab instead");
     const Attributes attrs(node);
     auto tab = std::make_unique<TabItem>(attrs.text("header"));
     tab->setClosable(attrs.flag("closable", true));
@@ -578,12 +597,16 @@ std::unique_ptr<Widget> UIFactory::buildTabItem(const MarkupNode& node, UIDocume
 std::unique_ptr<TreeViewItem> UIFactory::buildTreeItem(const MarkupNode& node, UIDocument& doc,
                                                        TreeViewItem*& selected) {
     // Only the common attributes that make sense for a row
-    checkAttributes(node, {"id", "enabled", "tooltip", "text", "icon", "expanded", "selected", "hasunrealizedchildren"},
+    checkAttributes(node, {"id", "enabled", "tooltip", "text", "icon", "expanded", "selected", "hasunrealizedchildren",
+                           "bold", "italic", "color"},
                     false);
     const Attributes attrs(node);
     auto item = std::make_unique<TreeViewItem>(attrs.text("text"));
     item->setEnabled(attrs.flag("enabled", true));
     item->setToolTip(attrs.text("tooltip"));
+    item->setBold(attrs.flag("bold", false));
+    item->setItalic(attrs.flag("italic", false));
+    item->setTextColor(attrs.color("color"));
     const std::string icon = attrs.text("icon");
     if (!icon.empty()) item->setIcon(iconAt(node, icon));
     item->setExpanded(attrs.flag("expanded", false));

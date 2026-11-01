@@ -31,7 +31,7 @@ SDL_Event pointerOutside(SDL_WindowID windowID) {
 
 bool isTabStop(const Widget& widget) {
     return widget.acceptsFocus() && widget.tabStop && widget.inTabOrder() && widget.bounds.w > 0 &&
-           widget.bounds.h > 0 && widget.isEnabled();
+           widget.bounds.h > 0 && widget.isEnabled() && widget.isVisible();
 }
 
 // Tab stops in markup order, plus the focused widget even if it isn't one, so
@@ -41,9 +41,9 @@ void collectTabStops(Widget& widget, const Widget* focus, std::vector<Widget*>& 
     for (const auto& child : widget.getChildren()) collectTabStops(*child, focus, stops);
 }
 
-// The innermost widget at x, y that accepts focus; none inside a disabled one
+// The innermost widget at x, y that accepts focus; none inside a disabled or hidden one
 Widget* focusableAt(Widget& widget, int x, int y) {
-    if (!contains(widget.bounds, x, y) || !widget.isEnabled()) return nullptr; // Children stay inside
+    if (!contains(widget.bounds, x, y) || !widget.isEnabled() || !widget.isVisible()) return nullptr; // Children stay inside
     if (contains(widget.childClip(), x, y)) {          // Not scrolled out of view
         const auto& children = widget.getChildren();
         for (auto it = children.rbegin(); it != children.rend(); ++it) { // Later children are drawn on top
@@ -65,9 +65,9 @@ Widget* hiddenBy(Widget& widget) {
 }
 
 // The innermost widget at x, y, inside the clips of the widgets around it;
-// null if x, y is outside widget. Hidden tab pages have no size.
+// null if x, y is outside widget. Hidden tab pages and widgets have no size.
 Widget* widgetAt(Widget& widget, int x, int y) {
-    if (!contains(widget.bounds, x, y)) return nullptr; // Children stay inside
+    if (!contains(widget.bounds, x, y) || !widget.isVisible()) return nullptr; // Children stay inside
     const auto& children = widget.getChildren();
     if (!children.empty() && contains(widget.childClip(), x, y)) {
         for (auto it = children.rbegin(); it != children.rend(); ++it) { // Later children are drawn on top
@@ -79,9 +79,9 @@ Widget* widgetAt(Widget& widget, int x, int y) {
 
 Uint32 buttonMask(Uint8 button) { return button >= 1 && button <= 32 ? SDL_BUTTON_MASK(button) : 0; }
 
-// The first enabled scroll viewer in markup order
+// The first enabled, shown scroll viewer in markup order
 ScrollViewer* firstScrollViewer(Widget& widget) {
-    if (!widget.isEnabled()) return nullptr;
+    if (!widget.isEnabled() || !widget.isVisible()) return nullptr;
     if (auto* viewer = dynamic_cast<ScrollViewer*>(&widget)) return viewer;
     for (const auto& child : widget.getChildren()) {
         if (ScrollViewer* found = firstScrollViewer(*child)) return found;
@@ -89,9 +89,9 @@ ScrollViewer* firstScrollViewer(Widget& widget) {
     return nullptr;
 }
 
-// The first enabled button marked as cancel button (or else default button), in markup order
+// The first enabled, shown button marked as cancel button (or else default button), in markup order
 Button* findButton(Widget& widget, bool cancel) {
-    if (!widget.isEnabled()) return nullptr;
+    if (!widget.isEnabled() || !widget.isVisible()) return nullptr;
     if (auto* button = dynamic_cast<Button*>(&widget)) {
         if (cancel ? button->isCancel() : button->isDefault()) return button;
     }
@@ -283,6 +283,8 @@ void Window::useScale(float scale) {
     Application* app       = &app_;
     layoutCtx_.styleFonts  = [app, scale](TextStyle style) { return app->styleFont(style, scale); };
     ctx_.styleFonts        = layoutCtx_.styleFonts;
+    layoutCtx_.italicFonts = [app, scale](TextStyle style) { return app->italicFont(style, scale); };
+    ctx_.italicFonts       = layoutCtx_.italicFonts;
 }
 
 bool Window::updateScale(bool resizeWindow) {
@@ -416,6 +418,7 @@ void Window::handleEvent(const SDL_Event& event) {
     } else if (!hasDialog()) { // Modal: while a dialog is open, input belongs to it
         checkMenu();        // Code may have disabled the open menu since the last repaint
         checkContextMenu(); // Or the widget with the open context menu
+        checkToolTip();     // Or hidden the widget with the tooltip
         checkFocus();       // Or the focused widget
         dispatch(event);
         checkFocus(); // The input may have switched tabs or disabled the focused widget
@@ -592,7 +595,7 @@ void Window::dispatch(const SDL_Event& input) {
         }
     }
     if (titleBar_) dirty_ |= titleBar_->handleEvent(event);
-    if (doc_.root && doc_.root->isEnabled()) dirty_ |= doc_.root->handleEvent(event);
+    if (doc_.root && doc_.root->isEnabled() && doc_.root->isVisible()) dirty_ |= doc_.root->handleEvent(event);
 
     // Context menus open on release, like native ones
     if (rightButton && event.type == SDL_EVENT_MOUSE_BUTTON_UP && std::exchange(rightPress_, false)) {
@@ -735,7 +738,7 @@ void Window::reveal(Widget& widget) {
 }
 
 void Window::refreshHover() {
-    if (!doc_.root || !doc_.root->isEnabled() || SDL_GetMouseFocus() != window_) return;
+    if (!doc_.root || !doc_.root->isEnabled() || !doc_.root->isVisible() || SDL_GetMouseFocus() != window_) return;
     SDL_Event motion = pointerOutside(SDL_GetWindowID(window_));
     SDL_GetMouseState(&motion.motion.x, &motion.motion.y);
     pointerInput(motion); // Another widget's tooltip may apply now
@@ -757,7 +760,7 @@ bool Window::setFocus(Widget* widget) {
 }
 
 bool Window::focusOn(Widget* widget) {
-    if (widget && (!widget->acceptsFocus() || !widget->isEnabled())) return false;
+    if (widget && (!widget->acceptsFocus() || !widget->isEnabled() || !widget->isVisible())) return false;
     if (widget == focus_) return true;
     if (focus_) focus_->setFocused(false);
     focus_ = widget;
@@ -776,7 +779,7 @@ void Window::checkFocus() {
         while (hiding && !hiding->acceptsFocus()) hiding = hiding->parent(); // A tab control does
         if (!focusOn(hiding)) focusOn(nullptr);
     }
-    if (focus_ && !focus_->isEnabled()) {
+    if (focus_ && (!focus_->isEnabled() || !focus_->isVisible())) {
         if (layoutDirty_) layoutWindow(laidOutSize_.x, laidOutSize_.y); // Empty widgets are no tab stops
         focusOn(nextTabStop(false)); // Null if there is none
     }
@@ -789,8 +792,8 @@ void Window::checkMenu() {
 void Window::checkContextMenu() {
     ContextMenu* menu = openContextMenu();
     if (!menu) return;
-    if (hiddenBy(*contextOwner_)) { // On a tab page that was switched away from
-        menu->close();
+    if (hiddenBy(*contextOwner_) || !contextOwner_->isVisible() || (menu->target() && !menu->target()->isVisible())) {
+        menu->close(); // On a tab page that was switched away from, or hidden
         dirty_ = true;
     } else if (menu->closeDisabled()) {
         dirty_ = true;
@@ -1013,7 +1016,15 @@ void Window::hideToolTip(bool block) {
     dirty_ = true;
 }
 
+void Window::checkToolTip() {
+    if (!tipWidget_ || tipWidget_->isVisible()) return;
+    hideToolTip(false); // Hidden since: looked up again where the pointer is
+    tipWidget_ = nullptr;
+    tipMoved_  = true;
+}
+
 void Window::updateToolTip(Uint64 now) {
+    checkToolTip();
     if (!tipWidget_ && !tipMoved_) {
         tipBlock_ = false; // Nothing to block
         return;
@@ -1298,7 +1309,8 @@ void Window::paint() {
     if (layoutDirty_) layoutWindow(laidOutSize_.x, laidOutSize_.y);
     checkMenu();        // Code may have disabled the open menu
     checkContextMenu(); // Or the widget with the open context menu
-    checkFocus();       // Or switched tabs or disabled the focused widget
+    checkToolTip();     // Or hidden the widget with the tooltip
+    checkFocus();       // Or switched tabs, disabled or hid the focused widget
     if (layoutDirty_) layoutWindow(laidOutSize_.x, laidOutSize_.y); // Moving the focus ended a tab rename
     updateTextInput();  // The text box may have moved (e.g. scrolled), or the focus started or stopped wanting text
     renderFrame();
@@ -1310,7 +1322,7 @@ void Window::renderFrame() {
     SDL_SetRenderDrawColor(renderer_, bg.r, bg.g, bg.b, 255);
     SDL_RenderClear(renderer_);
     ctx_.focusVisible = focusVisible_;
-    if (doc_.root) {
+    if (doc_.root && doc_.root->isVisible()) {
         doc_.root->render(ctx_);
     }
     if (titleBar_) {

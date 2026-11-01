@@ -95,6 +95,10 @@ struct Theme {
     SDL_Color menuBorder       = {224, 224, 224, 255}; // #E0E0E0
     SDL_Color menuSeparator    = {224, 224, 224, 255}; // #E0E0E0
 
+    // Grid splitters: a line between the panes. While hovered, a grip in
+    // textSecondary, and while dragged in accentNormal.
+    SDL_Color divider = {0, 0, 0, 25}; // Translucent over whatever is behind it
+
     // Tooltips: like the menus in the built-in themes
     SDL_Color toolTipBg     = {249, 249, 249, 255}; // #F9F9F9
     SDL_Color toolTipBorder = {224, 224, 224, 255}; // #E0E0E0

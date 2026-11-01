@@ -5,6 +5,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -27,8 +28,19 @@ class TreeViewItem : public Widget {
 public:
     explicit TreeViewItem(std::string text = "") : text_(std::move(text)) {}
 
+    // Cut short with an ellipsis ("…") where the row is too narrow for it
     const std::string& text() const { return text_; }
-    void setText(const std::string& text) { setField(text_, text); }
+    void setText(const std::string& text);
+
+    // How the text looks, as PDF bookmarks can: bold (in TextStyle::BodyStrong's
+    // font), italic, and in a color of its own instead of the theme's
+    // textPrimary (nullopt). A disabled item's text is textDisabled all the same.
+    bool isBold() const { return bold_; }
+    void setBold(bool bold) { setField(bold_, bold); }
+    bool isItalic() const { return italic_; }
+    void setItalic(bool italic) { setField(italic_, italic); }
+    const std::optional<SDL_Color>& textColor() const { return color_; }
+    void setTextColor(std::optional<SDL_Color> color);
 
     // Drawn before the text, kIconSize square; null for none. In its own
     // colors, or in the text's color with TreeView::setMonochromeIcons().
@@ -80,16 +92,26 @@ protected:
 private:
     friend class TreeView;
 
+    // text_ cut short to fit width with font, remembered for the next frame
+    const std::string& fittedText(TTF_Font* font, int width);
+
     std::string text_;
     std::shared_ptr<Image> icon_;
     bool expanded_   = false;
     bool unrealized_ = false;
+    bool bold_       = false;
+    bool italic_     = false;
+    std::optional<SDL_Color> color_;
 
     TreeView* tree_ = nullptr; // The tree view it is in, set for the whole subtree
     int row_        = 0;       // Its row, from the last time the shown rows were listed
     int depth_      = 0;
     TextMeasureCache measured_;
+    int textWidth_ = 0; // From the last measure
     CachedText cache_;
+    std::string fitted_; // From fittedText()
+    TTF_Font* fittedFont_ = nullptr;
+    int fittedWidth_      = -1; // -1: none yet
 };
 
 // ============================================================================
@@ -102,10 +124,12 @@ private:
 //
 // It is as tall as its shown rows and as wide as the widest, so put it in a
 // ScrollViewer to scroll a long tree (keyboard moves scroll the selected row
-// into view). It draws only the rows in view, so large trees stay cheap.
-//  - Mouse: pressing a row selects it; pressing its chevron expands or
-//    collapses it without selecting it. Double-clicking a row expands or
-//    collapses it and calls onItemInvoked.
+// into view). It draws only the rows in view, so large trees stay cheap. A
+// row narrower than its text, as in a scroll viewer that doesn't scroll
+// sideways (the default), cuts the text short with an ellipsis ("…").
+//  - Mouse: pressing a row selects it and calls onItemClicked; pressing its
+//    chevron expands or collapses it without selecting it. Double-clicking a
+//    row expands or collapses it and calls onItemInvoked.
 //  - Keys while focused: Up/Down select the previous or next row, Home/End
 //    the first or last, PgUp/PgDn a page of rows up or down. Right expands
 //    the selected item, or if it is expanded selects its first item; Left
@@ -134,6 +158,13 @@ public:
 
     // Enter on the selected item, or a double-click on a row
     std::function<void(TreeViewItem& item)> onItemInvoked;
+
+    // A left press on an item's row (not on its chevron), once the item is
+    // selected; also if it already was, unlike onSelectionChanged. For
+    // acting on a click but not on the arrow keys, which only select: a
+    // document outline jumps to an item on a click, or on Enter with
+    // onItemInvoked. Both presses of a double-click call it.
+    std::function<void(TreeViewItem& item)> onItemClicked;
 
     // Before the user expands item, e.g. to add its items when it has
     // unrealized children. Not for setExpanded() from code.

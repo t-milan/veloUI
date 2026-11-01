@@ -13,13 +13,14 @@ SDL_Point StackPanel::measureContent(const LayoutContext& ctx, SDL_Point availab
     // (its height, if horizontal) less the padding across it
     const SDL_Point space = vertical ? SDL_Point{shrink(available.x, pad * 2), kUnbounded}
                                      : SDL_Point{kUnbounded, shrink(available.y, pad * 2)};
-    int along = 0, across = 0;
+    int along = 0, across = 0, shown = 0;
     for (auto& child : children) {
         SDL_Point size = child->measure(ctx, space);
         along += vertical ? size.y : size.x;
         across = std::max(across, vertical ? size.x : size.y);
+        if (!hiddenItself(*child)) ++shown; // Hidden ones get no spacing either
     }
-    if (children.size() > 1) along += px(spacing_) * static_cast<int>(children.size() - 1);
+    if (shown > 1) along += px(spacing_) * (shown - 1);
 
     return vertical ? SDL_Point{across + pad * 2, along + pad * 2} : SDL_Point{along + pad * 2, across + pad * 2};
 }
@@ -34,7 +35,9 @@ void StackPanel::layout(const SDL_Rect& rect) {
 
     for (auto& child : children) {
         const SDL_Point& size = child->desiredSize();
-        if (orientation_ == Orientation::Vertical) {
+        if (hiddenItself(*child)) {
+            child->arrange({x, y, 0, 0}); // Clears its bounds
+        } else if (orientation_ == Orientation::Vertical) {
             child->arrange({rect.x + pad, y, contentW, size.y});
             y += size.y + gap;
         } else {

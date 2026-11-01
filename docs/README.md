@@ -5,8 +5,8 @@ Start with the [README](../README.md) for building VeloUI and a first program.
 ## Guides
 
 - [Markup reference](markup.md): elements, attributes and markup errors
-- [Layout](layout.md): the two layout passes, `StackPanel`, `Grid`, margins
-  and wrapping text
+- [Layout](layout.md): the two layout passes, `StackPanel`, `Grid`,
+  `GridSplitter`, margins and wrapping text
 - [Scrolling](scrolling.md): `ScrollViewer`, scroll bars, the wheel and keys,
   following the scroll position and zooming
 - [Menus](menus.md): the menu bar, access keys and shortcuts
@@ -18,14 +18,16 @@ Start with the [README](../README.md) for building VeloUI and a first program.
 - [Keyboard focus](keyboard-focus.md): Tab order, default and cancel buttons,
   key routing and focus in custom widgets
 - [Disabled widgets](disabled-widgets.md)
+- [Hidden widgets](hidden-widgets.md): `setVisible()`, and grid rows and
+  columns that collapse with their widgets
 - [Tooltips](tooltips.md): which tooltip shows, when, and where
 - [Text styles](text-styles.md): caption, body, subtitle and title text, and
   where their fonts come from
 - [Text boxes](text-boxes.md)
 - [Check boxes, radio buttons and combo boxes](choices.md)
 - [Tabs](tabs.md): `TabControl`, reordering, renaming and closing tabs
-- [Tree views](tree-view.md): `TreeView`, expanding, selecting, items loaded
-  on demand
+- [Tree views](tree-view.md): `TreeView`, expanding, selecting, clicks,
+  items loaded on demand, bold, italic and colored items
 - [Icon buttons, images and sliders](toolbars.md): toolbar buttons with PNG,
   BMP or SVG icons, button groups and `Slider`
 - [Themes](themes.md): the built-in themes and making your own
@@ -44,6 +46,7 @@ velo/include/velo/
   ComboBox.h             drop-down list
   Document.h             UIDocument and UIFactory (markup -> widget tree)
   Grid.h                 Grid panel and GridLength track sizes
+  GridSplitter.h         divider dragged to resize a grid column or row
   Icon.h                 built-in procedurally drawn app icon
   IconButton.h           flat toolbar button showing an image; checkable, grouped
   Image.h                images from PNG, BMP and SVG files, SVG text or surfaces, drawn at any size
@@ -60,8 +63,9 @@ velo/include/velo/
   ToggleButton.h         CheckBox and RadioButton
   Widget.h               Widget base class, two-pass layout and margins, scaling (scaled(), px()),
                          tooltips and context menus (setToolTip(), setContextMenu()),
-                         addChild() and removeChild(), notify() for callbacks during layout,
-                         TextStyle and the contexts' fontFor(),
+                         addChild() and removeChild(), setEnabled() and setVisible(),
+                         notify() for callbacks during layout,
+                         TextStyle and the contexts' fontFor() (also italic), ellipsize(),
                          focus/text input/tick/popup hooks, drawing helpers (incl. rounded
                          rectangles, glyphs and ClipScope),
                          WrappedText (line breaking) and CachedText

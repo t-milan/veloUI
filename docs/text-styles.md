@@ -77,9 +77,20 @@ void render(velo::RenderContext& ctx) override {
 }
 ```
 
+`fontFor(style, true)` returns the style's italic, opened on first use like
+the others: the family's italic file where VeloUI knows one (Segoe UI's
+`segoeuii.ttf`, `seguisbi.ttf` and `segoeuiz.ttf`, also for Segoe UI
+Variable, which has no italics), an italic variant of a variable font, or
+else the upright font slanted by SDL_ttf. Tree view items use it for
+`italic="true"`.
+
+`velo::ellipsize(font, text, width)` cuts a text short to fit a width,
+ending in "…", for a widget that would otherwise clip it.
+
 ## Limitations
 
 - Only `Label` has a `style`; buttons, check boxes and other widgets use body
   text.
-- No sizes or weights outside the ramp, and no italic.
+- No sizes or weights outside the ramp. Italic is for custom widgets and
+  tree view items only (see below).
 - One font family, the one given to the Application.

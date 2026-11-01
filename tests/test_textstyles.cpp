@@ -189,3 +189,75 @@ TEST_CASE(text_styles_without_a_font_fall_back_to_none) {
     for (TextStyle style : kStyles) CHECK(fontOf(*probe, style) == nullptr);
     CHECK_EQ(window.getById<velo::Label>("title")->bounds.h, velo::Label::kMinHeight);
 }
+
+// --- Italics ---
+
+namespace {
+
+// Keeps the italic fonts the measure pass hands it, by TextStyle
+class ItalicProbe : public velo::Widget {
+public:
+    TTF_Font* italic[5] = {};
+    TTF_Font* upright[5] = {};
+
+protected:
+    SDL_Point measureContent(const velo::LayoutContext& ctx, SDL_Point) override {
+        for (TextStyle style : kStyles) {
+            italic[static_cast<int>(style)]  = ctx.fontFor(style, true);
+            upright[static_cast<int>(style)] = ctx.fontFor(style, false);
+        }
+        return {10, 10};
+    }
+};
+
+ItalicProbe* addItalicProbe(Window& window) {
+    auto probe    = std::make_unique<ItalicProbe>();
+    auto* pointer = probe.get();
+    window.getById<velo::StackPanel>("panel")->addChild(std::move(probe));
+    return pointer;
+}
+
+} // namespace
+
+TEST_CASE(italic_styles_use_segoe_uis_italic_files) {
+    // Segoe UI Variable has no italics: Segoe UI's go with it, as with Segoe UI itself
+    for (const char* path : {kVariable, kSegoeUI}) {
+        if (!installed(path) || !installed("C:/Windows/Fonts/segoeuii.ttf") || !installed("C:/Windows/Fonts/seguisbi.ttf")) {
+            continue;
+        }
+        FontFixture f(path);
+        Window& window = f.app.createWindow(kWindow);
+        ItalicProbe* probe = addItalicProbe(window);
+        f.app.processEvents();
+        for (TextStyle style : kStyles) {
+            TTF_Font* font = probe->italic[static_cast<int>(style)];
+            CHECK(font != nullptr && font != probe->upright[static_cast<int>(style)]);
+            CHECK_EQ(familyName(font), std::string("Segoe UI"));
+            const std::string name = styleName(font);
+            const bool semibold    = style == TextStyle::BodyStrong || style == TextStyle::Subtitle || style == TextStyle::Title;
+            CHECK_EQ(name, std::string(semibold ? "Semibold Italic" : "Italic"));
+        }
+    }
+}
+
+TEST_CASE(italic_styles_slant_other_fonts) {
+    if (!installed(kArial)) return;
+    FontFixture f(kArial);
+    Window& window     = f.app.createWindow(kWindow);
+    ItalicProbe* probe = addItalicProbe(window);
+    f.app.processEvents();
+    TTF_Font* body = probe->italic[static_cast<int>(TextStyle::Body)];
+    CHECK(body != nullptr && body != probe->upright[static_cast<int>(TextStyle::Body)]);
+    CHECK((TTF_GetFontStyle(body) & TTF_STYLE_ITALIC) != 0);
+    TTF_Font* strong = probe->italic[static_cast<int>(TextStyle::BodyStrong)];
+    CHECK((TTF_GetFontStyle(strong) & (TTF_STYLE_ITALIC | TTF_STYLE_BOLD)) == (TTF_STYLE_ITALIC | TTF_STYLE_BOLD));
+}
+
+TEST_CASE(italic_falls_back_to_the_upright_font) {
+    velo::LayoutContext ctx;
+    TTF_Font* const kBody = reinterpret_cast<TTF_Font*>(1); // Never dereferenced
+    ctx.font              = kBody;
+    CHECK(ctx.fontFor(TextStyle::Body, true) == kBody); // No italics at all
+    ctx.italicFonts = [](TextStyle) { return static_cast<TTF_Font*>(nullptr); };
+    CHECK(ctx.fontFor(TextStyle::Body, true) == kBody); // None for the style
+}

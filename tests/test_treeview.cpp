@@ -626,3 +626,123 @@ TEST_CASE(tree_view_clicks_in_a_window) {
     CHECK(tree.selectedItem() == window.getById<TreeViewItem>("i3"));
     CHECK(window.getById<TreeViewItem>("i2") == nullptr);
 }
+
+// --- Clicks, ellipsis and text styles ---
+
+TEST_CASE(tree_view_calls_on_item_clicked_for_every_press_on_a_row) {
+    TreeFixture t;
+    std::vector<std::string> clicked;
+    t.tree.onItemClicked = [&](TreeViewItem& item) {
+        clicked.push_back(item.text() + (t.tree.selectedItem() == &item ? "" : "(unselected)"));
+    };
+    t.pressRow(*t.documents);
+    t.pressRow(*t.documents); // Already selected: no selection change, but a click
+    CHECK_EQ(joined(clicked), std::string("Documents Documents"));
+    CHECK_EQ(t.selections, 1);
+
+    // Not for the chevron, the arrow keys, Enter or a disabled row
+    t.pressChevron(*t.documents);
+    t.key(SDLK_DOWN);
+    t.key(SDLK_RETURN);
+    t.pressRow(*t.music);
+    CHECK_EQ(joined(clicked), std::string("Documents Documents"));
+
+    // A double-click: two clicks, then the toggle and invoke
+    t.layOut(); // Documents expanded
+    clicked.clear();
+    t.log.clear();
+    t.pressRow(*t.pictures);
+    t.pressRow(*t.pictures, 2);
+    CHECK_EQ(joined(clicked), std::string("Pictures Pictures"));
+    CHECK_EQ(joined(t.log), std::string("!Pictures"));
+
+    // A click that selects another item skips the double-click
+    t.log.clear();
+    t.tree.onItemClicked = [&](TreeViewItem&) { t.tree.setSelectedItem(t.documents); };
+    t.pressRow(*t.pictures, 2);
+    CHECK(t.log.empty());
+}
+
+TEST_CASE(tree_view_item_text_styles) {
+    velo::UIDocument doc = velo::UIFactory::loadFromMarkup(R"(
+        <Window title="T">
+            <TreeView id="tree">
+                <TreeViewItem id="a" text="Bold" bold="true" />
+                <TreeViewItem id="b" text="Italic" italic="true" color="#C42B1C" />
+                <TreeViewItem id="c" text="Plain" />
+            </TreeView>
+        </Window>)");
+    auto* a = doc.getById<TreeViewItem>("a");
+    auto* b = doc.getById<TreeViewItem>("b");
+    auto* c = doc.getById<TreeViewItem>("c");
+    CHECK(a->isBold() && !a->isItalic() && !a->textColor());
+    CHECK(!b->isBold() && b->isItalic());
+    CHECK(b->textColor() && b->textColor()->r == 0xC4 && b->textColor()->g == 0x2B && b->textColor()->b == 0x1C);
+    CHECK(!c->isBold() && !c->isItalic() && !c->textColor());
+    c->setTextColor(SDL_Color{1, 2, 3, 255});
+    CHECK(c->textColor()->b == 3);
+    c->setTextColor(std::nullopt);
+    CHECK(!c->textColor());
+
+    bool failed = false;
+    try {
+        velo::UIFactory::loadFromMarkup(R"(<Window><TreeView><TreeViewItem color="red" /></TreeView></Window>)");
+    } catch (const velo::MarkupError& e) {
+        failed = std::string(e.what()).find("invalid color=\"red\"") != std::string::npos;
+    }
+    CHECK(failed);
+
+    // Bold and italic rows measure with their own fonts
+    TreeView tree;
+    TreeViewItem& plain = tree.addItem("Same text");
+    TreeViewItem& bold  = tree.addItem("Same text");
+    bold.setBold(true);
+    velo::LayoutContext ctx;
+    TTF_Font* const kBody   = reinterpret_cast<TTF_Font*>(1); // Never dereferenced: measureText measures
+    TTF_Font* const kStrong = reinterpret_cast<TTF_Font*>(2);
+    std::vector<TTF_Font*> asked;
+    ctx.font       = kBody;
+    ctx.styleFonts = [&](velo::TextStyle style) {
+        asked.push_back(style == velo::TextStyle::BodyStrong ? kStrong : nullptr);
+        return style == velo::TextStyle::BodyStrong ? kStrong : nullptr;
+    };
+    ctx.measureText = [](const std::string& s) { return SDL_Point{static_cast<int>(s.size()) * 8, 16}; };
+    tree.measure(ctx);
+    CHECK_EQ(asked.size(), size_t{1}); // Only for the bold row
+    (void)plain;
+}
+
+TEST_CASE(ellipsize_cuts_text_short_to_fit) {
+    const char* path = SDL_GetPathInfo("C:/Windows/Fonts/segoeui.ttf", nullptr) ? "C:/Windows/Fonts/segoeui.ttf" : nullptr;
+    if (!path) return;
+    AppFixture f; // Initializes SDL_ttf
+    TTF_Font* font = TTF_OpenFont(path, 16);
+    CHECK(font != nullptr);
+    if (!font) return;
+    auto width = [&](const std::string& s) {
+        int w = 0;
+        TTF_GetStringSize(font, s.c_str(), s.size(), &w, nullptr);
+        return w;
+    };
+    const std::string title = "Chapter 3: The rather long title of a bookmark";
+    const std::string kEllipsis = "\xE2\x80\xA6";
+    CHECK_EQ(velo::ellipsize(font, title, width(title)), title); // Fits
+    CHECK_EQ(velo::ellipsize(nullptr, title, 10), title);        // No font: nothing to measure
+
+    const std::string cut = velo::ellipsize(font, title, 120);
+    CHECK(cut.size() > kEllipsis.size() && cut.size() < title.size());
+    CHECK_EQ(cut.substr(cut.size() - kEllipsis.size()), kEllipsis);
+    CHECK_EQ(title.compare(0, cut.size() - kEllipsis.size(), cut, 0, cut.size() - kEllipsis.size()), 0);
+    CHECK(width(cut) <= 120);
+    CHECK(cut[cut.size() - kEllipsis.size() - 1] != ' '); // No space before the ellipsis
+
+    CHECK_EQ(velo::ellipsize(font, title, 2), kEllipsis); // Not even that fits
+
+    // Never inside a character: "é" is two bytes
+    const std::string accents = "\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9";
+    for (int w = width(kEllipsis); w < width(accents); ++w) {
+        const std::string fitted = velo::ellipsize(font, accents, w);
+        CHECK_EQ((fitted.size() - kEllipsis.size()) % 2, size_t{0});
+    }
+    TTF_CloseFont(font);
+}

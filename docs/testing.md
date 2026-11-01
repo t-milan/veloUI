@@ -61,7 +61,15 @@ ctest --test-dir build --output-on-failure
     expanding and collapsing from code and by the user, selection, keys,
     mouse, items loaded on expanding, removing items; in windows scrolling
     the selected row into view (also after expanding, and on Tab), page
-    keys, item context menus, clicks
+    keys, item context menus, clicks, `onItemClicked`, bold, italic and
+    colored items, `ellipsize()`
+  - hidden widgets: the `visible` attribute and its inheritance, no space in
+    stack panels, collapsing grid rows and columns, not drawn; in windows no
+    clicks, focus or Tab, the focus, a press and a context menu leaving a
+    widget that is hidden, Enter skipping a hidden default button
+  - grid splitters: markup and its errors, which track they resize, dragging
+    within limits and the star columns' room, Esc, scale, the arrow keys,
+    rows, collapsing with their pane; in a window, a drag and a key
   - themes: the presets, theme colors from markup, switching themes
   - text styles: Segoe UI Variable's variants, Segoe UI's semibold file and
     SDL_ttf's bold (each skipped where the font isn't installed), fonts kept

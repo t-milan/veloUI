@@ -187,7 +187,8 @@ private:
     void focusAt(int x, int y, bool rightClick); // Focuses the widget clicked at x, y, if it accepts focus (and right-clicks)
     bool focusOn(Widget* widget);             // setFocus() without scrolling the widget into view
     void reveal(Widget& widget);              // Shows its tab pages and scrolls the scroll viewers around it to it
-    void checkFocus();                        // Off a hidden widget to its tab control (showsChild()), off a disabled one to the next tab stop
+    void checkFocus();                        // Off a hidden widget to its tab control (showsChild()), off a disabled or hidden (setVisible()) one to the next tab stop
+    void checkToolTip();                      // Hides the tooltip of a widget that was hidden
     void checkMenu();                         // Closes a menu that has been disabled (MenuBar::closeDisabled())
     void checkContextMenu();                  // Closes a context menu whose widget is disabled or hidden
     bool scrollByKey(const SDL_KeyboardEvent& key); // Scroll keys for the scroll viewers around the focus

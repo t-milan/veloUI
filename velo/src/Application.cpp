@@ -62,15 +62,16 @@ int weightOf(const std::string& name) {
 
 // The face number of the variant with weight, preferring opticalSize, then a
 // name without an optical size ("Regular" is Segoe UI Variable's Regular Text);
-// -1 if no upright variant has the weight. variants holds the style names of
-// named instances 1, 2...
-long findVariant(const std::vector<std::string>& variants, int weight, const char* opticalSize) {
+// -1 if no variant has the weight. Upright variants, or with italic, italic
+// ones. variants holds the style names of named instances 1, 2...
+long findVariant(const std::vector<std::string>& variants, int weight, const char* opticalSize, bool italic) {
     static const char* const kOpticalSizes[] = {"small", "text", "display"};
     long best      = -1;
     int bestScore  = -1;
     for (size_t i = 0; i < variants.size(); ++i) {
         const std::string name = normalized(variants[i]);
-        if (name.find("italic") != std::string::npos || name.find("oblique") != std::string::npos) continue;
+        const bool slanted     = name.find("italic") != std::string::npos || name.find("oblique") != std::string::npos;
+        if (slanted != italic) continue;
         if (weightOf(name) != weight) continue;
         int score = 1;
         for (const char* size : kOpticalSizes) {
@@ -86,10 +87,17 @@ long findVariant(const std::vector<std::string>& variants, int weight, const cha
 }
 
 // Another file of a static font's family with weight, in the font's folder;
-// empty if there is none. Covers Segoe UI, the UI font of Windows 10.
-std::string familyFile(const std::string& fontPath, const char* family, int weight) {
-    if (!family || std::string(family) != "Segoe UI") return {};
-    const char* file = weight == 600 ? "seguisb.ttf" : weight == 700 ? "segoeuib.ttf" : nullptr;
+// empty if there is none. Covers Segoe UI, the UI font of Windows 10, and its
+// italics, which also go with Segoe UI Variable (Windows 11), which has none.
+std::string familyFile(const std::string& fontPath, const char* family, int weight, bool italic) {
+    if (!family) return {};
+    const std::string name(family);
+    const char* file = nullptr;
+    if (italic && name.rfind("Segoe UI", 0) == 0) {
+        file = weight == 400 ? "segoeuii.ttf" : weight == 600 ? "seguisbi.ttf" : weight == 700 ? "segoeuiz.ttf" : nullptr;
+    } else if (!italic && name == "Segoe UI") {
+        file = weight == 600 ? "seguisb.ttf" : weight == 700 ? "segoeuib.ttf" : nullptr;
+    }
     if (!file) return {};
     const size_t slash = fontPath.find_last_of("/\\");
     const std::string path = (slash == std::string::npos ? std::string() : fontPath.substr(0, slash + 1)) + file;
@@ -137,6 +145,9 @@ Application::~Application() {
     SDL_DestroyMutex(postLock_);
     for (const Fonts& fonts : fonts_) {
         for (TTF_Font* font : fonts.styles) {
+            if (font) TTF_CloseFont(font);
+        }
+        for (TTF_Font* font : fonts.italics) {
             if (font) TTF_CloseFont(font);
         }
         if (fonts.captionFont) TTF_CloseFont(fonts.captionFont);
@@ -196,6 +207,25 @@ TTF_Font* Application::styleFont(TextStyle style, float scale) {
     return fonts.styles[index];
 }
 
+TTF_Font* Application::italicFont(TextStyle style, float scale) {
+    Fonts& fonts     = fontsFor(scale);
+    const auto index = static_cast<size_t>(style);
+    if (index >= static_cast<size_t>(kTextStyles)) return nullptr;
+    if (!fonts.italicOpened[index]) {
+        fonts.italicOpened[index] = true;
+        if (fonts.font) {
+            if (styleSources_.empty()) findStyleSources();
+            const StyleSource& source = italicSources_[index];
+            TTF_Font* font            = openFont(source.path, source.face, kStyleSpecs[index].size * scale);
+            if (font && (source.bold || source.italic)) {
+                TTF_SetFontStyle(font, (source.bold ? TTF_STYLE_BOLD : 0) | (source.italic ? TTF_STYLE_ITALIC : 0));
+            }
+            fonts.italics[index] = font;
+        }
+    }
+    return fonts.italics[index];
+}
+
 void Application::findStyleSources() {
     // Named instances 1, 2... of a variable font, until one doesn't open;
     // a static font has none. Opening one takes under a millisecond.
@@ -211,16 +241,29 @@ void Application::findStyleSources() {
 
     const char* family = fonts_.front().font ? TTF_GetFontFamilyName(fonts_.front().font) : nullptr;
     styleSources_.clear();
+    italicSources_.clear();
     for (const StyleSpec& spec : kStyleSpecs) {
         StyleSource source{fontPath_, 0, false};
-        if (const long face = findVariant(variants, spec.weight, spec.opticalSize); face >= 0) {
+        if (const long face = findVariant(variants, spec.weight, spec.opticalSize, false); face >= 0) {
             source.face = face;
         } else if (spec.weight != 400) {
-            source.path = familyFile(fontPath_, family, spec.weight);
+            source.path = familyFile(fontPath_, family, spec.weight, false);
             source.bold = source.path.empty();
             if (source.bold) source.path = fontPath_;
         }
         styleSources_.push_back(source);
+
+        // Its italic: a variant, a file of the family, or else the upright font slanted by SDL_ttf
+        StyleSource italic{fontPath_, 0, false};
+        if (const long face = findVariant(variants, spec.weight, spec.opticalSize, true); face >= 0) {
+            italic.face = face;
+        } else if (std::string path = familyFile(fontPath_, family, spec.weight, true); !path.empty()) {
+            italic.path = std::move(path);
+        } else {
+            italic        = source;
+            italic.italic = true;
+        }
+        italicSources_.push_back(italic);
     }
 }
 

@@ -32,6 +32,31 @@ bool isInside(const Widget* widget, const Widget& item) {
 
 // --- TreeViewItem ---
 
+void TreeViewItem::setText(const std::string& text) {
+    if (text == text_) return;
+    text_        = text;
+    fittedWidth_ = -1;
+    invalidate();
+}
+
+void TreeViewItem::setTextColor(std::optional<SDL_Color> color) {
+    const bool same = color.has_value() == color_.has_value() &&
+                      (!color || (color->r == color_->r && color->g == color_->g && color->b == color_->b &&
+                                  color->a == color_->a));
+    if (same) return;
+    color_ = color;
+    invalidate(false);
+}
+
+const std::string& TreeViewItem::fittedText(TTF_Font* font, int width) {
+    if (width != fittedWidth_ || font != fittedFont_) {
+        fitted_      = ellipsize(font, text_, width);
+        fittedFont_  = font;
+        fittedWidth_ = width;
+    }
+    return fitted_;
+}
+
 void TreeViewItem::setIcon(std::shared_ptr<Image> icon) {
     if (icon == icon_) return;
     icon_ = std::move(icon);
@@ -471,7 +496,8 @@ bool TreeView::handleEvent(const SDL_Event& e) {
             return true;
         }
         select(item);
-        if (e.button.clicks == 2) {
+        if (onItemClicked && selected_ == item) onItemClicked(*item);
+        if (e.button.clicks == 2 && selected_ == item) { // Unless a callback selected another item (or removed it)
             toggle(*item);
             if (onItemInvoked) onItemInvoked(*item);
         }
@@ -488,7 +514,9 @@ SDL_Point TreeView::measureContent(const LayoutContext& ctx, SDL_Point) {
     ensureRows();
     int widest = 0;
     for (TreeViewItem* item : rows_) {
-        int width = indentOf(*item) + px(kChevronWidth) + item->measured_.measure(ctx, item->text_).x + px(kPaddingX);
+        TTF_Font* font   = ctx.fontFor(item->bold_ ? TextStyle::BodyStrong : TextStyle::Body, item->italic_);
+        item->textWidth_ = item->measured_.measure(ctx, item->text_, font).x;
+        int width        = indentOf(*item) + px(kChevronWidth) + item->textWidth_ + px(kPaddingX);
         if (item->icon_) width += px(kIconSize) + px(kIconGap);
         widest = std::max(widest, width);
     }
@@ -588,7 +616,11 @@ void TreeView::render(RenderContext& ctx) {
             }
             x += iconSize + px(kIconGap);
         }
-        item.cache_.update(ctx, item.text_, enabled ? theme.textPrimary : theme.textDisabled);
+        // Cut short with an ellipsis where it would reach into the padding
+        TTF_Font* font      = ctx.fontFor(item.bold_ ? TextStyle::BodyStrong : TextStyle::Body, item.italic_);
+        const int room      = bounds.x + bounds.w - px(kPaddingX) - x;
+        const SDL_Color ink = !enabled ? theme.textDisabled : item.color_ ? *item.color_ : theme.textPrimary;
+        item.cache_.update(ctx, item.textWidth_ <= room ? item.text_ : item.fittedText(font, room), ink, font);
         if (item.cache_.texture) {
             drawTexture(renderer, item.cache_.texture,
                         {x, cy - item.cache_.height / 2, item.cache_.width, item.cache_.height});

@@ -55,9 +55,13 @@ struct RenderContext {
     bool focusVisible      = false;   // Draw focus rings: the keyboard was used to move focus
     float scale            = 1.0f;    // Window pixels per logical pixel; the fonts are sized for it
     StyleFonts styleFonts;
+    StyleFonts italicFonts; // The italics of the text styles, Body's included
 
     // The font for style; falls back to font
     TTF_Font* fontFor(TextStyle style) const;
+
+    // With italic, the style's italic font; falls back to the upright one
+    TTF_Font* fontFor(TextStyle style, bool italic) const;
 };
 
 // SDL3 draws and reports the mouse in float coordinates; widgets lay out on
@@ -122,6 +126,7 @@ struct LayoutContext {
     std::function<SDL_Point(const std::string&)> measureText;
     float scale = 1.0f; // Window pixels per logical pixel; the fonts are sized for it
     StyleFonts styleFonts;
+    StyleFonts italicFonts; // The italics of the text styles, Body's included
 
     // A null withFont uses font
     SDL_Point textSize(const std::string& text, TTF_Font* withFont = nullptr) const;
@@ -133,6 +138,9 @@ struct LayoutContext {
 
     // The font for style; falls back to font
     TTF_Font* fontFor(TextStyle style) const;
+
+    // With italic, the style's italic font; falls back to the upright one
+    TTF_Font* fontFor(TextStyle style, bool italic) const;
 };
 
 // Remembers the size of the last measured string, so layout passes (e.g. on
@@ -149,6 +157,11 @@ private:
     SDL_Point size_ = {0, 0};
     bool valid_     = false;
 };
+
+// text cut short to fit maxWidth with font, ending in an ellipsis ("…")
+// where it was cut, or text itself if it fits (also without a font). If not
+// even the ellipsis fits, the ellipsis alone.
+std::string ellipsize(TTF_Font* font, const std::string& text, int maxWidth);
 
 // An available length with no limit, such as a vertical StackPanel's height
 // for its children
@@ -263,6 +276,9 @@ protected:
 //
 // A disabled widget (setEnabled(false)) and everything inside it take no mouse
 // input and can't be focused, and draw greyed out: render() checks isEnabled().
+// A hidden widget (setVisible(false)) and everything inside it take no space,
+// aren't drawn and take no input: measure() gives it no size, arrange() no
+// bounds, and containers skip it.
 //
 // Setters that change what a widget shows (setText(), setWidth(),
 // setChecked(), addChild()...) call invalidate(), so its window lays out
@@ -329,6 +345,18 @@ public:
 
     // False if this widget or one around it is disabled
     bool isEnabled() const;
+
+    // Hiding a widget hides everything inside it too: it takes no space (a
+    // stack panel leaves out its spacing too, and a grid row or column whose
+    // widgets are all hidden collapses), isn't drawn, takes no input and isn't
+    // in the Tab order. Like disabling, it lets go of what it was pressing or
+    // dragging at once, and the window moves the focus off it to the next tab
+    // stop; its tooltip and context menu close. Not for the items of a tree
+    // view or a tab control, which those draw themselves.
+    void setVisible(bool visible);
+
+    // False if this widget or one around it is hidden
+    bool isVisible() const;
 
     // Shown in a small popup once the pointer has been over the widget for a
     // moment; empty for none. Lines break at '\n' and to fit a maximum width. A change shows
@@ -493,6 +521,11 @@ protected:
         invalidate(layout);
     }
 
+    // For containers laying out their children: whether child is hidden
+    // itself (setVisible(false)), without asking the widgets around it, as
+    // isVisible() does. A container being laid out is shown.
+    static bool hiddenItself(const Widget& child) { return !child.visible_; }
+
     // For a widget kept outside children (a menu's items, a tab control's
     // rename box): makes this its parent, so its invalidate() reaches the window
     void adopt(Widget& part) { part.parent_ = this; }
@@ -503,6 +536,7 @@ private:
     friend class Window;
 
     void setFocused(bool focused);
+    void letGo(); // Of a press, drag or hover: a release and a move far outside
 
     // Set by Window on the roots of its trees; invalidate(), notify() and
     // removeChild() call the root's
@@ -522,6 +556,7 @@ private:
     float scale_          = 1.0f;
     bool focused_         = false;
     bool enabled_         = true;  // Its own setting; isEnabled() also asks the widgets around it
+    bool visible_         = true;  // Its own setting; isVisible() also asks the widgets around it
     Widget* parent_       = nullptr;
     Widget* focusRequest_ = nullptr; // Set by passFocus(), taken by the window
     std::string toolTip_;

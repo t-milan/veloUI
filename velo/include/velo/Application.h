@@ -115,22 +115,28 @@ private:
         TTF_Font* captionFont = nullptr; // Smaller font for window chrome and menus
         TTF_Font* styles[kTextStyles] = {}; // By TextStyle, opened by styleFont(); null for Body
         bool opened[kTextStyles]      = {}; // Tried already, whether or not it opened
+        TTF_Font* italics[kTextStyles] = {}; // By TextStyle, opened by italicFont()
+        bool italicOpened[kTextStyles] = {};
     };
     Fonts& fontsFor(float scale);
 
     // The font for a text style at scale, opened on first use; null if there
     // is no font. The first call works out the style sources.
     TTF_Font* styleFont(TextStyle style, float scale);
+    TTF_Font* italicFont(TextStyle style, float scale); // The same, italic
 
     // Where a text style's font comes from: a variant of the font (the named
-    // instance of a variable font), another file of its family, or SDL_ttf's bold
+    // instance of a variable font), another file of its family, or SDL_ttf's
+    // bold and italic
     struct StyleSource {
         std::string path;
-        long face = 0; // TTF_PROP_FONT_CREATE_FACE_NUMBER
-        bool bold = false;
+        long face   = 0; // TTF_PROP_FONT_CREATE_FACE_NUMBER
+        bool bold   = false;
+        bool italic = false;
     };
     void findStyleSources(); // Probes the font's variants, once
-    std::vector<StyleSource> styleSources_; // By TextStyle; empty until findStyleSources()
+    std::vector<StyleSource> styleSources_;  // By TextStyle; empty until findStyleSources()
+    std::vector<StyleSource> italicSources_; // Their italics, likewise
 
     Window& addWindow(UIDocument document, Window* parent);
     Window* findWindow(SDL_WindowID id) const; // Also finds a window by its dropdown popup

@@ -27,7 +27,9 @@ vertically.
 | `*`    | Shares the space left after fixed and auto tracks; `2*` gets twice the share of `*` |
 
 A child spanning several tracks that doesn't fit grows the last `auto` track
-it covers. Cells outside the grid are clamped to the last row/column.
+it covers. Cells outside the grid are clamped to the last row/column. A row
+or column whose widgets are all hidden collapses, whatever its size (see
+[Hidden widgets](hidden-widgets.md)).
 
 A child in a `*` track is measured at that track's share, so what it gets
 depends on the other tracks. As in WPF, the columns are shared out first,
@@ -66,6 +68,55 @@ layout is done (`Widget::notify()`), so they can change widgets: the window
 then lays out again before it repaints. `addChild()` and `removeChild()`
 change the tree; removing a widget makes its window let go of it first (the
 focus, a tooltip or context menu, its ids).
+
+## Grid splitters
+
+A `GridSplitter` lets the user resize a column of its grid by dragging, such
+as a side pane against the page:
+
+```xml
+<Grid columns="240,auto,*">
+    <ScrollViewer id="outline" column="0">
+        <TreeView id="bookmarks" />
+    </ScrollViewer>
+    <GridSplitter id="outlineSplitter" column="1" minsize="120" maxsize="480" />
+    <ScrollViewer id="pages" column="2" />
+</Grid>
+```
+
+```cpp
+// Every document tab gets the width last dragged to
+splitter->onResized = [&](int width) { settings.outlineWidth = width; };
+for (velo::Grid* grid : documentGrids) {
+    auto columns = grid->columns();
+    columns[0]   = velo::GridLength::pixels(settings.outlineWidth);
+    grid->setColumns(columns);
+}
+```
+
+Give the splitter a column of its own, `auto` sized: it is 5 px wide (set a
+`width` for more) and draws a 1 px line down its middle in the theme's
+`divider` color, which is the edge between the panes. It resizes the
+fixed-size column next to it: the one before it if that has a pixel size,
+otherwise the one after. `*` columns take up the difference, and the column
+never grows past what they have. With neither neighbour a pixel column, the
+splitter does nothing.
+
+- **Dragging** resizes the column; the pointer is the left-right resize
+  cursor over the splitter and while dragging, and a grip shows in its
+  middle. **Esc** while dragging puts the column back.
+- **Left/Right** move a focused splitter 10 px. Clicking it focuses it, and
+  it is a tab stop; `tabstop="false"` leaves it out of the Tab order.
+- `minsize` and `maxsize` (logical pixels; `maxsize="0"`, the default, for no
+  limit) keep the column's size in a range.
+- `onResized` gets the column's new size in logical pixels after each change
+  by the user. The splitter changes the grid's columns
+  (`Grid::setColumns()`), so `grid->columns()` has the new size too.
+
+`resizedirection="rows"` makes it resize rows instead: give it a row of its
+own, and it resizes the pixel row above or below it, with the up-down cursor
+and Up/Down. Hiding a pane with its splitter collapses both their columns
+(see [Hidden widgets](hidden-widgets.md)).
 
 ## Margins
 

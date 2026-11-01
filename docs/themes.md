@@ -29,7 +29,9 @@ buttons use `toggleBg`, `toggleBgHover`, `toggleBgPressed` and `toggleBorder`.
 Icon buttons use `toolHover`, `toolPressed`, `toolChecked` and
 `toolCheckedBorder`, and draw monochrome icons in `textPrimary`; sliders use
 `sliderTrack`, `sliderThumb`, `sliderThumbBorder` and `sliderTick` with the
-accent colors (see [Icon buttons, images and sliders](toolbars.md)).
+accent colors (see [Icon buttons, images and sliders](toolbars.md)). Grid
+splitters draw their line in `divider`, translucent in the light and dark
+themes so it shows over any background.
 Disabled widgets draw their text in `textDisabled`, and buttons, text boxes,
 combo boxes and unchecked marks in `controlDisabled` with a `borderDisabled`;
 the default button and checked marks are filled with `accentDisabled` and

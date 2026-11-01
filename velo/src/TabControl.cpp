@@ -600,7 +600,7 @@ bool TabControl::handleEvent(const SDL_Event& e) {
     default:
         break;
     }
-    if (TabItem* page = selectedTab(); page && page->isEnabled()) dirty |= page->handleEvent(e);
+    if (TabItem* page = selectedTab(); page && page->isEnabled() && page->isVisible()) dirty |= page->handleEvent(e);
     return dirty;
 }
 
@@ -686,11 +686,11 @@ bool TabControl::handleTextInput(std::string_view input) {
 // --- Rendering ---
 void TabControl::render(RenderContext& ctx) {
     if (!isStripShown()) {
-        if (TabItem* page = selectedTab()) page->render(ctx);
+        if (TabItem* page = selectedTab(); page && page->isVisible()) page->render(ctx);
         return;
     }
     if (folder()) renderPane(ctx);
-    if (TabItem* page = selectedTab()) page->render(ctx);
+    if (TabItem* page = selectedTab(); page && page->isVisible()) page->render(ctx);
 
     // A line between the strip and the page; the folder pane has its own border
     SDL_Renderer* renderer = ctx.renderer;

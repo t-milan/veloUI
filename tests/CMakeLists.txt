@@ -21,6 +21,7 @@ add_executable(velo_tests
     test_scale.cpp
     test_scroll.cpp
     test_slider.cpp
+    test_splitter.cpp
     test_tabs.cpp
     test_textbox.cpp
     test_textstyles.cpp
@@ -28,6 +29,7 @@ add_executable(velo_tests
     test_toggles.cpp
     test_treeview.cpp
     test_tooltip.cpp
+    test_visibility.cpp
     test_widgets.cpp
     test_wrap.cpp
 )
