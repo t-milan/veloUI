@@ -365,7 +365,10 @@ private:
 // control then shows only its pages. The tabs look and work as they would in
 // the control: its placement, style, compact sizes, close buttons, reordering
 // and renaming apply, and so do its callbacks. The strip draws only the tabs,
-// without the selector style's line or the folder style's pane.
+// without the selector style's line or the folder style's pane. In a menu
+// bar's row with a bottom line (MenuBar::setBottomLine()), folder tabs at the
+// Top sit on that line and the selected one is drawn over it, joining the
+// page below as it would join the pane.
 //  - Mouse: selecting, dragging, closing, double-clicking to rename and the
 //    wheel, as in the tab control. A press on a tab focuses the strip.
 //  - Keys while the strip is focused: those of a focused tab control (arrows,
@@ -412,6 +415,10 @@ protected:
 
 private:
     friend class TabControl;
+
+    // Folder style with Top placement, right above a menu bar's bottom line
+    // (MenuBar::setBottomLine()): the selected tab is drawn over the line
+    bool opensOntoLine() const;
 
     TabControl* control_ = nullptr;
 };

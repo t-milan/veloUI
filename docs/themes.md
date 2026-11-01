@@ -23,6 +23,9 @@ For your own theme, start from one of these and change its fields, e.g.
 `accentNormal`, `windowBg` or `cornerRadius` (a radius above half a widget's
 height makes pills). Combo boxes use the text box colors (`input...`) and
 their lists, like tabs and context menus, the menu colors (`menu...`).
+A menu bar's [bottom line](menus.md#a-line-under-the-row) is drawn in
+`menuBarLine`, the folder tabs' border color (`dialogBorder`) in the
+built-in themes, so the line meets their sides.
 Tooltips have their own (`toolTipBg`, `toolTipBorder`, `toolTipText`), the
 menu colors in the built-in themes. Unchecked check boxes and radio
 buttons use `toggleBg`, `toggleBgHover`, `toggleBgPressed` and `toggleBorder`.

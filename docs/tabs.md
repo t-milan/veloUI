@@ -199,9 +199,12 @@ control's; over the rest of the strip, the strip's own.
   (in the menu row it fills the rest of the row). The tabs scroll within it.
 - `strip` applies to it: with `multiple` and one tab, it takes no room, draws
   nothing and is no tab stop. It draws nothing while the tab control is hidden.
-- It draws only the tabs. The selector style suits it best: the folder
-  style's selected tab has no pane to join, so it stands out only by its
-  color and by sitting a little higher.
+- It draws only the tabs. The folder style's selected tab has no pane to
+  join, so it stands out only by its color and by sitting a little higher,
+  except in a menu row with a [bottom line](menus.md#a-line-under-the-row)
+  (`<Menu bottomline="true">`): with the strip at the `top`, the tabs sit on
+  the line and the selected one is drawn over it, opening onto the page
+  below. Elsewhere the selector style suits a strip best.
 - A disabled strip greys out its tabs and takes no input; Ctrl+Tab from the
   pages still works.
 - A tab control has one strip at most: binding another unbinds the first.

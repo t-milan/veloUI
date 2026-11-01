@@ -125,6 +125,12 @@ private:
 // tooltips and context menus as it does the content, while no menu is open
 // or has keyboard focus (capturesInput()); its tab stops come before the
 // content's. Disabling the bar disables it too.
+//
+// setBottomLine() draws a 1 px line along the bottom of the whole row, under
+// the menus and that widget, in Theme::menuBarLine. The line is part of the
+// row (the bar stays kHeight tall): the widget's slot ends above it. A
+// folder-style TabStrip there draws its selected tab over the line, leaving a
+// gap under it, so the tab opens onto the page below; the other tabs sit on it.
 class MenuBar : public Widget {
 public:
     static constexpr int kHeight = 28;
@@ -142,6 +148,11 @@ public:
     std::unique_ptr<Widget> setTrailing(std::unique_ptr<Widget> widget);
     Widget* trailing() const { return children.empty() ? nullptr : children.front().get(); }
     SDL_Rect trailingSlot() const; // Its slot in the row, in window coordinates, from the last layout
+
+    // A line along the bottom of the row; off by default
+    bool hasBottomLine() const { return bottomLine_; }
+    void setBottomLine(bool show) { setField(bottomLine_, show); }
+    SDL_Rect bottomLineRect() const; // In window coordinates, from the last layout; empty without the line
 
     bool isOpen() const { return openIndex_ >= 0; }
     int openIndex() const { return openIndex_; }         // -1 if no dropdown is open
@@ -224,6 +235,7 @@ private:
     bool altTap_        = false; // Alt is down and nothing else happened yet
     SDL_Rect dropdownArea_ = {0, 0, 0, 0};
     bool hasDropdownArea_  = false; // Otherwise dropdowns stay within the bar's width
+    bool bottomLine_       = false;
 };
 
 // --- ContextMenu: a menu that opens over a widget, from a right-click or the keyboard ---

@@ -94,6 +94,7 @@ struct Theme {
     SDL_Color menuBg           = {249, 249, 249, 255}; // #F9F9F9
     SDL_Color menuBorder       = {224, 224, 224, 255}; // #E0E0E0
     SDL_Color menuSeparator    = {224, 224, 224, 255}; // #E0E0E0
+    SDL_Color menuBarLine      = {208, 208, 208, 255}; // #D0D0D0: MenuBar::setBottomLine(), like the folder tabs' borders (dialogBorder)
 
     // Grid splitters: a line between the panes. While hovered, a grip in
     // textSecondary, and while dragged in accentNormal.

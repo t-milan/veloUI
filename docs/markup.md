@@ -35,7 +35,7 @@ one `Menu` (see [Menus](menus.md)), before or after the content.
 | `TabStrip`   | `for` (required): the `id` of a `TabControl`, which then shows only its pages while the strip shows its tabs. The control can come later in the markup; each has one strip at most. See [Tab strips](tabs.md#tab-strips). |
 | `TreeView`   | `monochromeicons` (`false`), `compact` (`false`: `true` for 20 px rows in the caption font); contains `TreeViewItem`s. As tall as its shown rows: put it in a `ScrollViewer`. See [Tree views](tree-view.md). |
 | `TreeViewItem` | `text`, `icon` (none), `expanded` (`false`), `selected` (`false`), `hasunrealizedchildren` (`false`), `bold` (`false`), `italic` (`false`), `color` (the theme's: `#RRGGBB` fixes one), and only `id`, `enabled` and `tooltip` of the common attributes; contains `TreeViewItem`s |
-| `Menu`       | Menu bar; contains top-level `MenuItem`s, and at most one widget element for the rest of the row (see [Menus](menus.md#a-widget-after-the-menus)) |
+| `Menu`       | Menu bar: `id`, `bottomline` (`false`: `true` draws a line along the bottom of the row; see [Menus](menus.md#a-line-under-the-row)); contains top-level `MenuItem`s, and at most one widget element for the rest of the row (see [Menus](menus.md#a-widget-after-the-menus)) |
 | `MenuItem`   | `header`, `shortcut`, `enabled` (`true`), `checkable` (`false`), `checked` (`false`) |
 | `Separator`  | Line between items of a dropdown or context menu              |
 | `ContextMenu` | `id`; contains `MenuItem`s and `Separator`s. Goes inside any widget element, at most one each (see [Context menus](context-menus.md)) |

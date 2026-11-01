@@ -38,8 +38,9 @@ without a window.
   VeloUI (icon, title, minimize/maximize/close) that still behaves natively;
   see [Window chrome](docs/window-chrome.md).
 - **Menu bar.** An optional `File`/`Edit`/`Help` style menu bar with dropdowns,
-  access keys, shortcuts and native keyboard and mouse behavior, and room
-  for a widget after the menus; see
+  access keys, shortcuts and native keyboard and mouse behavior, room
+  for a widget after the menus, and an optional line under the row that
+  folder tabs there open onto; see
   [Menus](docs/menus.md).
 - **Context menus and tooltips.** Any widget can have a right-click menu,
   also opened with Shift+F10 or the Menu key, and a tooltip; a panel's covers

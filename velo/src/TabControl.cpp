@@ -1,5 +1,7 @@
 #include "velo/TabControl.h"
 
+#include "velo/Menu.h"
+
 #include <algorithm>
 #include <cstdlib>
 
@@ -780,9 +782,11 @@ void TabControl::render(RenderContext& ctx) {
 
 void TabControl::renderStrip(RenderContext& ctx) {
     // The folder style's selected tab is drawn last, over the pane's border,
-    // joining it; in a TabStrip there is no pane
+    // joining it. A TabStrip has no pane, but on a menu bar's bottom line the
+    // tab covers that line the same way.
     const SDL_Rect strip = stripBox();
-    ClipScope clip(ctx.renderer, folder() && !stripWidget_ ? growAcross(strip, 0, px(1)) : strip);
+    const bool join      = folder() && (!stripWidget_ || stripWidget_->opensOntoLine());
+    ClipScope clip(ctx.renderer, join ? growAcross(strip, 0, px(1)) : strip);
     if (clip.empty()) return;
     const bool onTop = dragging_ || folder();
     for (int i = 0; i < tabCount(); ++i) {
@@ -1000,6 +1004,18 @@ SDL_Point TabStrip::measureContent(const LayoutContext& ctx, SDL_Point) {
 void TabStrip::layout(const SDL_Rect& rect) {
     bounds = rect;
     if (control_) control_->placeStrip();
+}
+
+bool TabStrip::opensOntoLine() const {
+    if (!control_ || !control_->folder() || control_->placement() != TabControl::Placement::Top) return false;
+    // In the menu bar's row, maybe inside a panel there, right above its line
+    for (const Widget* widget = parent(); widget; widget = widget->parent()) {
+        if (const auto* bar = dynamic_cast<const MenuBar*>(widget)) {
+            const SDL_Rect line = bar->bottomLineRect();
+            return line.h > 0 && bounds.y + bounds.h == line.y;
+        }
+    }
+    return false;
 }
 
 void TabStrip::render(RenderContext& ctx) {

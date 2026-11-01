@@ -2,7 +2,8 @@
 // widget element in <Menu>), and tab strips placed outside their tab control
 // (TabStrip): markup, layout, then in windows (on SDL's offscreen video driver)
 // the strip in the menu row selecting, focusing, renaming, closing, dragging,
-// tooltips and context menus, and the menu keeping the input while open.
+// tooltips and context menus, and the menu keeping the input while open; the
+// menu bar's bottom line, and folder tabs opening onto it.
 #include <velo/Application.h>
 #include <velo/Document.h>
 #include <velo/Menu.h>
@@ -463,4 +464,115 @@ TEST_CASE(tab_strip_removed_from_the_menu_row_gives_the_tabs_back) {
     CHECK_EQ(s.tabs.stripRect().y, s.tabs.bounds.y); // Back at the top of the control
     CHECK(s.tabs.pageRect().y > s.tabs.bounds.y);
     CHECK_EQ(s.tabs.selectedIndex(), 1);
+}
+
+// --- The menu bar's bottom line ---
+
+namespace {
+
+SDL_Color pixelColor(SDL_Surface* surface, int x, int y) {
+    Uint32 pixel = reinterpret_cast<Uint32*>(static_cast<Uint8*>(surface->pixels) + y * surface->pitch)[x];
+    SDL_Color c;
+    SDL_GetRGBA(pixel, SDL_GetPixelFormatDetails(surface->format), nullptr, &c.r, &c.g, &c.b, &c.a);
+    return c;
+}
+
+bool sameColor(SDL_Color a, SDL_Color b) { return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a; }
+
+} // namespace
+
+TEST_CASE(menu_bottom_line_ends_the_trailing_slot_above_it) {
+    auto doc = velo::UIFactory::loadFromMarkup(R"(
+        <Window>
+            <Menu bottomline="true">
+                <MenuItem header="_File" />
+                <Label id="after" text="Status" />
+            </Menu>
+            <StackPanel />
+        </Window>)");
+    MenuBar& bar = *doc.menu;
+    CHECK(bar.hasBottomLine());
+    CHECK_EQ(bar.measure(fakeText()).y, MenuBar::kHeight); // The line is part of the row
+    velo::layoutTree(bar, {0, 32, 440, MenuBar::kHeight}, fakeText());
+    CHECK_EQ(str(bar.bottomLineRect()), std::string("0,59 440x1"));
+    CHECK_EQ(str(bar.trailingSlot()), std::string("56,32 384x27"));
+    CHECK_EQ(str(bar.trailing()->bounds), std::string("56,32 384x27"));
+    CHECK_EQ(str(bar.menus()[0]->bounds), std::string("4,32 52x28")); // The headers keep the whole row
+
+    // At 150%, the line is as thick as other lines
+    velo::layoutTree(bar, {0, 0, 660, 42}, fakeText(1.5f));
+    CHECK_EQ(str(bar.bottomLineRect()), std::string("0,40 660x2"));
+    CHECK_EQ(bar.trailingSlot().h, 40);
+
+    bar.setBottomLine(false);
+    velo::layoutTree(bar, {0, 32, 440, MenuBar::kHeight}, fakeText());
+    CHECK_EQ(str(bar.bottomLineRect()), std::string("0,0 0x0"));
+    CHECK_EQ(bar.trailingSlot().h, MenuBar::kHeight);
+
+    CHECK(!velo::UIFactory::loadFromMarkup("<Window><Menu /><StackPanel /></Window>").menu->hasBottomLine());
+    CHECK(loadError(R"(<Window><Menu bottomline="yes" /><StackPanel /></Window>)").find("'true' or 'false'") !=
+          std::string::npos);
+}
+
+TEST_CASE(menu_bottom_line_has_a_gap_under_the_selected_folder_tab) {
+    auto doc = velo::UIFactory::loadFromMarkup(std::string(R"(
+        <Window>
+            <Menu bottomline="true">
+                <MenuItem header="_File" />
+                <TabStrip id="strip" for="tabs" />
+            </Menu>
+            <TabControl id="tabs" compact="true">)") + kTabs + "</TabControl></Window>");
+    MenuBar& bar = *doc.menu;
+    auto& tabs   = *doc.getById<TabControl>("tabs");
+    tabs.setSelectedIndex(1);
+
+    SDL_Surface* surface   = SDL_CreateSurface(440, 40, SDL_PIXELFORMAT_ARGB8888);
+    SDL_Renderer* renderer = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
+    CHECK(renderer != nullptr);
+    if (!renderer) return;
+    velo::RenderContext ctx;
+    ctx.renderer = renderer;
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    const velo::Theme& theme = ctx.theme;
+
+    auto draw = [&] {
+        velo::layoutTree(bar, {0, 0, 440, MenuBar::kHeight}, fakeText());
+        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0);
+        SDL_RenderClear(renderer);
+        bar.render(ctx);
+        SDL_FlushRenderer(renderer);
+    };
+    draw();
+    // Compact tabs, 72, 40 and 64 px wide, from x 56; the line is row 27
+    const SDL_Rect selected = tabs.tabRect(1);
+    CHECK_EQ(str(selected), std::string("128,0 40x27"));
+    const int line = 27, middle = selected.x + selected.w / 2;
+    CHECK(sameColor(pixelColor(surface, 20, line), theme.menuBarLine));  // Under the menus
+    CHECK(sameColor(pixelColor(surface, 92, line), theme.menuBarLine));  // Under another tab, which sits on it
+    CHECK(!sameColor(pixelColor(surface, 92, line - 1), theme.menuBarLine));
+    CHECK(sameColor(pixelColor(surface, middle, line), theme.inputBg));  // The selected tab covers it
+    CHECK(sameColor(pixelColor(surface, middle, line - 1), theme.inputBg));
+    CHECK(sameColor(pixelColor(surface, selected.x, line), theme.dialogBorder)); // Its sides reach the line
+    CHECK(sameColor(pixelColor(surface, 300, line), theme.menuBarLine)); // After the tabs
+    CHECK(pixelColor(surface, middle, line + 1).a == 0);                // Not past the line
+
+    // The selector style and tabs at the bottom leave the line whole
+    tabs.setTabStyle(TabControl::TabStyle::Selector);
+    draw();
+    CHECK(sameColor(pixelColor(surface, middle, line), theme.menuBarLine));
+    tabs.setTabStyle(TabControl::TabStyle::Folder);
+    tabs.setPlacement(TabControl::Placement::Bottom);
+    draw();
+    CHECK(sameColor(pixelColor(surface, middle, line), theme.menuBarLine));
+
+    // Without the line, the folder tabs fill the row as before
+    tabs.setPlacement(TabControl::Placement::Top);
+    bar.setBottomLine(false);
+    draw();
+    CHECK_EQ(tabs.tabRect(1).h, MenuBar::kHeight);
+    CHECK(sameColor(pixelColor(surface, middle, line), theme.inputBg));
+    CHECK(sameColor(pixelColor(surface, 20, line), SDL_Color{0, 0, 0, 0}));
+
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroySurface(surface);
 }

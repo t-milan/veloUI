@@ -98,6 +98,28 @@ widgets do; its tab stops come before the content's. While one is, a click
 on it only closes the menu. Disabling the menu bar disables it too. A [`TabStrip`](tabs.md#tab-strips) there puts a tab control's
 tabs in the menu row, as browsers and editors do.
 
+## A line under the row
+
+```xml
+<Menu bottomline="true">
+    <MenuItem header="_File"> ... </MenuItem>
+    <TabStrip for="documents" />
+</Menu>
+```
+
+`bottomline="true"` (`MenuBar::setBottomLine(true)`) draws a 1 px line along
+the bottom of the whole row, under the menus and the widget after them, in
+the theme's `menuBarLine` (the folder tabs' border color in the built-in
+themes). The bar stays 28 px tall: the line is its bottom pixel row, and the
+widget's slot (`trailingSlot()`) ends above it, so it is 27 px tall.
+`bottomLineRect()` gives the line's rect from the last layout.
+
+Folder-style tabs in a [`TabStrip`](tabs.md#tab-strips) there, with the
+strip at the `top` and right above the line, sit on it; the selected tab is
+drawn over it, leaving a gap, so the tab opens onto the page below as it
+would join its tab control's pane. The selector style and tabs at the
+`bottom` leave the line whole.
+
 [Context menus](context-menus.md) hold the same `MenuItem`s and `Separator`s
 and behave like a dropdown, but open from a right-click or Shift+F10. Their
 shortcuts work too, for the focused widget, and come before the menu bar's.

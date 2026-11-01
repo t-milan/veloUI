@@ -375,7 +375,14 @@ std::unique_ptr<Widget> MenuBar::setTrailing(std::unique_ptr<Widget> widget) {
 
 SDL_Rect MenuBar::trailingSlot() const {
     const int x = menus_.empty() ? bounds.x + px(kBarPadding) : menus_.back()->bounds.x + menus_.back()->bounds.w;
-    return {x, bounds.y, std::max(bounds.x + bounds.w - x, 0), bounds.h};
+    const int h = bounds.h - (bottomLine_ ? std::min(px(1), bounds.h) : 0); // Above the line
+    return {x, bounds.y, std::max(bounds.x + bounds.w - x, 0), h};
+}
+
+SDL_Rect MenuBar::bottomLineRect() const {
+    if (!bottomLine_) return {0, 0, 0, 0};
+    const int line = std::min(px(1), bounds.h);
+    return {bounds.x, bounds.y + bounds.h - line, bounds.w, line};
 }
 
 void MenuBar::close() {
@@ -691,7 +698,8 @@ SDL_Point MenuBar::measureContent(const LayoutContext& ctx, SDL_Point available)
     }
     // The trailing widget gets the rest of the row
     if (Widget* widget = trailing()) {
-        barWidth += widget->measure(ctx, {shrink(available.x, barWidth), px(kHeight)}).x;
+        const int row = px(kHeight) - (bottomLine_ ? px(1) : 0); // Above the line
+        barWidth += widget->measure(ctx, {shrink(available.x, barWidth), row}).x;
     }
     return {barWidth, px(kHeight)};
 }
@@ -747,6 +755,9 @@ void MenuBar::render(RenderContext& ctx) {
         MenuDropdown::renderText(ctx, menu, box.x + px(kHeaderPadding), box.y + box.h / 2,
                                  menu.isEnabled() ? theme.menuText : theme.menuTextDisabled, font, accessKeysVisible());
     }
+
+    // Before the trailing widget: a folder-style TabStrip's selected tab covers it
+    if (bottomLine_) fillRect(ctx.renderer, bottomLineRect(), theme.menuBarLine);
 
     if (Widget* widget = trailing(); widget && widget->isVisible()) {
         ClipScope clip(ctx.renderer, bounds); // A focus ring stays in the row

@@ -77,6 +77,7 @@ Theme Theme::dark() {
     t.menuBg           = rgb(0x2C2C2C);
     t.menuBorder       = rgb(0x404040);
     t.menuSeparator    = rgb(0x404040);
+    t.menuBarLine      = rgb(0x404040);
     t.divider          = rgb(0xFFFFFF, 24);
 
     t.toolTipBg     = t.menuBg;
@@ -148,6 +149,7 @@ Theme Theme::classic() {
     t.menuBg           = rgb(0x27272A);
     t.menuBorder       = rgb(0x3F3F46);
     t.menuSeparator    = rgb(0x3F3F46);
+    t.menuBarLine      = rgb(0x3F3F46);
     t.divider          = rgb(0x3F3F46);
 
     t.toolTipBg     = t.menuBg;
@@ -218,6 +220,7 @@ Theme Theme::nord() {
     t.menuBg           = rgb(0x3B4252);
     t.menuBorder       = rgb(0x4C566A);
     t.menuSeparator    = rgb(0x4C566A);
+    t.menuBarLine      = rgb(0x4C566A);
     t.divider          = rgb(0x4C566A);
 
     t.toolTipBg     = t.menuBg;
