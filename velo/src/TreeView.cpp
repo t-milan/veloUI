@@ -146,10 +146,7 @@ void TreeView::attach(TreeViewItem& item, TreeView* tree) {
 }
 
 void TreeView::hideSubtree(TreeViewItem& item) {
-    for (const auto& child : item.children) {
-        child->bounds = {0, 0, 0, 0};
-        hideSubtree(itemOf(child));
-    }
+    for (const auto& child : item.children) clearBounds(*child);
 }
 
 TreeViewItem& TreeView::addItem(std::string text) { return addItem(std::make_unique<TreeViewItem>(std::move(text))); }

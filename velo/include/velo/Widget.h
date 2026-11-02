@@ -536,6 +536,14 @@ protected:
     // isVisible() does. A container being laid out is shown.
     static bool hiddenItself(const Widget& child) { return !child.visible_; }
 
+    // For containers that don't show a child, as a tab control doesn't show
+    // its pages other than the selected one: gives widget and everything
+    // inside it empty bounds, so none of it takes the mouse or shows a
+    // tooltip. Call it from layout() in place of arranging the child. Also
+    // override showsChild(), so the window keeps the focus off it. Hidden
+    // widgets (setVisible(false)) get empty bounds from arrange().
+    static void clearBounds(Widget& widget);
+
     // For a widget kept outside children (a menu's items, a tab control's
     // rename box): makes this its parent, so its invalidate() reaches the window
     void adopt(Widget& part) { part.parent_ = this; }

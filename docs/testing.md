@@ -7,6 +7,9 @@ ctest --test-dir build --output-on-failure
 - `velo_tests` covers:
   - the markup parser, color/int parsing, document building and `getById`
     type checks
+  - custom elements: registering and its errors, ids, order, common and own
+    attributes, leaf elements; `clearBounds()` in layout and for clicks in a
+    window
   - layout: alignment, margins, both StackPanel orientations, Grid track
     sizing, spans and placement, using a fake text measurer
   - scroll viewers: markup, viewport and scroll bar layout, clamping,

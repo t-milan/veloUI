@@ -8,6 +8,7 @@ add_executable(velo_tests
     test_application.cpp
     test_combobox.cpp
     test_contextmenu.cpp
+    test_custom_elements.cpp
     test_document.cpp
     test_enabled.cpp
     test_focus.cpp

@@ -21,6 +21,7 @@
 #include <initializer_list>
 #include <iterator>
 #include <optional>
+#include <stdexcept>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -255,7 +256,8 @@ constexpr std::string_view kCommonAttributes[] = {
 
 // Throws for an attribute of node that is neither in allowed nor, for a
 // widget element, a common attribute
-void checkAttributes(const MarkupNode& node, std::initializer_list<std::string_view> allowed, bool widget = true) {
+template <typename Names>
+void checkAttributesIn(const MarkupNode& node, const Names& allowed, bool widget) {
     auto known = [&](std::string_view name) {
         return std::find(allowed.begin(), allowed.end(), name) != allowed.end() ||
                (widget && std::find(std::begin(kCommonAttributes), std::end(kCommonAttributes), name) !=
@@ -273,6 +275,55 @@ void checkAttributes(const MarkupNode& node, std::initializer_list<std::string_v
     if (lower != unknown[0] && known(lower)) message += " (attribute names are lowercase: '" + lower + "')";
     fail(node, message);
 }
+
+void checkAttributes(const MarkupNode& node, std::initializer_list<std::string_view> allowed, bool widget = true) {
+    checkAttributesIn(node, allowed, widget);
+}
+
+// Elements registered with UIFactory::registerElement()
+struct CustomElement {
+    std::vector<std::string> attributes;
+    std::function<std::unique_ptr<Widget>(const ElementAttributes&)> create;
+    ElementContent content = ElementContent::Widgets;
+};
+
+// A spin lock rather than std::mutex, which MinGW's win32 thread model lacks;
+// it is held only for a lookup or an insert
+struct CustomElements {
+    SDL_SpinLock lock = 0;
+    std::unordered_map<std::string, CustomElement> elements;
+};
+
+CustomElements& customElements() {
+    static CustomElements registry;
+    return registry;
+}
+
+struct RegistryLock {
+    SDL_SpinLock& lock;
+    explicit RegistryLock(CustomElements& registry) : lock(registry.lock) { SDL_LockSpinlock(&lock); }
+    ~RegistryLock() { SDL_UnlockSpinlock(&lock); }
+    RegistryLock(const RegistryLock&)            = delete;
+    RegistryLock& operator=(const RegistryLock&) = delete;
+};
+
+// The custom element named tag, copied so it is safe to use while other
+// threads register elements; nullopt if there is none
+std::optional<CustomElement> customElement(const std::string& tag) {
+    CustomElements& registry = customElements();
+    const RegistryLock lock(registry);
+    const auto it = registry.elements.find(tag);
+    if (it == registry.elements.end()) return std::nullopt;
+    return it->second;
+}
+
+// Every element UIFactory builds itself; keep in step with buildWidget() and
+// the elements that only go inside others
+constexpr std::string_view kBuiltInElements[] = {
+    "Window", "Menu", "MenuItem", "Separator", "ContextMenu", "StackPanel", "Grid", "GridSplitter",
+    "ScrollViewer", "Label", "Button", "IconButton", "Slider", "TextBox", "CheckBox", "RadioButton",
+    "ComboBox", "Item", "TabControl", "TabItem", "TabStrip", "TreeView", "TreeViewItem",
+};
 
 void checkNoChildren(const MarkupNode& node) {
     if (!node.children.empty()) {
@@ -338,15 +389,94 @@ void applyCommonAttributes(Widget& widget, const MarkupNode& node) {
     widget.setHAlign(horizontalAlign(attrs, widget.hAlign()));
     widget.setVAlign(verticalAlign(attrs, widget.vAlign()));
 
-    GridCell cell;
-    cell.row        = attrs.number("row", 0, 0);
-    cell.column     = attrs.number("column", 0, 0);
-    cell.rowSpan    = attrs.number("rowspan", 1, 1);
-    cell.columnSpan = attrs.number("columnspan", 1, 1);
+    GridCell cell   = widget.cell(); // A custom element's widget may come with one
+    cell.row        = attrs.number("row", cell.row, 0);
+    cell.column     = attrs.number("column", cell.column, 0);
+    cell.rowSpan    = attrs.number("rowspan", cell.rowSpan, 1);
+    cell.columnSpan = attrs.number("columnspan", cell.columnSpan, 1);
     widget.setCell(cell);
 }
 
 } // namespace
+
+bool ElementAttributes::has(const std::string& name) const { return Attributes(node_).has(name.c_str()); }
+
+std::string ElementAttributes::text(const std::string& name, const std::string& def) const {
+    return Attributes(node_).text(name.c_str(), def);
+}
+
+bool ElementAttributes::flag(const std::string& name, bool def) const { return Attributes(node_).flag(name.c_str(), def); }
+
+int ElementAttributes::number(const std::string& name, int def, int min, int max) const {
+    return Attributes(node_).number(name.c_str(), def, min, max);
+}
+
+double ElementAttributes::decimal(const std::string& name, double def, double min, double max) const {
+    return Attributes(node_).decimal(name.c_str(), def, min, max);
+}
+
+int ElementAttributes::size(const std::string& name, int def) const { return Attributes(node_).size(name.c_str(), def); }
+
+Thickness ElementAttributes::thickness(const std::string& name, Thickness def) const {
+    return Attributes(node_).thickness(name.c_str(), def);
+}
+
+std::optional<SDL_Color> ElementAttributes::color(const std::string& name) const {
+    return Attributes(node_).color(name.c_str());
+}
+
+std::string ElementAttributes::keyword(const std::string& name, const std::string& def,
+                                       std::initializer_list<std::string_view> options) const {
+    const auto it = node_.attributes.find(name);
+    if (it == node_.attributes.end()) return def;
+    const std::string lower = toLower(trim(it->second));
+    for (std::string_view option : options) {
+        if (option == lower) return std::string(option);
+    }
+    // "'a', 'b' or 'c'"
+    std::string expected;
+    for (auto option = options.begin(); option != options.end(); ++option) {
+        if (option != options.begin()) expected += option + 1 == options.end() ? " or " : ", ";
+        expected += "'" + std::string(*option) + "'";
+    }
+    invalid(name, expected.empty() ? "no value" : expected);
+}
+
+void ElementAttributes::invalid(const std::string& name, const std::string& expected) const {
+    Attributes(node_).invalid(name.c_str(), node_.attr(name), expected);
+}
+
+void UIFactory::registerElement(std::string name, std::function<std::unique_ptr<Widget>()> create,
+                                ElementContent content) {
+    if (!create) throw std::invalid_argument("registerElement: no function to create a <" + name + ">");
+    registerElement(std::move(name), {}, [create = std::move(create)](const ElementAttributes&) { return create(); },
+                    content);
+}
+
+void UIFactory::registerElement(std::string name, std::vector<std::string> attributes,
+                                std::function<std::unique_ptr<Widget>(const ElementAttributes&)> create,
+                                ElementContent content) {
+    const auto nameChar = [](unsigned char c) { return std::isalnum(c) || c == '_' || c == '-'; };
+    if (name.empty() || !std::all_of(name.begin(), name.end(), nameChar)) {
+        throw std::invalid_argument("registerElement: '" + name +
+                                    "' isn't an element name: use letters, digits, '_' and '-'");
+    }
+    if (std::find(std::begin(kBuiltInElements), std::end(kBuiltInElements), name) != std::end(kBuiltInElements)) {
+        throw std::invalid_argument("registerElement: <" + name + "> is a built-in element");
+    }
+    if (!create) throw std::invalid_argument("registerElement: no function to create a <" + name + ">");
+
+    CustomElements& registry = customElements();
+    const RegistryLock lock(registry);
+    if (registry.elements.count(name)) throw std::invalid_argument("registerElement: <" + name + "> is already registered");
+    registry.elements.emplace(std::move(name), CustomElement{std::move(attributes), std::move(create), content});
+}
+
+bool UIFactory::unregisterElement(const std::string& name) {
+    CustomElements& registry = customElements();
+    const RegistryLock lock(registry);
+    return registry.elements.erase(name) != 0;
+}
 
 UIDocument UIFactory::loadFromMarkup(std::string_view markup) {
     UIDocument doc;
@@ -607,6 +737,11 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
         fail(node, "<Menu> must be a child of <Window>");
     } else if (isContextMenu(node)) {
         fail(node, "<ContextMenu> must be inside a widget element, such as <Button> or <StackPanel>");
+    } else if (const std::optional<CustomElement> custom = customElement(node.tag)) {
+        checkAttributesIn(node, custom->attributes, true);
+        if (custom->content == ElementContent::None) checkNoContent(node);
+        widget = custom->create(ElementAttributes(node));
+        if (!widget) fail(node, "the function registered for " + element(node) + " returned no widget");
     } else {
         fail(node, "unknown element " + element(node));
     }

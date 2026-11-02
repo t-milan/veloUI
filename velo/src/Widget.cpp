@@ -519,13 +519,12 @@ std::pair<int, int> alignAxis(Align align, int explicitSize, int desired, int st
     }
 }
 
-// No bounds for widget and everything inside it, so nothing of it takes clicks or focus
-void clearBounds(Widget& widget) {
-    widget.bounds = {0, 0, 0, 0};
-    for (const auto& child : widget.getChildren()) clearBounds(*child);
-}
-
 } // namespace
+
+void Widget::clearBounds(Widget& widget) {
+    widget.bounds = {0, 0, 0, 0};
+    for (const auto& child : widget.children) clearBounds(*child);
+}
 
 void Widget::arrange(const SDL_Rect& slot) {
     if (!visible_) {

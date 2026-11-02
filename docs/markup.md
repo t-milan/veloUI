@@ -89,6 +89,59 @@ current directory, then in the program's. A menu item's `shortcut` must be one `
 understands (see [Menus](menus.md)); from code, `setShortcut()` also takes
 text that is only shown.
 
+## Custom elements
+
+An app's own widgets can be markup elements too. Register each once, before
+loading markup that uses it:
+
+```cpp
+velo::UIFactory::registerElement("CenteredPanel", [] { return std::make_unique<CenteredPanel>(); });
+```
+
+```xml
+<Grid columns="200,*">
+    <CenteredPanel column="1" margin="8">
+        <StackPanel id="pageTools" orientation="horizontal" />
+        <Label id="pageTitle" text="Overview" style="title" />
+    </CenteredPanel>
+</Grid>
+```
+
+The factory then treats the widget like a built-in element's. It takes the
+common attributes above (`id`, `margin`, `column`...) and a `ContextMenu`.
+Its child elements become its children in the order written (added with
+`addChild()`), and their ids are found with `getById()` like any others.
+
+For attributes of its own, list them and read them in the function, which
+gets a `velo::ElementAttributes`. They read like built-in attributes:
+`number()`, `decimal()`, `size()`, `flag()`, `thickness()`, `color()`,
+`keyword()` and `text()` (as written). Each takes a default for a missing
+attribute, and a value that doesn't parse or is out of range is a
+`MarkupError` at the element. `invalid()` throws one for checks of your own:
+
+```cpp
+velo::UIFactory::registerElement("CenteredPanel", {"maxwidth", "align"},
+    [](const velo::ElementAttributes& attrs) {
+        auto panel = std::make_unique<CenteredPanel>();
+        panel->setMaxWidth(attrs.number("maxwidth", 0, 0)); // 0 or more
+        panel->setAlign(attrs.keyword("align", "center", {"left", "center"}));
+        return panel;
+    });
+```
+
+Any other attribute is an error, as on built-in elements. A widget that
+shouldn't contain widget elements (a chart, a custom control) is registered
+with `velo::ElementContent::None` as the last argument; it can then contain
+only a `ContextMenu`.
+
+`registerElement()` throws `std::invalid_argument` for a name that is a
+built-in element's (`StackPanel`), already registered, or not an element name
+(letters, digits, `_` and `-`). `unregisterElement()` removes one. Markup that
+uses an element nobody registered gets the usual "unknown element" error.
+
+Write the widget's layout as for any custom widget (see
+[Layout](layout.md#custom-containers)).
+
 ## Errors
 
 Mistakes in markup are errors: `UIFactory::loadFromMarkup()`, and so

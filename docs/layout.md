@@ -186,6 +186,32 @@ it may have with `child->measure(ctx, space)`, taking off its own padding
 with `velo::shrink()`. For text of its own, `velo::WrappedText` breaks it
 into lines and `CachedText` draws them.
 
+## Custom containers
+
+A container overrides `layout(rect)`: it sets `bounds = rect` and calls
+`child->arrange(slot)` for each child it shows. To build one from markup,
+register it as an element (see [Custom elements](markup.md#custom-elements)).
+
+A container that doesn't show some children (one page at a time, or a
+toolbar dropping buttons that don't fit) calls `clearBounds(*child)` for each
+of those instead of arranging it. That gives the child and everything inside
+it empty bounds, so none of it takes the mouse or shows a tooltip. It also
+overrides `showsChild()`, so the window keeps the focus and Tab off them, and
+`render()`, so it doesn't draw them:
+
+```cpp
+void layout(const SDL_Rect& rect) override {
+    bounds = rect;
+    for (auto& child : children) {
+        if (showsChild(*child)) child->arrange(rect);
+        else clearBounds(*child);
+    }
+}
+```
+
+Children hidden with `setVisible(false)` need none of this: `arrange()`
+gives them empty bounds itself.
+
 ## Limitations
 
 - Only `Label` wraps; check boxes, radio buttons and buttons keep their text

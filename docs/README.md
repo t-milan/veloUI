@@ -4,9 +4,10 @@ Start with the [README](../README.md) for building VeloUI and a first program.
 
 ## Guides
 
-- [Markup reference](markup.md): elements, attributes and markup errors
+- [Markup reference](markup.md): elements, attributes, an app's own widgets
+  as elements, and markup errors
 - [Layout](layout.md): the two layout passes, `StackPanel`, `Grid`,
-  `GridSplitter`, margins and wrapping text
+  `GridSplitter`, margins, wrapping text and custom containers
 - [Scrolling](scrolling.md): `ScrollViewer`, scroll bars, the wheel and keys,
   following the scroll position and zooming
 - [Menus](menus.md): the menu bar, access keys and shortcuts
