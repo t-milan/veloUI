@@ -15,6 +15,7 @@ constexpr int kDropdownPadding  = 4;   // Above the first and below the last ite
 constexpr int kItemHeight       = 28;
 constexpr int kSeparatorHeight  = 9;
 constexpr int kGutter           = 32;  // Left of the item text; holds the check mark
+constexpr int kRadioDot         = 6;   // A group's checked item: the dot's diameter
 constexpr int kShortcutGap      = 32;  // Minimum gap between item text and shortcut
 constexpr int kRightPadding     = 16;
 constexpr int kMinDropdownWidth = 160;
@@ -219,9 +220,12 @@ struct MenuDropdown {
 
             const SDL_Color color = item.isEnabled() ? theme.menuText : theme.menuTextDisabled;
             if (item.checked_) {
-                // Check mark centered in the gutter
+                // Check mark, or a group's dot, centered in the gutter
                 const int cx = box.x + px(kGutter) / 2;
-                if (line == 1) {
+                if (!item.group.empty()) {
+                    const int dot = px(kRadioDot);
+                    fillRoundedRect(renderer, {cx - dot / 2, cy - dot / 2, dot, dot}, dot / 2, color);
+                } else if (line == 1) {
                     // Drawn twice for a crisp 2 px stroke
                     SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a);
                     for (int dy = 0; dy <= 1; ++dy) {
@@ -341,7 +345,22 @@ void MenuItem::setShortcut(std::string text) {
 void MenuItem::setChecked(bool checked) {
     if (checked == checked_) return;
     checked_ = checked;
-    invalidate(false);
+    if (checked && !group.empty()) uncheckGroup();
+    invalidate(false); // Repaints the menu, the others of the group with it
+}
+
+void MenuItem::uncheckGroup() {
+    // Its menu: a dropdown's items belong to the top-level MenuItem, a context menu's to the ContextMenu
+    const MenuItems* items = nullptr;
+    if (auto* menu = dynamic_cast<MenuItem*>(parent())) {
+        items = &menu->items_;
+    } else if (auto* context = dynamic_cast<ContextMenu*>(parent())) {
+        items = &context->items();
+    }
+    if (!items) return;
+    for (const auto& item : *items) {
+        if (item.get() != this && item->checked_ && item->group == group) item->checked_ = false;
+    }
 }
 
 MenuItem* MenuItem::addItem(std::unique_ptr<MenuItem> item) {
@@ -352,7 +371,12 @@ MenuItem* MenuItem::addItem(std::unique_ptr<MenuItem> item) {
 }
 
 void MenuItem::activate() {
-    if (checkable) setChecked(!checked_);
+    if (!group.empty()) {
+        if (checked_) return; // Choosing a group's checked item changes nothing
+        setChecked(true);
+    } else if (checkable) {
+        setChecked(!checked_);
+    }
     if (onClick) onClick();
 }
 

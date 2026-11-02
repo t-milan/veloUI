@@ -54,6 +54,8 @@ window can't be created, dropdowns are drawn inside the window instead.
   disabled doesn't run.
 - **`checked="true"`** (which implies `checkable`) draws a check mark;
   activating a checkable item toggles `checked` before `onClick` runs.
+- **`group`** makes the items of one menu with the same group exclusive, like
+  radio buttons; see [Exclusive items](#exclusive-items).
 
 It behaves like a native Windows menu bar:
 
@@ -68,6 +70,26 @@ It behaves like a native Windows menu bar:
   separators and disabled items), `Enter`/`Space` activate, a letter
   activates the item with that access key, and `Esc` steps back out.
 - The menu closes when the window loses focus.
+
+## Exclusive items
+
+```xml
+<MenuItem header="_View">
+    <MenuItem id="mnuThemeSystem" header="Follow _System" group="theme" checked="true" />
+    <MenuItem id="mnuThemeLight" header="_Light" group="theme" />
+    <MenuItem id="mnuThemeDark" header="_Dark" group="theme" />
+</MenuItem>
+```
+
+Items with a `group` are checkable, and the checked one shows a dot instead
+of a check mark. Checking one, by activating it or with `setChecked(true)`,
+unchecks the others of its group in the same menu; a group of the same name
+in another menu is separate. Activating the checked item changes nothing and
+doesn't call `onClick`, so `onClick` runs only when the choice changes, after
+the check has moved. Code may uncheck the checked item and leave the group
+with none. In markup, at most one item of a group in a menu can be
+`checked`, and top-level menus can't have a group. Items of context menus
+can be grouped the same way.
 
 ## A widget after the menus
 

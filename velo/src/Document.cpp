@@ -902,6 +902,19 @@ void UIFactory::addContextMenu(Widget& widget, const MarkupNode& node, UIDocumen
     if (menuNode) widget.setContextMenu(buildContextMenu(*menuNode, doc));
 }
 
+// A menu's items come one per child element (<MenuItem> or <Separator>), in order
+static void checkOneCheckedPerGroup(const MarkupNode& node, const std::vector<std::unique_ptr<MenuItem>>& items) {
+    for (size_t i = 0; i < items.size(); ++i) {
+        const MenuItem& item = *items[i];
+        if (item.group.empty() || !item.isChecked()) continue;
+        for (size_t j = 0; j < i; ++j) {
+            if (items[j]->isChecked() && items[j]->group == item.group) {
+                fail(node.children[i], "only one <MenuItem> of group '" + item.group + "' in a menu can be checked");
+            }
+        }
+    }
+}
+
 std::unique_ptr<ContextMenu> UIFactory::buildContextMenu(const MarkupNode& node, UIDocument& doc) {
     checkAttributes(node, {"id"}, false);
     auto menu = std::make_unique<ContextMenu>();
@@ -917,15 +930,20 @@ std::unique_ptr<ContextMenu> UIFactory::buildContextMenu(const MarkupNode& node,
             fail(child, "a " + element(node) + " can contain only <MenuItem>s and <Separator>s, found " + element(child));
         }
     }
+    checkOneCheckedPerGroup(node, menu->items());
     return menu;
 }
 
 std::unique_ptr<MenuItem> UIFactory::buildMenuItem(const MarkupNode& node, UIDocument& doc, bool topLevel) {
-    checkAttributes(node, {"id", "header", "shortcut", "enabled", "checkable", "checked"}, false);
+    checkAttributes(node, {"id", "header", "shortcut", "enabled", "checkable", "checked", "group"}, false);
     const Attributes attrs(node);
     auto item       = std::make_unique<MenuItem>(attrs.text("header"));
     item->setEnabled(attrs.flag("enabled", true));
-    item->setChecked(attrs.flag("checked", false));
+    item->group = attrs.text("group");
+    if (topLevel && !item->group.empty()) {
+        fail(node, "a top-level <MenuItem> can't be in a group, only the items inside a menu");
+    }
+    item->setChecked(attrs.flag("checked", false)); // Not in its menu yet: leaves the others alone
     item->checkable = attrs.flag("checkable", item->isChecked());
 
     // From code, a shortcut that doesn't parse is still shown; in markup it is a mistake
@@ -951,6 +969,7 @@ std::unique_ptr<MenuItem> UIFactory::buildMenuItem(const MarkupNode& node, UIDoc
             fail(child, "a menu can contain only <MenuItem>s and <Separator>s, found " + element(child));
         }
     }
+    checkOneCheckedPerGroup(node, item->items());
     return item;
 }
 

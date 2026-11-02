@@ -624,3 +624,127 @@ TEST_CASE(menu_commands_disabled_before_their_turn_dont_run) {
     CHECK(!f.bar.runPendingCommands()); // Nothing ran
     CHECK_EQ(f.abouts, 0);
 }
+
+namespace {
+
+// Two menus with a "theme" group each, and an item without a group between
+constexpr const char* kGroupMarkup = R"xaml(
+    <Window title="Groups" width="440" height="300">
+        <Menu>
+            <MenuItem header="_View">
+                <MenuItem id="system" header="Follow _System" group="theme" />
+                <MenuItem id="light" header="_Light" group="theme" checked="true" />
+                <MenuItem id="dark" header="_Dark" group="theme" />
+                <Separator />
+                <MenuItem id="wrap" header="_Word Wrap" checked="true" />
+                <MenuItem id="small" header="S_mall" group="size" checked="true" />
+            </MenuItem>
+            <MenuItem header="_Tools">
+                <MenuItem id="other" header="_Other" group="theme" checked="true" />
+            </MenuItem>
+        </Menu>
+    </Window>
+)xaml";
+
+std::string menuMarkupError(const std::string& markup) {
+    try {
+        velo::UIFactory::loadFromMarkup(markup);
+    } catch (const velo::MarkupError& e) {
+        return e.what();
+    }
+    return "none";
+}
+
+} // namespace
+
+TEST_CASE(menu_group_items_are_exclusive_within_their_menu) {
+    velo::UIDocument doc = velo::UIFactory::loadFromMarkup(kGroupMarkup);
+    auto item            = [&doc](const char* id) { return doc.getById<MenuItem>(id); };
+    MenuItem* light      = item("light");
+    MenuItem* dark       = item("dark");
+    CHECK_EQ(dark->group, std::string("theme"));
+    CHECK(dark->isCheckable()); // Implied by the group
+    CHECK(!dark->checkable);
+    CHECK(light->isChecked());
+    CHECK(item("other")->isChecked()); // Another menu's group of the same name
+
+    dark->setChecked(true);
+    CHECK(dark->isChecked());
+    CHECK(!light->isChecked());
+    CHECK(!item("system")->isChecked());
+    CHECK(item("wrap")->isChecked());  // No group
+    CHECK(item("small")->isChecked()); // Another group
+    CHECK(item("other")->isChecked()); // Another menu
+
+    dark->setChecked(false); // Code may leave none checked
+    CHECK(!dark->isChecked());
+    CHECK(!light->isChecked());
+}
+
+TEST_CASE(menu_group_item_activation_checks_it_once) {
+    velo::UIDocument doc = velo::UIFactory::loadFromMarkup(kGroupMarkup);
+    MenuItem* light      = doc.getById<MenuItem>("light");
+    MenuItem* dark       = doc.getById<MenuItem>("dark");
+    int clicks           = 0;
+    bool seenInHandler   = false;
+    dark->onClick        = [&]() {
+        ++clicks;
+        seenInHandler = dark->isChecked() && !light->isChecked();
+    };
+    dark->activate();
+    CHECK_EQ(clicks, 1);
+    CHECK(seenInHandler); // Checked, and the other unchecked, before the handler runs
+
+    dark->activate(); // The checked one: nothing changes, no handler
+    CHECK_EQ(clicks, 1);
+    CHECK(dark->isChecked());
+}
+
+TEST_CASE(menu_group_item_chosen_from_the_bar) {
+    velo::UIDocument doc = velo::UIFactory::loadFromMarkup(kGroupMarkup);
+    MenuBar& bar         = *doc.menu;
+    velo::LayoutContext ctx;
+    ctx.measureText = [](const std::string& text) { return SDL_Point{static_cast<int>(text.size()) * 8, 20}; };
+    velo::layoutTree(bar, {0, 32, 440, MenuBar::kHeight}, ctx);
+    auto press = [&bar](SDL_Keycode sym, SDL_Keymod mod) {
+        bar.handleEvent(key(SDL_EVENT_KEY_DOWN, sym, mod));
+        bar.handleEvent(key(SDL_EVENT_KEY_UP, sym, mod));
+    };
+    bar.handleEvent(key(SDL_EVENT_KEY_DOWN, SDLK_LALT, SDL_KMOD_LALT));
+    press('v', SDL_KMOD_LALT);
+    bar.handleEvent(key(SDL_EVENT_KEY_UP, SDLK_LALT));
+    CHECK(bar.isOpen());
+    press('d', SDL_KMOD_NONE);
+    CHECK(!bar.isOpen());
+    CHECK(bar.runPendingCommands());
+    CHECK(doc.getById<MenuItem>("dark")->isChecked());
+    CHECK(!doc.getById<MenuItem>("light")->isChecked());
+}
+
+TEST_CASE(menu_group_in_a_context_menu) {
+    velo::ContextMenu menu;
+    MenuItem* a = menu.addItem(std::make_unique<MenuItem>("_A"));
+    MenuItem* b = menu.addItem(std::make_unique<MenuItem>("_B"));
+    a->group = b->group = "g";
+    a->setChecked(true);
+    b->activate();
+    CHECK(b->isChecked());
+    CHECK(!a->isChecked());
+
+    MenuItem loose("_Loose"); // In no menu: nothing else to uncheck
+    loose.group = "g";
+    loose.setChecked(true);
+    CHECK(loose.isChecked());
+    CHECK(b->isChecked());
+}
+
+TEST_CASE(menu_group_markup_errors) {
+    CHECK_EQ(menuMarkupError(R"(<Window><Menu><MenuItem header="V"><MenuItem group="g" checked="true" /><Separator />)"
+                             R"(<MenuItem group="g" checked="true" /></MenuItem></Menu></Window>)"),
+             std::string("line 1, column 86: only one <MenuItem> of group 'g' in a menu can be checked"));
+    CHECK_EQ(menuMarkupError(R"(<Window><Label><ContextMenu><MenuItem group="g" checked="true" />)"
+                             R"(<MenuItem group="g" checked="true" /></ContextMenu></Label></Window>)"),
+             std::string("line 1, column 66: only one <MenuItem> of group 'g' in a menu can be checked"));
+    CHECK_EQ(menuMarkupError(R"(<Window><Menu><MenuItem header="V" group="g" /></Menu></Window>)"),
+             std::string("line 1, column 15: a top-level <MenuItem> can't be in a group, only the items inside a menu"));
+}

@@ -36,15 +36,27 @@ Shortcut parseShortcut(std::string_view text);
 // --- MenuItem: a top-level menu (File, Help) or a command inside one ---
 // The header marks its access key with an underscore, as in "_File" or "E_xit";
 // "__" is a literal underscore.
+//
+// Items of one menu with the same group are exclusive, like radio buttons:
+// checking one unchecks the others of the group in that menu (items of other
+// menus are left alone), and a checked one shows a dot rather than a check
+// mark. Activating an unchecked one checks it before onClick runs; activating
+// the checked one changes nothing and doesn't call onClick. Code may leave a
+// group with none checked.
 class MenuItem : public Widget {
 public:
     std::function<void()> onClick;
-    bool checkable = false; // Activating toggles isChecked()
+    bool checkable = false; // Activating toggles isChecked(); implied by a group
+    std::string group;      // Empty: no group
 
     explicit MenuItem(std::string_view header);
     static std::unique_ptr<MenuItem> separator();
 
-    void setChecked(bool checked); // Shows a check mark, also if not checkable
+    bool isCheckable() const { return checkable || !group.empty(); }
+
+    // Shows a check mark (a dot in a group), also if not checkable. Checking
+    // an item of a group unchecks the others of the group in its menu.
+    void setChecked(bool checked);
     bool isChecked() const { return checked_; }
 
     void setHeader(std::string_view header);
@@ -73,6 +85,7 @@ private:
     friend struct MenuDropdown; // Measures, places and draws dropdowns of items (Menu.cpp)
 
     bool selectable() const { return isEnabled() && !separator_; }
+    void uncheckGroup(); // The others of its group in its menu
 
     bool checked_ = false;
     std::string text_;
