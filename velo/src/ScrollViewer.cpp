@@ -41,10 +41,13 @@ bool innerZooms(const Widget& widget, int x, int y) {
 std::pair<bool, bool> ScrollViewer::barsFor(SDL_Point wants, SDL_Point area) const {
     // A horizontal bar takes height, which can make a vertical one necessary
     const int barSize = px(kBarSize);
-    bool v = vertical_ == ScrollBar::Visible || (vertical_ == ScrollBar::Auto && wants.y > area.y);
+    // (with a bar range, the vertical bar follows the range, not the content)
+    const bool rangeScrolls = barRange_ && barRange_->page < barRange_->range;
+    bool v = vertical_ == ScrollBar::Visible ||
+             (vertical_ == ScrollBar::Auto && (barRange_ ? rangeScrolls : wants.y > area.y));
     const bool h = horizontal_ == ScrollBar::Visible ||
                    (horizontal_ == ScrollBar::Auto && wants.x > area.x - (v ? barSize : 0));
-    if (h && !v && vertical_ == ScrollBar::Auto && wants.y > area.y - barSize) v = true;
+    if (h && !v && vertical_ == ScrollBar::Auto && !barRange_ && wants.y > area.y - barSize) v = true;
     return {v, h};
 }
 
@@ -107,6 +110,15 @@ void ScrollViewer::layout(const SDL_Rect& rect) {
     laidOut_  = true;
     arrangeContent();
     if (offset_.x != before.x || offset_.y != before.y) scrolled();
+}
+
+void ScrollViewer::setVerticalBarRange(std::optional<BarRange> range) {
+    if (range == barRange_) return;
+    // Showing or hiding the bar takes a layout; moving the thumb only a repaint
+    auto scrolls = [](const std::optional<BarRange>& r) { return r && r->page < r->range; };
+    const bool layout = range.has_value() != barRange_.has_value() || scrolls(range) != scrolls(barRange_);
+    barRange_         = range;
+    invalidate(layout);
 }
 
 void ScrollViewer::scrolled() {
@@ -303,19 +315,29 @@ SDL_Rect ScrollViewer::barRect(Part part) const {
 }
 
 SDL_Rect ScrollViewer::thumbRect(Part part) const {
-    const SDL_Rect bar    = barRect(part);
-    const bool vertical   = part == Part::Vertical;
-    const int most        = vertical ? maxOffset().y : maxOffset().x;
-    const int inset       = px(kTrackInset);
-    const int track       = (vertical ? bar.h : bar.w) - inset * 2;
-    if (bar.w <= 0 || bar.h <= 0 || most <= 0 || track <= 0) return {0, 0, 0, 0};
+    const SDL_Rect bar  = barRect(part);
+    const bool vertical = part == Part::Vertical;
+    const int inset     = px(kTrackInset);
+    const int track     = (vertical ? bar.h : bar.w) - inset * 2;
 
-    const int view   = vertical ? viewport_.h : viewport_.w;
-    const int extent = vertical ? extent_.y : extent_.x;
-    const int length = std::min(std::max(static_cast<int>(static_cast<long long>(track) * view / extent), px(kMinThumb)),
-                                track);
-    const int offset = vertical ? offset_.y : offset_.x;
-    const int start  = inset + static_cast<int>(static_cast<long long>(track - length) * offset / most);
+    // How much is in view of the whole, and how far along: the content's
+    // offset, or the app's range
+    double view, whole, at;
+    if (vertical && barRange_) {
+        view  = std::max(barRange_->page, 0.0);
+        whole = barRange_->range;
+        at    = barRange_->position;
+    } else {
+        view  = vertical ? viewport_.h : viewport_.w;
+        whole = vertical ? extent_.y : extent_.x;
+        at    = vertical ? offset_.y : offset_.x;
+    }
+    const double most = whole - view;
+    if (bar.w <= 0 || bar.h <= 0 || !(most > 0) || track <= 0) return {0, 0, 0, 0};
+    at = at > 0 ? std::min(at, most) : 0.0; // Also NaN
+
+    const int length = std::min(std::max(static_cast<int>(track * view / whole), px(kMinThumb)), track);
+    const int start  = inset + static_cast<int>((track - length) * at / most);
     return vertical ? SDL_Rect{bar.x, bar.y + start, bar.w, length} : SDL_Rect{bar.x + start, bar.y, length, bar.h};
 }
 
@@ -335,13 +357,37 @@ bool ScrollViewer::pressBar(Part part, int x, int y) {
 
     // Pressing the track pages towards the pointer; pressing the thumb drags it
     if (along < start || along >= start + length) {
+        if (vertical && barRange_) {
+            moveBar(barRange_->position + (along < start ? -barRange_->page : barRange_->page));
+            return false; // The thumb moves when the app sets the new position
+        }
         const int by = along < start ? -page(vertical) : page(vertical);
         return vertical ? scrollBy(0, by) : scrollBy(by, 0);
     }
-    dragging_   = part;
-    dragStart_  = along;
-    dragOffset_ = vertical ? offset_.y : offset_.x;
+    dragging_ = part;
+    startDrag(along);
     return true; // The thumb thickens while dragged
+}
+
+void ScrollViewer::startDrag(int along) {
+    const bool vertical = dragging_ == Part::Vertical;
+    dragStart_          = along;
+    dragOffset_         = vertical ? offset_.y : offset_.x;
+    dragsRange_         = vertical && barRange_;
+    dragPosition_ = barMovedTo_ = dragsRange_ ? barRange_->position : 0.0;
+}
+
+double ScrollViewer::clampToBar(double position) const {
+    const double most = std::max(barRange_->range - barRange_->page, 0.0);
+    return position > 0 ? std::min(position, most) : 0.0; // Also NaN
+}
+
+void ScrollViewer::moveBar(double position) {
+    position = clampToBar(position);
+    if (position == barRange_->position || !onVerticalBarMoved) return;
+    notify([this, position] {
+        if (onVerticalBarMoved) onVerticalBarMoved(position);
+    });
 }
 
 bool ScrollViewer::dragTo(int x, int y) {
@@ -351,10 +397,20 @@ bool ScrollViewer::dragTo(int x, int y) {
     const int travel     = (vertical ? bar.h - thumb.h : bar.w - thumb.w) - px(kTrackInset) * 2;
     if (thumb.w <= 0 || travel <= 0) return false;
 
+    // A bar range set or cleared during the drag: go on from here
+    if (vertical && dragsRange_ != barRange_.has_value()) startDrag(y);
+
     // The thumb follows the pointer: its travel spans the whole offset range
-    const int most  = vertical ? maxOffset().y : maxOffset().x;
     const int moved = (vertical ? y : x) - dragStart_;
-    const int to    = dragOffset_ + static_cast<int>(static_cast<long long>(moved) * most / travel);
+    if (vertical && barRange_) {
+        const double to = clampToBar(dragPosition_ + moved * (barRange_->range - barRange_->page) / travel);
+        if (to == barMovedTo_) return false; // Reported once, even if the app keeps another position
+        barMovedTo_ = to;
+        moveBar(to);
+        return false;
+    }
+    const int most = vertical ? maxOffset().y : maxOffset().x;
+    const int to   = dragOffset_ + static_cast<int>(static_cast<long long>(moved) * most / travel);
     return vertical ? scrollTo(offset_.x, to) : scrollTo(to, offset_.y);
 }
 

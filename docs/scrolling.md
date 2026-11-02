@@ -114,6 +114,42 @@ already set, rather than `SDL_SetRenderClipRect`, which would replace it.
 A custom container that clips its children overrides `childClip()`, so
 clicks outside it don't reach them.
 
+## A bar of the app's own
+
+Content that only lays out what is in view, such as a log of a million lines
+showing the thirty on screen, can't be scrolled by its offset: there is
+nothing below to scroll to. `setVerticalBarRange()` makes the vertical bar
+show a range of the app's choosing instead, in its own units: a `range` that
+long, of which the thumb covers `position` to `position + page`.
+
+```cpp
+using velo::ScrollViewer;
+auto show = [&](double first) {
+    top = static_cast<size_t>(first);  // Whole lines
+    rows->showFrom(top);               // The app's widget: the lines in view
+    viewer->setVerticalBarRange(ScrollViewer::BarRange{double(top), double(lineCount), double(rows->linesInView())});
+};
+viewer->onVerticalBarMoved = show;     // Dragging the thumb or pressing the track
+show(0);
+```
+
+- Under `auto`, the bar shows while `page` is less than `range`, whatever
+  the content's size; `visible` always shows it, without a thumb while the
+  range fits, and `hidden` and `disabled` never do.
+- `onVerticalBarMoved(position)` reports where the user moved the bar,
+  clamped to 0 to `range - page`: where the dragged thumb now is, or a
+  `page` up or down for a press on the track. The bar doesn't move by
+  itself: it shows the new position once the app sets it, so an app that
+  snaps to whole lines shows the thumb where the lines are. A drag reports
+  each new place once, whether or not the app followed it.
+- Only the bar changes: `offset()`, `onScrolled`, the wheel and the keys
+  still scroll the content, if it is taller than the viewport. To move the
+  range with the keys, override `scrollByKey()`; for the wheel, a subclass
+  can take `SDL_EVENT_MOUSE_WHEEL` in `handleEvent()`.
+- `setVerticalBarRange(std::nullopt)` gives the bar back to the content's
+  offset. Setting a new position only repaints; a range that starts or stops
+  fitting lays out again, as the bar comes or goes.
+
 ## Limitations
 
 - Scroll viewers jump rather than animate, and scroll bars have no arrow
@@ -121,4 +157,8 @@ clicks outside it don't reach them.
 - Dragging a selection or a pressed button past the edge doesn't scroll.
 - A scroll viewer doesn't take focus itself.
 - The content is measured whole, so very long lists cost layout time for
-  every item (repaints only draw what is in view).
+  every item (repaints only draw what is in view). Content that lays out only
+  what is in view can drive the bar with
+  [a range of its own](#a-bar-of-the-apps-own).
+- Only the vertical bar can show a range of the app's own, and the wheel and
+  keys don't move it without a subclass.

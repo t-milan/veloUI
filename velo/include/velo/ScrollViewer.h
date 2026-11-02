@@ -2,6 +2,7 @@
 
 #include "velo/Widget.h"
 
+#include <optional>
 #include <utility>
 
 namespace velo {
@@ -50,6 +51,33 @@ public:
     // goes to the innermost scroll viewer under the pointer that has onZoom.
     // Without one, Ctrl+wheel scrolls like the wheel.
     std::function<void(float notches, SDL_Point at)> onZoom;
+
+    // What the vertical bar shows instead of the content's offset, in the app's
+    // own units: a range that long, of which the thumb covers position to
+    // position + page. For content that only lays out what is in view, such
+    // as the rows of a very long list: the bar stands for all of them. Under
+    // Auto the bar shows while page is less than range, whatever the content's
+    // size; Visible always shows it, Hidden and Disabled never do. Moving the
+    // bar only reports, to onVerticalBarMoved; the wheel and keys still scroll
+    // the content, if it is taller than the viewport.
+    struct BarRange {
+        double position = 0; // Where the thumb starts, 0 to range - page
+        double range    = 0; // The whole length the bar stands for
+        double page     = 0; // How much of it is in view: the thumb's length
+        bool operator==(const BarRange& o) const { return position == o.position && range == o.range && page == o.page; }
+        bool operator!=(const BarRange& o) const { return !(*this == o); }
+    };
+
+    // nullopt: the bar shows the content's offset, as by default. Set it again
+    // whenever position (or the rest) changes, e.g. from onVerticalBarMoved.
+    void setVerticalBarRange(std::optional<BarRange> range);
+    const std::optional<BarRange>& verticalBarRange() const { return barRange_; }
+
+    // While a bar range is set: the position the user moved the bar to,
+    // clamped to 0 to range - page. Dragging the thumb reports where it would
+    // be; pressing the track reports a page (range.page) towards the pointer.
+    // The bar shows the new position once setVerticalBarRange() sets it.
+    std::function<void(double position)> onVerticalBarMoved;
 
     ScrollBar verticalScrollBar() const { return vertical_; }
     ScrollBar horizontalScrollBar() const { return horizontal_; }
@@ -110,6 +138,9 @@ private:
     Part barAt(int x, int y) const;
     bool pressBar(Part part, int x, int y); // Starts a thumb drag or pages
     bool dragTo(int x, int y);
+    void startDrag(int along);     // From the pointer's position along the dragged bar
+    double clampToBar(double position) const; // To the bar range: 0 to range - page
+    void moveBar(double position); // Reports a position on the bar range
     bool passToContent(const SDL_Event& e, int x, int y);
 
     ScrollBar vertical_   = ScrollBar::Auto;
@@ -125,11 +156,15 @@ private:
     bool laidOut_       = false;
     float offsetScale_  = 1.0f;   // The scale offset_ is for
     SDL_FPoint wheelRest_ = {0, 0}; // Fractions of a pixel left from smooth (touchpad) scrolling
+    std::optional<BarRange> barRange_; // What the vertical bar shows, if not the content's offset
 
     Part hot_            = Part::None; // The bar under the pointer
     Part dragging_       = Part::None; // The bar whose thumb is being dragged
     int dragStart_       = 0;          // Pointer position along the bar when the drag started
     int dragOffset_      = 0;          // Offset when the drag started
+    bool dragsRange_     = false;      // The drag moves the bar range, not the content
+    double dragPosition_ = 0;          // The bar range's position when the drag started
+    double barMovedTo_   = 0;          // The position last reported during the drag
     bool contentPressed_ = false;      // A press began in the viewport: the content gets the mouse until release
 };
 

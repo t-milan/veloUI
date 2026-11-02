@@ -1,7 +1,7 @@
 // Margins and ScrollViewer: margin layout and parsing, viewport and scroll bar
 // layout, clamping and bringIntoView, then in windows (on SDL's offscreen
 // video driver) the wheel, nested scroll viewers, the scroll bar, scroll keys,
-// scrolling the focus into view and clipped mouse input, onScrolled,
+// scrolling the focus into view and clipped mouse input, bar ranges, onScrolled,
 // Window::updateLayout() and Ctrl+wheel zooming. Also ClipScope.
 #include <velo/Application.h>
 #include <velo/Document.h>
@@ -429,6 +429,124 @@ TEST_CASE(scroll_bar_track_pages_and_thumb_drags) {
     motion(window, 150, 60);
     f.app.processEvents();
     CHECK_EQ(sv.offset().y, 168);
+    CHECK_EQ(clicks, 0);
+}
+
+TEST_CASE(scroll_bar_range_decides_whether_the_bar_shows) {
+    auto doc = load(R"(
+        <Window><StackPanel orientation="horizontal" padding="0" spacing="0">
+            <ScrollViewer id="auto" width="100" height="100">
+                <Button id="a" text="A" width="auto" height="40" />
+            </ScrollViewer>
+            <ScrollViewer id="tall" width="100" height="100">
+                <Button id="t" text="T" width="auto" height="300" />
+            </ScrollViewer>
+            <ScrollViewer id="visible" vscroll="visible" width="100" height="100">
+                <Button id="v" text="V" width="auto" height="40" />
+            </ScrollViewer>
+            <ScrollViewer id="hidden" vscroll="hidden" width="100" height="100">
+                <Button id="h" text="H" width="auto" height="40" />
+            </ScrollViewer>
+        </StackPanel></Window>)");
+    layout(doc, 400, 100);
+    auto* fits = doc.getById<ScrollViewer>("auto");
+    CHECK_EQ(str(fits->viewport()), std::string("0,0 100x100"));
+
+    // Under Auto, a bar while the page is less than the range, though the content fits
+    fits->setVerticalBarRange(ScrollViewer::BarRange{0, 10, 5});
+    layout(doc, 400, 100);
+    CHECK_EQ(str(fits->viewport()), std::string("0,0 88x100"));
+    CHECK_EQ(rectOf(doc, "a"), std::string("0,0 88x40")); // Beside the bar
+    CHECK_EQ(str(fits->maxOffset()), std::string("0,0"));
+    fits->setVerticalBarRange(ScrollViewer::BarRange{0, 10, 10});
+    layout(doc, 400, 100);
+    CHECK_EQ(str(fits->viewport()), std::string("0,0 100x100"));
+    fits->setVerticalBarRange(ScrollViewer::BarRange{0, 10, 5});
+    fits->setVerticalBarRange(std::nullopt); // The content's offset again
+    layout(doc, 400, 100);
+    CHECK_EQ(str(fits->viewport()), std::string("0,0 100x100"));
+    CHECK(!fits->verticalBarRange());
+
+    // Taller content with a range that fits: no bar, but the content still scrolls
+    auto* tall = doc.getById<ScrollViewer>("tall");
+    tall->setVerticalBarRange(ScrollViewer::BarRange{0, 3, 5});
+    layout(doc, 400, 100);
+    CHECK_EQ(str(tall->viewport()), std::string("100,0 100x100"));
+    CHECK(tall->scrollTo(0, 50));
+    CHECK_EQ(rectOf(doc, "t"), std::string("100,-50 100x300"));
+
+    // Visible always has a bar; Hidden never does
+    auto* visible = doc.getById<ScrollViewer>("visible");
+    auto* hidden  = doc.getById<ScrollViewer>("hidden");
+    visible->setVerticalBarRange(ScrollViewer::BarRange{0, 3, 5});
+    hidden->setVerticalBarRange(ScrollViewer::BarRange{0, 10, 5});
+    layout(doc, 400, 100);
+    CHECK_EQ(str(visible->viewport()), std::string("200,0 88x100"));
+    CHECK_EQ(str(hidden->viewport()), std::string("300,0 100x100"));
+}
+
+TEST_CASE(scroll_bar_range_reports_where_the_bar_moves) {
+    AppFixture f;
+    Window& window = f.app.createWindow(kWindow);
+    ScrollViewer& sv = viewer(window);
+    int clicks = 0;
+    countClicks(window, clicks);
+    std::vector<double> moves;
+    bool follow = true; // The app sets each position it is told
+    sv.onVerticalBarMoved = [&](double position) {
+        moves.push_back(position);
+        if (follow) sv.setVerticalBarRange(ScrollViewer::BarRange{position, 1000, 100});
+    };
+    sv.setVerticalBarRange(ScrollViewer::BarRange{0, 1000, 100});
+    window.updateLayout();
+    CHECK_EQ(str(sv.viewport()), std::string("0,40 288x160"));
+    // Track 42..198 (156 px); the thumb is 156 * 100 / 1000 = 15, at least 24
+    // px, so it travels 132 px: at the top, 42..66
+
+    click(window, 294, 150); // The track below the thumb: a page down
+    f.app.processEvents();
+    CHECK_EQ(moves.size(), size_t(1));
+    CHECK_EQ(moves.back(), 100.0);
+    CHECK_EQ(sv.offset().y, 0); // The content didn't move
+
+    // The thumb is now at 42 + 132 * 100 / 900 = 56: above it pages up
+    click(window, 294, 50);
+    f.app.processEvents();
+    CHECK_EQ(moves.size(), size_t(2));
+    CHECK_EQ(moves.back(), 0.0);
+    click(window, 294, 41); // Above the thumb at the top: nothing to report
+    f.app.processEvents();
+    CHECK_EQ(moves.size(), size_t(2));
+
+    // Dragging: 66 px is half the travel
+    mouseButton(window, SDL_EVENT_MOUSE_BUTTON_DOWN, 294, 50);
+    motion(window, 294, 50 + 66);
+    f.app.processEvents();
+    CHECK_EQ(moves.size(), size_t(3));
+    CHECK_EQ(moves.back(), 450.0);
+    motion(window, 150, 50 + 500); // Past the end, away from the bar: clamped
+    motion(window, 150, 50 + 600); // No further: not reported again
+    f.app.processEvents();
+    CHECK_EQ(moves.size(), size_t(4));
+    CHECK_EQ(moves.back(), 900.0);
+
+    // An app that keeps its own position: each new place is still reported once
+    follow = false;
+    motion(window, 150, 50 + 33);
+    motion(window, 150, 50 + 33);
+    f.app.processEvents();
+    CHECK_EQ(moves.size(), size_t(5));
+    CHECK_EQ(moves.back(), 225.0);
+    mouseButton(window, SDL_EVENT_MOUSE_BUTTON_UP, 150, 50 + 33);
+    f.app.processEvents();
+    CHECK_EQ(sv.verticalBarRange()->position, 900.0);
+    CHECK_EQ(sv.offset().y, 0);
+
+    // The wheel still scrolls the content
+    wheel(window, 150, 100, -1.0f);
+    f.app.processEvents();
+    CHECK_EQ(sv.offset().y, 48);
+    CHECK_EQ(moves.size(), size_t(5));
     CHECK_EQ(clicks, 0);
 }
 

@@ -72,7 +72,8 @@ without a window.
 - **Margins and scrolling.** Any widget can have a `margin`, and a
   `ScrollViewer` scrolls its content with Windows 11 style scroll bars, the
   wheel and the keyboard, follows the keyboard focus, reports its scroll
-  position and passes on Ctrl+wheel for zooming; see
+  position, passes on Ctrl+wheel for zooming and can show a range of the
+  app's own on its bar; see
   [Margins](docs/layout.md#margins) and [Scrolling](docs/scrolling.md).
 - **Tabs.** A `TabControl` with horizontal or vertical tabs on any side,
   Qt-like folder tabs or Windows 11 selector tabs, regular or compact,
