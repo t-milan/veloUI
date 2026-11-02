@@ -431,7 +431,8 @@ Window* Application::findWindow(SDL_WindowID id) const {
     if (!id) return nullptr;
     for (const auto& window : windows_) {
         if (!window->open_) continue;
-        if (SDL_GetWindowID(window->window_) == id || (window->popup_ && window->popupID_ == id)) {
+        // Its own events, and those of its popups: the dropdown's and each submenu's
+        if (SDL_GetWindowID(window->window_) == id || (window->popup_ && window->popupRectOf(id))) {
             return window.get();
         }
     }
