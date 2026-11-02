@@ -12,6 +12,9 @@ ctest --test-dir build --output-on-failure
     window
   - layout: alignment, margins, both StackPanel orientations, Grid track
     sizing, spans and placement, using a fake text measurer
+  - borders: markup and its errors, the room the padding and border take
+    (also scaled), see-through only without a background, drawing fixed
+    and card colors, rounded corners and a border alone
   - scroll viewers: markup, viewport and scroll bar layout, clamping,
     bringing rects into view; in windows the wheel (also nested and
     sideways), the scroll bar, scroll keys, scrolling the focus into view,

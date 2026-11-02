@@ -1,5 +1,6 @@
 #include "velo/Document.h"
 
+#include "velo/Border.h"
 #include "velo/ComboBox.h"
 #include "velo/Grid.h"
 #include "velo/GridSplitter.h"
@@ -239,6 +240,15 @@ ScrollViewer::ScrollBar scrollBar(const Attributes& attrs, const char* name, Scr
                          "'auto', 'visible', 'hidden' or 'disabled'");
 }
 
+// A Border's background or borderbrush: "none", "card" (the theme's) or #RRGGBB
+Border::Paint paint(const Attributes& attrs, const char* name) {
+    const std::string value = toLower(trim(attrs.text(name, "none")));
+    if (value == "none") return Border::Paint::none();
+    if (value == "card") return Border::Paint::card();
+    if (const auto fixed = Attributes::toColor(value)) return Border::Paint::fixed(*fixed);
+    attrs.invalid(name, attrs.text(name), "'none', 'card' or a color as #RRGGBB");
+}
+
 // The icon at path, see velo::loadIcon()
 std::shared_ptr<Image> iconAt(const MarkupNode& node, const std::string& path) {
     try {
@@ -321,7 +331,7 @@ std::optional<CustomElement> customElement(const std::string& tag) {
 // the elements that only go inside others
 constexpr std::string_view kBuiltInElements[] = {
     "Window", "Menu", "MenuItem", "Separator", "ContextMenu", "DropdownMenu", "StackPanel", "Grid", "GridSplitter",
-    "ScrollViewer", "Label", "Button", "IconButton", "Slider", "TextBox", "CheckBox", "RadioButton",
+    "Border", "ScrollViewer", "Label", "Button", "IconButton", "Slider", "TextBox", "CheckBox", "RadioButton",
     "ComboBox", "Item", "TabControl", "TabItem", "TabStrip", "TreeView", "TreeViewItem",
 };
 
@@ -549,6 +559,19 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
         grid->setRowSpacing(attrs.number("rowspacing", spacing, 0));
         grid->setColumnSpacing(attrs.number("columnspacing", spacing, 0));
         widget = std::move(grid);
+    } else if (node.tag == "Border") {
+        checkAttributes(node, {"background", "borderbrush", "borderthickness", "cornerradius", "padding"});
+        auto border = std::make_unique<Border>();
+        border->setBackground(paint(attrs, "background"));
+        border->setBorderBrush(paint(attrs, "borderbrush"));
+        border->setBorderThickness(attrs.number("borderthickness", 1, 0));
+        border->setCornerRadius(attrs.number("cornerradius", 0, 0));
+        const Thickness padding = attrs.thickness("padding", {});
+        if (padding.left < 0 || padding.top < 0 || padding.right < 0 || padding.bottom < 0) {
+            attrs.invalid("padding", attrs.text("padding"), "whole numbers, 0 or more");
+        }
+        border->setPadding(padding);
+        widget = std::move(border);
     } else if (node.tag == "GridSplitter") {
         checkAttributes(node, {"resizedirection", "minsize", "maxsize"});
         checkNoContent(node);

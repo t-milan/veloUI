@@ -98,6 +98,54 @@ on Windows: dragging a text selection in the pages carries on under the
 search bar, and dragging from the button over the pages doesn't hover or
 click anything there.
 
+## Borders
+
+A `Border` draws a background, a border or both behind its content, with
+optional rounded corners, and keeps the content inside a padding. A search
+bar on a card, for example:
+
+```xml
+<Border background="card" borderbrush="card" cornerradius="8" padding="12,8">
+    <Grid columns="*,auto" columnspacing="8">
+        <TextBox id="search" placeholder="Search documents" />
+        <Button column="1" text="Find" width="80" height="32" />
+    </Grid>
+</Border>
+```
+
+`card` is the theme's `cardBg` and `cardBorder`, which follow the theme: an
+opaque panel a shade off the window background with a faint outline, like
+the cards of Windows 11's Settings. A `#RRGGBB` color stays the same in
+every theme, so text on it, which follows the theme, may need a fixed
+`color` too. Leaving `background` or `borderbrush` out (or `none`) draws
+none.
+
+The border is drawn inside the bounds, `borderthickness` wide, and takes
+that much room only while it has a color. A `Border` is as large as its
+content plus the padding and the border on each side; stretched, it gives
+its content the space inside them. Its children lie on top of each other
+there, as in one grid cell: usually it has one, a panel. The content isn't
+clipped to the rounded corners, so give it padding to keep it clear of
+them.
+
+Without a background, a `Border` is see-through like a `StackPanel` (see
+[Overlapping widgets](#overlapping-widgets)); with one, it covers the
+widgets under it, also where it has no child.
+
+From code:
+
+```cpp
+auto card = std::make_unique<velo::Border>();
+card->setBackground(velo::Border::Paint::card());
+card->setBorderBrush(SDL_Color{0xC1, 0x9C, 0x00, 255}); // Fixed
+card->setCornerRadius(8);
+card->setPadding({12, 8, 12, 8});
+card->addChild(std::move(content));
+```
+
+`backgroundIn(theme)` and `borderBrushIn(theme)` give the colors it draws
+with.
+
 ## Grid splitters
 
 A `GridSplitter` lets the user resize a column of its grid by dragging, such
@@ -254,4 +302,8 @@ top where children overlap (`topChildAt()`).
   on one line, and so do message boxes.
 - Wrapped lines are left-aligned (no centered or right-aligned lines), and
   break only at spaces, not after hyphens.
-- `padding` is the same on every side (use a child's `margin` otherwise).
+- A `StackPanel`'s or `Grid`'s `padding` is the same on every side (use a
+  child's `margin`, or a `Border`, otherwise).
+- A `Border`'s border is equally wide on every side. Without an opaque
+  background, a border wider than the corner radius is drawn only as wide
+  as the radius.

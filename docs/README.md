@@ -7,7 +7,7 @@ Start with the [README](../README.md) for building VeloUI and a first program.
 - [Markup reference](markup.md): elements, attributes, an app's own widgets
   as elements, and markup errors
 - [Layout](layout.md): the two layout passes, `StackPanel`, `Grid`,
-  `GridSplitter`, margins, wrapping text and custom containers
+  `Border`, `GridSplitter`, margins, wrapping text and custom containers
 - [Scrolling](scrolling.md): `ScrollViewer`, scroll bars, the wheel and keys,
   following the scroll position and zooming
 - [Menus](menus.md): the menu bar, access keys and shortcuts
@@ -44,6 +44,7 @@ Most guides end with what isn't supported yet in their area.
 ```
 velo/include/velo/
   Application.h          SDL lifetime, fonts and the event loop; creates windows; post() to the UI thread
+  Border.h               Border: a background, border and rounded corners behind its content, with padding
   ComboBox.h             drop-down list
   Document.h             UIDocument and UIFactory (markup -> widget tree)
   Grid.h                 Grid panel and GridLength track sizes

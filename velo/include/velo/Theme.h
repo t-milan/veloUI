@@ -105,6 +105,11 @@ struct Theme {
     SDL_Color toolTipBorder = {224, 224, 224, 255}; // #E0E0E0
     SDL_Color toolTipText   = {26, 26, 26, 255};    // #1A1A1A
 
+    // Border's background="card" and borderbrush="card": a panel set apart
+    // from the window background, like the cards of Windows 11's Settings
+    SDL_Color cardBg     = {251, 251, 251, 255}; // #FBFBFB
+    SDL_Color cardBorder = {0, 0, 0, 15};        // Faint outline, translucent over cardBg
+
     static Theme light();   // Windows 11 light: the defaults above
     static Theme dark();    // Windows 11 dark
     static Theme classic(); // VeloUI's original look: zinc greys, blue buttons, square corners

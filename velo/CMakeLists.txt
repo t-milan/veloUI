@@ -1,5 +1,6 @@
 add_library(velo STATIC
     src/Application.cpp
+    src/Border.cpp
     src/ComboBox.cpp
     src/Document.cpp
     src/Grid.cpp

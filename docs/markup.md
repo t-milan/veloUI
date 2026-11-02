@@ -19,6 +19,7 @@ one `Menu` (see [Menus](menus.md)), before or after the content.
 | `Window`     | `title` ("VeloUI Application"), `width` (420), `height` (250), `bg` (the theme's `windowBg`), `chrome` (`custom`), `resizable` (`true`), `icon` (built-in), `renderer` (`software`) |
 | `StackPanel` | `orientation` (`vertical` or `horizontal`), `padding` (24), `spacing` (14) |
 | `Grid`       | `rows` (`*`), `columns` (`*`), `padding` (0), `spacing` (0), `rowspacing`, `columnspacing` (both default to `spacing`) |
+| `Border`     | `background` (`none`), `borderbrush` (`none`): `none`, `card` (the theme's card colors) or `#RRGGBB`; `borderthickness` (1), `cornerradius` (0), `padding` (0: `8`, `8,4` or `8,4,8,0` like `margin`); contains the content. See [Borders](layout.md#borders). |
 | `GridSplitter` | `resizedirection` (`columns` or `rows`), `minsize` (0), `maxsize` (0: no limit). Goes in a `Grid` column (row) of its own; 5 px across. See [Grid splitters](layout.md#grid-splitters). |
 | `ScrollViewer` | `vscroll` (`auto`), `hscroll` (`disabled`): `auto`, `visible`, `hidden` or `disabled`; contains the content |
 | `Label`      | `text`, `color` (`primary`, `secondary` or `#RRGGBB`), `style` (`body`; also `caption`, `captionstrong`, `bodystrong`, `subtitle` or `title`, see [Text styles](text-styles.md)), `wrap` (`false`: `true` wraps the text to the width it gets, see [Wrapping](layout.md#wrapping)). Sizes to its text, at least 26 px tall. |
@@ -69,8 +70,8 @@ title bar, taskbar and Alt+Tab; without it VeloUI draws a default icon.
 [Benchmarks](benchmarks.md) for when that's the better choice).
 
 Colors must be `#RRGGBB`. Leave them out where you can: a `Label`'s
-`primary` and `secondary` colors and the window background come from the
-theme, so they work in both light and dark mode.
+`primary` and `secondary` colors, a `Border`'s `card` colors and the window
+background come from the theme, so they work in both light and dark mode.
 
 Attribute values must be in double quotes and are taken as written:
 character entities (`&amp;` etc.) are not supported. Comments

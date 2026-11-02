@@ -32,7 +32,8 @@ buttons use `toggleBg`, `toggleBgHover`, `toggleBgPressed` and `toggleBorder`.
 Icon buttons use `toolHover`, `toolPressed`, `toolChecked` and
 `toolCheckedBorder`, and draw monochrome icons in `textPrimary`; sliders use
 `sliderTrack`, `sliderThumb`, `sliderThumbBorder` and `sliderTick` with the
-accent colors (see [Icon buttons, images and sliders](toolbars.md)). Grid
+accent colors (see [Icon buttons, images and sliders](toolbars.md)). A `Border`'s `card` colors are `cardBg` and `cardBorder`
+(see [Borders](layout.md#borders)). Grid
 splitters draw their line in `divider`, translucent in the light and dark
 themes so it shows over any background.
 Disabled widgets draw their text in `textDisabled`, and buttons, text boxes,
@@ -43,7 +44,7 @@ border of custom-chrome windows and the title bar with `chrome="system"`.
 The built-in window icon is drawn in `accentNormal`.
 
 Widgets look colors up in the theme when they draw, so nothing needs rebuilding
-when it changes. Colors fixed in markup (`bg`, a `Label`'s `#RRGGBB`) stay as
+when it changes. Colors fixed in markup (`bg`, a `Label`'s or a `Border`'s `#RRGGBB`) stay as
 they are in every theme. From code, `Label::setTone()` picks the theme's
 primary or secondary text color and `Label::setColor()` fixes one.
 

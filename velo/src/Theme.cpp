@@ -83,6 +83,9 @@ Theme Theme::dark() {
     t.toolTipBg     = t.menuBg;
     t.toolTipBorder = t.menuBorder;
     t.toolTipText   = t.menuText;
+
+    t.cardBg     = rgb(0x2B2B2B);
+    t.cardBorder = rgb(0x000000, 25);
     return t;
 }
 
@@ -155,6 +158,9 @@ Theme Theme::classic() {
     t.toolTipBg     = t.menuBg;
     t.toolTipBorder = t.menuBorder;
     t.toolTipText   = t.menuText;
+
+    t.cardBg     = rgb(0x27272A); // Zinc 800
+    t.cardBorder = rgb(0x3F3F46); // Zinc 700
     return t;
 }
 
@@ -226,6 +232,9 @@ Theme Theme::nord() {
     t.toolTipBg     = t.menuBg;
     t.toolTipBorder = t.menuBorder;
     t.toolTipText   = t.menuText;
+
+    t.cardBg     = rgb(0x3B4252);
+    t.cardBorder = rgb(0x4C566A);
     return t;
 }
 
