@@ -748,3 +748,20 @@ TEST_CASE(menu_group_markup_errors) {
     CHECK_EQ(menuMarkupError(R"(<Window><Menu><MenuItem header="V" group="g" /></Menu></Window>)"),
              std::string("line 1, column 15: a top-level <MenuItem> can't be in a group, only the items inside a menu"));
 }
+
+TEST_CASE(menu_held_enter_doesnt_choose_for_what_opened_the_menu) {
+    MenuFixture f;
+    f.altTap(); // Focuses the bar on File
+    f.send(key(SDL_EVENT_KEY_DOWN, SDLK_RETURN));
+    CHECK_EQ(f.bar.openIndex(), kFile);
+    CHECK_EQ(f.bar.highlightedItem(), kOpen);
+    SDL_Event repeat = key(SDL_EVENT_KEY_DOWN, SDLK_RETURN);
+    repeat.key.repeat = true;
+    CHECK(f.send(repeat)); // Taken, but chooses nothing
+    CHECK(f.bar.isOpen());
+    f.send(key(SDL_EVENT_KEY_UP, SDLK_RETURN));
+    f.press(SDLK_RETURN);
+    CHECK(!f.bar.isOpen());
+    f.bar.runPendingCommands();
+    CHECK_EQ(f.opened, 1);
+}

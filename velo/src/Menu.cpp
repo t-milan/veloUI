@@ -268,6 +268,100 @@ struct MenuDropdown {
     }
 };
 
+// Activates the commands queued in pending that are still enabled; true if any ran
+static bool runCommands(std::vector<MenuItem*>& pending) {
+    if (pending.empty()) return false;
+    std::vector<MenuItem*> commands;
+    commands.swap(pending); // Commands may queue more, e.g. by sending key events
+    bool ran = false;
+    for (MenuItem* item : commands) {
+        if (!item->isEnabled()) continue; // Disabled since it was chosen, e.g. by an earlier command
+        item->activate();
+        ran = true;
+    }
+    return ran;
+}
+
+// --- MenuLevels ---
+inline void MenuLevels::open(const Items& items, const SDL_Rect& box, bool highlightFirst) {
+    levels_.assign(1, Level{&items, &box, highlightFirst ? MenuDropdown::next(items, -1, 1) : -1});
+}
+
+inline bool MenuLevels::contains(int x, int y) const {
+    for (const Level& level : levels_) {
+        if (velo::contains(*level.box, x, y)) return true;
+    }
+    return false;
+}
+
+inline bool MenuLevels::hover(int x, int y) {
+    if (levels_.empty()) return false;
+    Level& top     = levels_.back();
+    const int next = MenuDropdown::selectableAt(*top.items, *top.box, x, y);
+    if (next == top.highlighted) return false;
+    top.highlighted = next;
+    return true;
+}
+
+inline MenuItem* MenuLevels::selectableAt(int x, int y) const {
+    if (levels_.empty()) return nullptr;
+    const Level& top = levels_.back();
+    const int item   = MenuDropdown::selectableAt(*top.items, *top.box, x, y);
+    return item >= 0 ? (*top.items)[item].get() : nullptr;
+}
+
+bool MenuLevels::handleKey(const SDL_KeyboardEvent& key, SDL_Keycode sym, MenuItem*& chosen) {
+    if (levels_.empty()) return false;
+    Level& top         = levels_.back();
+    const Items& items = *top.items;
+    switch (sym) {
+    case SDLK_UP:
+    case SDLK_DOWN:
+        top.highlighted = MenuDropdown::next(items, top.highlighted, sym == SDLK_DOWN ? 1 : -1);
+        return true;
+    case SDLK_HOME:
+    case SDLK_END:
+        top.highlighted = MenuDropdown::next(items, -1, sym == SDLK_HOME ? 1 : -1);
+        return true;
+    case SDLK_RETURN:
+    case SDLK_KP_ENTER:
+    case SDLK_SPACE:
+        if (top.highlighted >= 0 && !key.repeat) chosen = items[top.highlighted].get();
+        return true;
+    default:
+        break;
+    }
+
+    // A unique access key chooses its item; a shared one cycles the highlight through them
+    const char accessKey = accessKeyOf(sym);
+    if (!accessKey || key.repeat || (key.mod & SDL_KMOD_CTRL)) return false;
+    int matches     = 0;
+    const int first = MenuDropdown::withAccessKey(items, top.highlighted, accessKey, matches);
+    if (matches == 1) {
+        chosen = items[first].get();
+    } else if (matches > 1) {
+        top.highlighted = first;
+    }
+    return true;
+}
+
+inline bool MenuLevels::clearDisabledHighlight() {
+    bool cleared = false;
+    for (Level& level : levels_) {
+        if (level.highlighted >= 0 && !(*level.items)[level.highlighted]->selectable()) {
+            level.highlighted = -1; // Down or Up highlights an enabled item again
+            cleared           = true;
+        }
+    }
+    return cleared;
+}
+
+void MenuLevels::render(RenderContext& ctx, SDL_Point origin, bool cues, bool shadow) const {
+    for (const Level& level : levels_) {
+        MenuDropdown::render(ctx, *level.items, *level.box, origin, level.highlighted, cues, shadow);
+    }
+}
+
 // --- Shortcut ---
 bool Shortcut::matches(const SDL_KeyboardEvent& e) const {
     const SDL_Keymod mod = e.mod;
@@ -416,7 +510,8 @@ void MenuBar::close() {
 }
 
 void MenuBar::closeMenus() {
-    openIndex_ = hotIndex_ = itemIndex_ = -1;
+    openIndex_ = hotIndex_ = -1;
+    levels_.close();
     focused_ = keyboardCues_ = false;
 }
 
@@ -439,24 +534,11 @@ bool MenuBar::closeDisabled() {
         }
         return true;
     }
-    if (isOpen() && itemIndex_ >= 0 && !openMenu()->items_[itemIndex_]->selectable()) {
-        itemIndex_ = -1; // Down or Up highlights an enabled item again
-        return true;
-    }
-    return false;
+    return levels_.clearDisabledHighlight();
 }
 
 bool MenuBar::runPendingCommands() {
-    if (pending_.empty()) return false;
-    std::vector<MenuItem*> commands;
-    commands.swap(pending_); // Commands may queue more, e.g. by sending key events
-    bool ran = false;
-    for (MenuItem* item : commands) {
-        if (!item->isEnabled()) continue; // Disabled since it was chosen, e.g. by an earlier command
-        item->activate();
-        ran = true;
-    }
-    return ran;
+    return runCommands(pending_);
 }
 
 bool MenuBar::handleEvent(const SDL_Event& e) {
@@ -545,47 +627,37 @@ bool MenuBar::handleKeyDown(const SDL_KeyboardEvent& key) {
     }
     case SDLK_UP:
     case SDLK_DOWN:
-        if (!isOpen()) open(hotIndex_, false); // Down opens on the first item, Up on the last
-        moveHighlight(sym == SDLK_DOWN ? 1 : -1);
-        return true;
+        if (!isOpen()) open(hotIndex_, false); // Then the dropdown moves to its first item, or for Up its last
+        if (!isOpen()) return true;
+        break;
     case SDLK_HOME:
     case SDLK_END:
-        if (isOpen()) {
-            itemIndex_ = -1;
-            moveHighlight(sym == SDLK_HOME ? 1 : -1);
-        }
-        return true;
+        if (!isOpen()) return true;
+        break;
     case SDLK_RETURN:
     case SDLK_KP_ENTER:
     case SDLK_SPACE:
         if (!isOpen()) {
             open(hotIndex_, true);
-        } else if (itemIndex_ >= 0) {
-            choose(*openMenu()->items_[itemIndex_]);
+            return true;
         }
-        return true;
+        break;
     default:
         break;
     }
 
-    const char accessKey = accessKeyOf(sym);
-    if (!accessKey || key.repeat || (mod & SDL_KMOD_CTRL)) return false;
     if (!isOpen()) {
+        // On the focused bar a letter opens the menu with that access key
+        const char accessKey = accessKeyOf(sym);
+        if (!accessKey || key.repeat || (mod & SDL_KMOD_CTRL)) return false;
         const int menu = menuWithAccessKey(accessKey);
         if (menu >= 0) open(menu, true);
         return true;
     }
-
-    // A unique access key activates its item; a shared one cycles the highlight through them
-    const auto& items = openMenu()->items_;
-    int matches       = 0;
-    const int first   = MenuDropdown::withAccessKey(items, itemIndex_, accessKey, matches);
-    if (matches == 1) {
-        choose(*items[first]);
-    } else if (matches > 1) {
-        itemIndex_ = first;
-    }
-    return true;
+    MenuItem* chosen   = nullptr;
+    const bool handled = levels_.handleKey(key, sym, chosen);
+    if (chosen) choose(*chosen);
+    return handled;
 }
 
 bool MenuBar::handleKeyUp(const SDL_KeyboardEvent& key) {
@@ -608,11 +680,7 @@ bool MenuBar::handleMouseMotion(int x, int y) {
             open(menu, false); // Hovering another header switches menus
             return true;
         }
-        // Only selectable items highlight; leaving the dropdown clears the highlight
-        const int next = MenuDropdown::selectableAt(openMenu()->items_, openMenu()->dropdown_, x, y);
-        if (next == itemIndex_) return false;
-        itemIndex_ = next;
-        return true;
+        return levels_.hover(x, y); // Leaving the dropdown clears the highlight
     }
     if (focused_ && menu < 0) return false; // Keyboard focus stays when the mouse leaves the bar
     if (menu == hotIndex_) return false;
@@ -634,7 +702,7 @@ bool MenuBar::handleMouseDown(int x, int y, Uint8 button) {
         return true;
     }
     if (!capturesInput()) return false;
-    if (isOpen() && contains(openMenu()->dropdown_, x, y)) return false; // Items act on release
+    if (isOpen() && levels_.contains(x, y)) return false; // Items act on release
     closeMenus(); // A click anywhere else only dismisses the menu
     hotIndex_ = menu;
     return true;
@@ -642,9 +710,9 @@ bool MenuBar::handleMouseDown(int x, int y, Uint8 button) {
 
 bool MenuBar::handleMouseUp(int x, int y, Uint8 button) {
     if (!isOpen() || button != SDL_BUTTON_LEFT) return false;
-    const int item = itemAt(x, y);
-    if (item < 0 || !openMenu()->items_[item]->selectable()) return false; // Disabled items keep the menu open
-    choose(*openMenu()->items_[item]);
+    MenuItem* item = levels_.selectableAt(x, y);
+    if (!item) return false; // Disabled items and separators keep the menu open
+    choose(*item);
     return true;
 }
 
@@ -656,25 +724,21 @@ bool MenuBar::canOpen(int index) const {
 void MenuBar::open(int index, bool highlightFirst) {
     if (!canOpen(index)) return;
     openIndex_ = hotIndex_ = index;
-    itemIndex_ = -1;
     focused_   = false;
-    if (highlightFirst) moveHighlight(1);
+    levels_.open(menus_[index]->items_, menus_[index]->dropdown_, highlightFirst);
 }
 
 void MenuBar::focusBar(int index) {
     if (!canOpen(index)) return;
-    openIndex_ = itemIndex_ = -1;
-    hotIndex_  = index;
-    focused_   = true;
+    openIndex_ = -1;
+    levels_.close();
+    hotIndex_ = index;
+    focused_  = true;
 }
 
 void MenuBar::choose(MenuItem& item) {
     pending_.push_back(&item);
     closeMenus();
-}
-
-void MenuBar::moveHighlight(int step) {
-    if (MenuItem* menu = openMenu()) itemIndex_ = MenuDropdown::next(menu->items_, itemIndex_, step);
 }
 
 int MenuBar::adjacentMenu(int from, int step) const {
@@ -692,11 +756,6 @@ int MenuBar::menuAt(int x, int y) const {
         if (contains(menus_[i]->bounds, x, y)) return static_cast<int>(i);
     }
     return -1;
-}
-
-int MenuBar::itemAt(int x, int y) const {
-    MenuItem* menu = openMenu();
-    return menu ? MenuDropdown::itemAt(menu->items_, menu->dropdown_, x, y) : -1;
 }
 
 int MenuBar::menuWithAccessKey(char key) const {
@@ -799,10 +858,7 @@ void MenuBar::render(RenderContext& ctx) {
 }
 
 void MenuBar::renderDropdown(RenderContext& ctx, SDL_Point origin) {
-    if (MenuItem* menu = openMenu()) {
-        MenuDropdown::render(ctx, menu->items_, menu->dropdown_, origin, itemIndex_, accessKeysVisible(),
-                             dropdownInWindow);
-    }
+    levels_.render(ctx, origin, accessKeysVisible(), dropdownInWindow);
 }
 
 // --- ContextMenu ---
@@ -819,23 +875,21 @@ bool ContextMenu::open(Widget& target, const SDL_Rect& anchor, const SDL_Rect& a
     target_ = &target;
     if (onOpening) onOpening(target);
     if (items_.empty() || !isEnabled()) return false;
-    open_         = true;
+    levels_.open(items_, box_, byKeyboard);
     keyboardCues_ = byKeyboard;
     anchor_       = anchor;
     area_         = area;
     relayout(ctx);
-    if (byKeyboard) itemIndex_ = MenuDropdown::next(items_, -1, 1);
     return true;
 }
 
 void ContextMenu::close() {
-    open_         = false;
+    levels_.close();
     keyboardCues_ = false;
-    itemIndex_    = -1;
 }
 
 void ContextMenu::relayout(const LayoutContext& ctx) {
-    if (!open_) return;
+    if (!isOpen()) return;
     measure(ctx); // Takes the scale; measureContent() sizes box_
     place();
 }
@@ -863,33 +917,20 @@ void ContextMenu::place() {
 }
 
 bool ContextMenu::closeDisabled() {
-    if (!open_) return false;
+    if (!isOpen()) return false;
     if (!isEnabled()) {
         close();
         return true;
     }
-    if (itemIndex_ >= 0 && !items_[itemIndex_]->selectable()) {
-        itemIndex_ = -1; // Down or Up highlights an enabled item again
-        return true;
-    }
-    return false;
+    return levels_.clearDisabledHighlight();
 }
 
 bool ContextMenu::runPendingCommands() {
-    if (pending_.empty()) return false;
-    std::vector<MenuItem*> commands;
-    commands.swap(pending_); // Commands may queue more
-    bool ran = false;
-    for (MenuItem* item : commands) {
-        if (!item->isEnabled()) continue; // Disabled since it was chosen
-        item->activate();
-        ran = true;
-    }
-    return ran;
+    return runCommands(pending_);
 }
 
 bool ContextMenu::activateShortcut(Widget& target, const SDL_KeyboardEvent& key) {
-    if (open_ || !isEnabled()) return false;
+    if (isOpen() || !isEnabled()) return false;
     // onOpening only runs for a key that some item has, maybe disabled until then
     bool any = false;
     for (const auto& item : items_) any |= item->shortcut_.matches(key);
@@ -914,24 +955,19 @@ void ContextMenu::choose(MenuItem& item) {
 }
 
 bool ContextMenu::handleEvent(const SDL_Event& e) {
-    if (!open_) return false;
+    if (!isOpen()) return false;
     switch (e.type) {
-    case SDL_EVENT_MOUSE_MOTION: {
-        // Only selectable items highlight; leaving the menu clears the highlight
-        const int next = MenuDropdown::selectableAt(items_, box_, toPixel(e.motion.x), toPixel(e.motion.y));
-        if (next == itemIndex_) return false;
-        itemIndex_ = next;
-        return true;
-    }
+    case SDL_EVENT_MOUSE_MOTION:
+        return levels_.hover(toPixel(e.motion.x), toPixel(e.motion.y)); // Leaving the menu clears the highlight
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
-        if (contains(box_, toPixel(e.button.x), toPixel(e.button.y))) return false; // Items act on release
+        if (levels_.contains(toPixel(e.button.x), toPixel(e.button.y))) return false; // Items act on release
         close(); // A press anywhere else only closes the menu
         return true;
     case SDL_EVENT_MOUSE_BUTTON_UP: {
         if (e.button.button != SDL_BUTTON_LEFT && e.button.button != SDL_BUTTON_RIGHT) return false;
-        const int item = MenuDropdown::selectableAt(items_, box_, toPixel(e.button.x), toPixel(e.button.y));
-        if (item < 0) return false; // Disabled items and separators keep the menu open
-        choose(*items_[item]);
+        MenuItem* item = levels_.selectableAt(toPixel(e.button.x), toPixel(e.button.y));
+        if (!item) return false; // Disabled items and separators keep the menu open
+        choose(*item);
         return true;
     }
     default:
@@ -940,48 +976,22 @@ bool ContextMenu::handleEvent(const SDL_Event& e) {
 }
 
 bool ContextMenu::handleKey(const SDL_KeyboardEvent& key) {
-    if (!open_ || !key.down) return true;
+    if (!isOpen() || !key.down) return true;
     const SDL_Keycode sym = unshiftedKey(key);
-    switch (sym) {
-    case SDLK_ESCAPE:
+    if (sym == SDLK_ESCAPE) {
         close();
-        return true;
-    case SDLK_LALT:
+    } else if (sym == SDLK_LALT) {
         if (!key.repeat) close(); // As the menu bar's Alt dismisses its menu
-        return true;
-    case SDLK_UP:
-    case SDLK_DOWN:
-        itemIndex_ = MenuDropdown::next(items_, itemIndex_, sym == SDLK_DOWN ? 1 : -1);
-        return true;
-    case SDLK_HOME:
-    case SDLK_END:
-        itemIndex_ = MenuDropdown::next(items_, -1, sym == SDLK_HOME ? 1 : -1);
-        return true;
-    case SDLK_RETURN:
-    case SDLK_KP_ENTER:
-    case SDLK_SPACE:
-        // Not a repeat: Enter held on a button that opened the menu mustn't choose its first item
-        if (itemIndex_ >= 0 && !key.repeat) choose(*items_[itemIndex_]);
-        return true;
-    default:
-        break;
-    }
-
-    // A unique access key activates its item; a shared one cycles the highlight through them
-    const char accessKey = accessKeyOf(sym);
-    if (!accessKey || key.repeat || (key.mod & SDL_KMOD_CTRL)) return true;
-    int matches     = 0;
-    const int first = MenuDropdown::withAccessKey(items_, itemIndex_, accessKey, matches);
-    if (matches == 1) {
-        choose(*items_[first]);
-    } else if (matches > 1) {
-        itemIndex_ = first;
+    } else {
+        MenuItem* chosen = nullptr;
+        levels_.handleKey(key, sym, chosen); // The menu takes every key, handled or not
+        if (chosen) choose(*chosen);
     }
     return true;
 }
 
 void ContextMenu::renderMenu(RenderContext& ctx, SDL_Point origin, bool inWindow) {
-    if (open_) MenuDropdown::render(ctx, items_, box_, origin, itemIndex_, keyboardCues_, inWindow);
+    levels_.render(ctx, origin, keyboardCues_, inWindow);
 }
 
 } // namespace velo

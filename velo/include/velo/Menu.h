@@ -82,6 +82,7 @@ public:
 private:
     friend class MenuBar;
     friend class ContextMenu;
+    friend class MenuLevels;
     friend struct MenuDropdown; // Measures, places and draws dropdowns of items (Menu.cpp)
 
     bool selectable() const { return isEnabled() && !separator_; }
@@ -104,6 +105,57 @@ private:
     SDL_Rect dropdown_      = {0, 0, 0, 0}; // Top-level menus: rect of the open dropdown
     TextMeasureCache measuredText_, measuredShortcut_, measuredPrefix_, measuredKey_;
     CachedText textCache_, shortcutCache_;
+};
+
+// --- MenuLevels: the open dropdown of a menu bar or context menu ---
+// What MenuBar and ContextMenu share while a dropdown is open: the highlighted
+// item, and the mouse and keys that act on items. The menu's dropdown is the
+// first level of a stack that submenus will add to; the input acts on the top
+// level. Items and boxes belong to the owner and must outlive the open
+// dropdown; boxes are read where they are when used, so the owner can place
+// them again while open. Coordinates are window coordinates. This is part of
+// MenuBar and ContextMenu, not meant for use on its own.
+class MenuLevels {
+public:
+    using Items = std::vector<std::unique_ptr<MenuItem>>;
+
+    bool isOpen() const { return !levels_.empty(); }
+    // Opens items at box as the only level; highlightFirst highlights the
+    // first selectable item, as when opened from the keyboard
+    void open(const Items& items, const SDL_Rect& box, bool highlightFirst);
+    void close() { levels_.clear(); }
+
+    int highlighted() const { return levels_.empty() ? -1 : levels_.back().highlighted; } // -1 if none
+    bool contains(int x, int y) const; // Over an open dropdown
+
+    // Highlights the selectable item under the pointer, none away from it;
+    // true if the highlight changed
+    bool hover(int x, int y);
+    MenuItem* selectableAt(int x, int y) const; // The item a release there chooses; null if none
+
+    // Up/Down/Home/End move the highlight (skipping separators and disabled
+    // items), Enter/Space choose the highlighted item (not on a repeat, so
+    // Enter held on whatever opened the menu doesn't choose for it), a letter
+    // chooses the item with that access key or, if several have it, moves the
+    // highlight to the next of them. Returns false for any other key (and a
+    // letter with Ctrl or on a repeat). Sets chosen to an item chosen; the
+    // owner queues it and closes.
+    bool handleKey(const SDL_KeyboardEvent& key, SDL_Keycode sym, MenuItem*& chosen);
+
+    // Clears the highlight of an item disabled since; true if it did
+    bool clearDisabledHighlight();
+
+    // Draws every level with origin, in window coordinates, at the target's
+    // top-left; cues underlines access keys, shadow adds a drawn shadow
+    void render(RenderContext& ctx, SDL_Point origin, bool cues, bool shadow) const;
+
+private:
+    struct Level {
+        const Items* items;
+        const SDL_Rect* box;
+        int highlighted;
+    };
+    std::vector<Level> levels_;
 };
 
 // --- MenuBar: a row of top-level menus with dropdowns drawn over the content ---
@@ -173,7 +225,7 @@ public:
     bool isOpen() const { return openIndex_ >= 0; }
     int openIndex() const { return openIndex_; }         // -1 if no dropdown is open
     int hotIndex() const { return hotIndex_; }           // Highlighted header; -1 if none
-    int highlightedItem() const { return itemIndex_; }   // In the open dropdown; -1 if none
+    int highlightedItem() const { return levels_.highlighted(); } // In the open dropdown; -1 if none
     bool accessKeysVisible() const { return altHeld_ || keyboardCues_; }
 
     // True while a menu is open or the bar has keyboard focus: all input then
@@ -232,19 +284,16 @@ private:
     void open(int index, bool highlightFirst);
     void focusBar(int index); // Keyboard mode on the bar itself, no dropdown
     void choose(MenuItem& item);
-    void moveHighlight(int step); // In the open dropdown, wrapping, skipping unselectable items
     int adjacentMenu(int from, int step) const; // Next menu that can open, wrapping
     int menuAt(int x, int y) const;
-    int itemAt(int x, int y) const;
     int menuWithAccessKey(char key) const;
-    MenuItem* openMenu() const { return isOpen() ? menus_[openIndex_].get() : nullptr; }
     void placeDropdowns(); // Positions every dropdown and its items for the bar and area
 
     std::vector<std::unique_ptr<MenuItem>> menus_;
     std::vector<MenuItem*> pending_;
     int openIndex_      = -1;
     int hotIndex_       = -1;
-    int itemIndex_      = -1;
+    MenuLevels levels_; // The open dropdown
     bool focused_       = false; // Keyboard mode: Left/Right move along the bar
     bool keyboardCues_  = false; // Underline access keys until the menu closes
     bool altHeld_       = false;
@@ -291,10 +340,10 @@ public:
     // widget.
     Widget* target() const { return target_; }
 
-    bool isOpen() const { return open_; }
-    int highlightedItem() const { return itemIndex_; } // -1 if none
+    bool isOpen() const { return levels_.isOpen(); }
+    int highlightedItem() const { return levels_.highlighted(); } // -1 if none
     bool accessKeysVisible() const { return keyboardCues_; }
-    const SDL_Rect* openRect() const { return open_ ? &box_ : nullptr; } // In window coordinates; null while closed
+    const SDL_Rect* openRect() const { return isOpen() ? &box_ : nullptr; } // In window coordinates; null while closed
 
     // Window opens it: runs onOpening, then measures the menu and places it
     // within area, below anchor's bottom-left corner, or above its top when
@@ -347,9 +396,8 @@ private:
     std::vector<std::unique_ptr<MenuItem>> items_;
     std::vector<MenuItem*> pending_;
     Widget* target_    = nullptr;
-    bool open_         = false;
     bool keyboardCues_ = false;
-    int itemIndex_     = -1;
+    MenuLevels levels_; // The open menu
     SDL_Rect anchor_   = {0, 0, 0, 0};
     SDL_Rect area_     = {0, 0, 0, 0};
     SDL_Rect box_      = {0, 0, 0, 0};
