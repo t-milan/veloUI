@@ -20,6 +20,7 @@ add_executable(velo_tests
     test_markup.cpp
     test_menu.cpp
     test_moving.cpp
+    test_overlap.cpp
     test_remove.cpp
     test_scale.cpp
     test_scroll.cpp

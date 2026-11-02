@@ -52,6 +52,7 @@ public:
     void setColumnSpacing(int spacing) { setField(columnSpacing_, spacing); }
 
     void layout(const SDL_Rect& rect) override;
+    bool seeThrough() const override { return true; } // Draws nothing of its own
 
     // Track sizes from the last layout (for tests and debugging)
     const std::vector<int>& rowSizes() const { return rowSizes_; }

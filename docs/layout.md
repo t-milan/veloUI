@@ -69,6 +69,35 @@ then lays out again before it repaints. `addChild()` and `removeChild()`
 change the tree; removing a widget makes its window let go of it first (the
 focus, a tooltip or context menu, its ids).
 
+## Overlapping widgets
+
+Children placed in the same grid cell are drawn on top of each other, later
+ones over earlier ones. A search bar over a document, for example:
+
+```xml
+<Grid>
+    <ScrollViewer id="pages">...</ScrollViewer>
+    <StackPanel orientation="horizontal" halign="right" valign="top">
+        <TextBox id="search" width="200" />
+        <Button text="Find" />
+    </StackPanel>
+</Grid>
+```
+
+The mouse follows what is drawn: where widgets overlap, only the one on top
+takes a click, the wheel and hovering, a click focuses it, and its tooltip
+and context menu show. The widgets under it see the pointer as being far
+away. A `StackPanel` or `Grid` draws nothing of its own, so where it has no
+child the pointer goes to the widgets under it: in the example, the pages
+take clicks and the wheel everywhere but over the search box and the
+button, around them too. Other widgets cover their whole bounds, even
+disabled ones, which take no input themselves.
+
+A press holds on to the widget it went to until the button is released, as
+on Windows: dragging a text selection in the pages carries on under the
+search bar, and dragging from the button over the pages doesn't hover or
+click anything there.
+
 ## Grid splitters
 
 A `GridSplitter` lets the user resize a column of its grid by dragging, such
@@ -211,6 +240,13 @@ void layout(const SDL_Rect& rect) override {
 
 Children hidden with `setVisible(false)` need none of this: `arrange()`
 gives them empty bounds itself.
+
+A container that draws nothing of its own, like a `StackPanel`, overrides
+`seeThrough()` to return true, so the mouse reaches the widgets under it
+where it has no child (see [Overlapping widgets](#overlapping-widgets)). One
+that overrides `handleEvent()` to pass events on to its children itself
+should do so through `Widget::handleEvent()`, which gives them to the child on
+top where children overlap (`topChildAt()`).
 
 ## Limitations
 

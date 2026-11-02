@@ -324,6 +324,12 @@ public:
 
     // Returns true if the event caused a visual state change requiring a redraw.
     // Mouse events only: keys go to the focused widget's handleKey().
+    //
+    // The default passes the event to the children. Where children overlap,
+    // as in one grid cell, only the one on top at the pointer (topChildAt())
+    // takes a press, the wheel and hovering, and a press holds on to the child
+    // it went to until it is released, so that a drag carries on under another
+    // child. To the other children there, the pointer is far outside.
     virtual bool handleEvent(const SDL_Event& e);
     virtual void render(RenderContext& ctx);
 
@@ -459,6 +465,17 @@ public:
     // the selected one. The window moves the focus off hidden widgets.
     virtual bool showsChild(const Widget& /*child*/) const { return true; }
 
+    // True for a panel that draws nothing of its own, such as a StackPanel or
+    // a Grid: where none of its children is, the mouse goes to the widgets
+    // under it, so a panel stretched over a cell doesn't cover the rest of it
+    virtual bool seeThrough() const { return false; }
+
+    // The child on top at x, y, which takes the mouse there, shows its tooltip
+    // and is focused by a click: the last shown child with something at x, y,
+    // that is, a child that isn't see-through or a child of one. Null if x, y
+    // is outside childClip() or no child is there.
+    Widget* topChildAt(int x, int y) const;
+
     // Pass 1: computes and caches the desired size (explicit size wins over
     // content), including the margin, in window pixels. available is the
     // space the parent can give it, margin included; either length may be
@@ -562,6 +579,12 @@ private:
     void setFocused(bool focused);
     void letGo(); // Of a press, drag or hover: a release and a move far outside
 
+    // Whether child, one of the children, has something at x, y (topChildAt())
+    static bool hasSomethingAt(const Widget& child, int x, int y);
+
+    // handleEvent() where children overlap at x, y, the pointer
+    bool passToOverlapping(const SDL_Event& e, int x, int y);
+
     // Set by Window on the roots of its trees; invalidate(), notify() and
     // removeChild() call the root's
     detail::TreeHost* host_ = nullptr;
@@ -583,6 +606,8 @@ private:
     bool visible_         = true;  // Its own setting; isVisible() also asks the widgets around it
     Widget* parent_       = nullptr;
     Widget* focusRequest_ = nullptr; // Set by passFocus(), taken by the window
+    Widget* pressedChild_ = nullptr; // The child a held press went to; null for none
+    bool pressing_        = false;   // A press went to the children and isn't released yet
     std::string toolTip_;
     std::unique_ptr<ContextMenu> contextMenu_;
 };

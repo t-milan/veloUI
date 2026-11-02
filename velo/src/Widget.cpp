@@ -422,10 +422,109 @@ VELO_NOINLINE void WrappedText::wrap(const LayoutContext& ctx, const std::string
     size_ = {widest, ctx.textSize("Ag", font).y + ctx.lineSkip(font) * static_cast<int>(lines.size() - 1)};
 }
 
+namespace {
+
+// Far outside any widget, however far it is scrolled
+constexpr float kFarAway = -1.0e9f;
+
+// Where a mouse event happened, in window pixels; false for other events
+bool pointerOf(const SDL_Event& e, int& x, int& y) {
+    switch (e.type) {
+    case SDL_EVENT_MOUSE_MOTION:
+        x = toPixel(e.motion.x);
+        y = toPixel(e.motion.y);
+        return true;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+        x = toPixel(e.button.x);
+        y = toPixel(e.button.y);
+        return true;
+    case SDL_EVENT_MOUSE_WHEEL:
+        x = toPixel(e.wheel.mouse_x);
+        y = toPixel(e.wheel.mouse_y);
+        return true;
+    default:
+        return false;
+    }
+}
+
+// e with the pointer far outside every widget
+SDL_Event farAway(const SDL_Event& e) {
+    SDL_Event away = e;
+    switch (e.type) {
+    case SDL_EVENT_MOUSE_MOTION: away.motion.x = away.motion.y = kFarAway; break;
+    case SDL_EVENT_MOUSE_WHEEL:  away.wheel.mouse_x = away.wheel.mouse_y = kFarAway; break;
+    default:                     away.button.x = away.button.y = kFarAway; break;
+    }
+    return away;
+}
+
+} // namespace
+
+bool Widget::hasSomethingAt(const Widget& child, int x, int y) {
+    if (!child.visible_ || !contains(child.bounds, x, y)) return false;
+    return !child.seeThrough() || child.topChildAt(x, y);
+}
+
+Widget* Widget::topChildAt(int x, int y) const {
+    if (children.empty() || !contains(childClip(), x, y)) return nullptr;
+    for (auto it = children.rbegin(); it != children.rend(); ++it) { // Later children are drawn on top
+        if (hasSomethingAt(**it, x, y)) return it->get();
+    }
+    return nullptr;
+}
+
 bool Widget::handleEvent(const SDL_Event& e) {
+    if (children.empty()) return false; // Most widgets: kept quick, as every mouse move reaches them
+
+    // Every child gets the event and checks for itself whether the pointer is
+    // over it, unless children overlap at the pointer: then only one of them
+    // gets it as it is, the one on top or the one holding a press
+    const bool press = e.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+    int x = 0, y = 0;
+    int under    = 0; // Children whose bounds the pointer is in
+    Widget* last = nullptr;
+    if ((press || children.size() > 1) && pointerOf(e, x, y)) {
+        for (const auto& child : children) {
+            if (child->visible_ && contains(child->bounds, x, y)) {
+                ++under;
+                last = child.get();
+            }
+        }
+    }
+
+    if (press) {
+        pressedChild_ = under > 1 ? topChildAt(x, y) : last;
+        pressing_     = true;
+    } else if (e.type == SDL_EVENT_MOUSE_MOTION && e.motion.state == 0) {
+        pressing_     = false; // The release went elsewhere, e.g. to another window
+        pressedChild_ = nullptr;
+    }
+
     bool dirty = false;
+    if (under > 1) {
+        dirty = passToOverlapping(e, x, y);
+    } else {
+        for (auto& child : children) {
+            if (child->enabled_ && child->visible_) dirty |= child->handleEvent(e); // Disabled and hidden ones take no input
+        }
+    }
+
+    if (e.type == SDL_EVENT_MOUSE_BUTTON_UP) {
+        pressing_     = false;
+        pressedChild_ = nullptr;
+    }
+    return dirty;
+}
+
+VELO_NOINLINE bool Widget::passToOverlapping(const SDL_Event& e, int x, int y) {
+    const Widget* target = pressing_ && e.type != SDL_EVENT_MOUSE_WHEEL ? pressedChild_ : topChildAt(x, y);
+    const SDL_Event away = farAway(e); // For those under the target, or not holding the press
+    bool dirty           = false;
     for (auto& child : children) {
-        if (child->enabled_ && child->visible_) dirty |= child->handleEvent(e); // Disabled and hidden ones take no input
+        if (!child->enabled_ || !child->visible_) continue;
+        const bool covered = child.get() != target && contains(child->bounds, x, y);
+        dirty |= child->handleEvent(covered ? away : e);
     }
     return dirty;
 }
@@ -433,7 +532,6 @@ bool Widget::handleEvent(const SDL_Event& e) {
 void Widget::letGo() {
     // It gets no mouse input from now on: release the button far away, then
     // move the pointer away, so nothing inside stays pressed, dragged or hovered
-    constexpr float kFarAway = -1.0e9f;
     SDL_Event release{};
     release.type          = SDL_EVENT_MOUSE_BUTTON_UP;
     release.button.button = SDL_BUTTON_LEFT;
@@ -591,6 +689,7 @@ std::unique_ptr<Widget> Widget::removeChild(Widget& child) {
     if (it == children.end()) return nullptr;
     std::unique_ptr<Widget> removed = std::move(*it);
     children.erase(it);
+    if (pressedChild_ == &child) pressedChild_ = nullptr; // The rest of the press goes nowhere
     removed->parent_ = nullptr;
     invalidate();
     return removed;

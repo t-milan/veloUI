@@ -38,7 +38,10 @@ towards the pointer.
 - **Wheel**: 48 px per notch, and smooth scrolling from touchpads.
   Shift+wheel scrolls sideways. The wheel scrolls the innermost scroll viewer
   under the pointer that can still move that way, so a list inside a
-  scrolling page scrolls first and the page takes over at its end.
+  scrolling page scrolls first and the page takes over at its end. A widget
+  drawn over a scroll viewer, such as a search bar in the same grid cell,
+  keeps the wheel from it (see
+  [Overlapping widgets](layout.md#overlapping-widgets)).
 - **Ctrl+wheel** zooms a scroll viewer that has `onZoom` instead of
   scrolling it (see below); the innermost one under the pointer with
   `onZoom` gets it. Without one, Ctrl+wheel scrolls like the wheel.

@@ -23,6 +23,7 @@ public:
     void setSpacing(int spacing) { setField(spacing_, spacing); }
 
     void layout(const SDL_Rect& rect) override;
+    bool seeThrough() const override { return true; } // Draws nothing of its own
 
 protected:
     SDL_Point measureContent(const LayoutContext& ctx, SDL_Point available) override;

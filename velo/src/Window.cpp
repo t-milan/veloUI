@@ -41,14 +41,12 @@ void collectTabStops(Widget& widget, const Widget* focus, std::vector<Widget*>& 
     for (const auto& child : widget.getChildren()) collectTabStops(*child, focus, stops);
 }
 
-// The innermost widget at x, y that accepts focus; none inside a disabled or hidden one
+// The innermost widget at x, y that accepts focus, through the children on
+// top (Widget::topChildAt()); none inside a disabled or hidden one
 Widget* focusableAt(Widget& widget, int x, int y) {
     if (!contains(widget.bounds, x, y) || !widget.isEnabled() || !widget.isVisible()) return nullptr; // Children stay inside
-    if (contains(widget.childClip(), x, y)) {          // Not scrolled out of view
-        const auto& children = widget.getChildren();
-        for (auto it = children.rbegin(); it != children.rend(); ++it) { // Later children are drawn on top
-            if (Widget* hit = focusableAt(**it, x, y)) return hit;
-        }
+    if (Widget* top = widget.topChildAt(x, y)) {
+        if (Widget* hit = focusableAt(*top, x, y)) return hit;
     }
     return widget.acceptsFocus() && widget.takesFocusAt(x, y) ? &widget : nullptr;
 }
@@ -64,16 +62,12 @@ Widget* hiddenBy(Widget& widget) {
     return hiding;
 }
 
-// The innermost widget at x, y, inside the clips of the widgets around it;
-// null if x, y is outside widget. Hidden tab pages and widgets have no size.
+// The innermost widget at x, y through the children on top
+// (Widget::topChildAt()), inside the clips of the widgets around it; null if
+// x, y is outside widget. Hidden tab pages and widgets have no size.
 Widget* widgetAt(Widget& widget, int x, int y) {
     if (!contains(widget.bounds, x, y) || !widget.isVisible()) return nullptr; // Children stay inside
-    const auto& children = widget.getChildren();
-    if (!children.empty() && contains(widget.childClip(), x, y)) {
-        for (auto it = children.rbegin(); it != children.rend(); ++it) { // Later children are drawn on top
-            if (Widget* hit = widgetAt(**it, x, y)) return hit;
-        }
-    }
+    if (Widget* top = widget.topChildAt(x, y)) return widgetAt(*top, x, y);
     return &widget;
 }
 

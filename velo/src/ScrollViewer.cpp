@@ -18,26 +18,22 @@ constexpr int kThickThumb = 6;  // While the pointer is over the bar or dragging
 // told the pointer is while it is outside the viewport
 constexpr float kFarAway = -1.0e9f;
 
-// True if an enabled scroll viewer inside widget, under x, y, can scroll by dx, dy
+// True if an enabled scroll viewer inside widget, under x, y through the
+// children on top (Widget::topChildAt()), can scroll by dx, dy
 bool innerScrolls(const Widget& widget, int x, int y, float dx, float dy) {
-    for (const auto& child : widget.getChildren()) {
-        if (!contains(child->bounds, x, y) || !child->isEnabled()) continue;
-        if (auto* viewer = dynamic_cast<const ScrollViewer*>(child.get()); viewer && viewer->canScroll(dx, dy)) {
-            return true;
-        }
-        if (contains(child->childClip(), x, y) && innerScrolls(*child, x, y, dx, dy)) return true;
-    }
-    return false;
+    const Widget* child = widget.topChildAt(x, y);
+    if (!child || !child->isEnabled()) return false;
+    if (auto* viewer = dynamic_cast<const ScrollViewer*>(child); viewer && viewer->canScroll(dx, dy)) return true;
+    return innerScrolls(*child, x, y, dx, dy);
 }
 
-// True if an enabled scroll viewer inside widget, under x, y, has onZoom
+// True if an enabled scroll viewer inside widget, under x, y through the
+// children on top, has onZoom
 bool innerZooms(const Widget& widget, int x, int y) {
-    for (const auto& child : widget.getChildren()) {
-        if (!contains(child->bounds, x, y) || !child->isEnabled()) continue;
-        if (auto* viewer = dynamic_cast<const ScrollViewer*>(child.get()); viewer && viewer->onZoom) return true;
-        if (contains(child->childClip(), x, y) && innerZooms(*child, x, y)) return true;
-    }
-    return false;
+    const Widget* child = widget.topChildAt(x, y);
+    if (!child || !child->isEnabled()) return false;
+    if (auto* viewer = dynamic_cast<const ScrollViewer*>(child); viewer && viewer->onZoom) return true;
+    return innerZooms(*child, x, y);
 }
 
 } // namespace

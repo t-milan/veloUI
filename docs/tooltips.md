@@ -27,7 +27,8 @@ means no tooltip.
   it, so a panel's tooltip covers the widgets inside it that have none.
   Disabled widgets show none, and neither do the widgets around them while the
   pointer is over the disabled one. A `TabItem`'s tooltip shows over its tab,
-  not over its page (see [Tabs](tabs.md)).
+  not over its page (see [Tabs](tabs.md)). Where widgets overlap, it is the
+  one on top (see [Overlapping widgets](layout.md#overlapping-widgets)).
 - **When**: once the pointer has been over the widget for 500 ms
   (`initialDelay`); moving within the widget doesn't restart that. Moving on
   to another widget while a tooltip is up, or just after, shows the next one

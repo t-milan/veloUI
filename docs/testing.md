@@ -39,6 +39,10 @@ ctest --test-dir build --output-on-failure
     `bringToFront()` with dialogs open
   - removing widgets: the window letting go of the focus, tooltips, context
     menus, their pending commands and ids
+  - overlapping widgets: clicks, hovering, focus, tooltips and the wheel
+    going to the widget on top, through panels where they are bare, disabled
+    and hidden widgets on top, presses holding on to their widget while
+    dragging, a lost release, removing the pressed widget
   - keyboard focus: Tab order, click to focus, button keys, default and
     cancel buttons, key routing with a menu bar
   - disabled widgets: markup and inheritance; in windows no clicks, focus or
