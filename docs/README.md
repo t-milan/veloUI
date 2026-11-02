@@ -14,8 +14,8 @@ Start with the [README](../README.md) for building VeloUI and a first program.
 - [Context menus](context-menus.md): right-click menus, which one opens
   where, and the text box's standard menu
 - [Windows and dialogs](windows-and-dialogs.md): several windows, modal
-  dialogs, message boxes, closing, dropped files and running code on the UI
-  thread
+  dialogs, message boxes, closing, dropped files, running code on the UI
+  thread, and a single instance that later launches hand their files to
 - [Keyboard focus](keyboard-focus.md): Tab order, default and cancel buttons,
   key routing and focus in custom widgets
 - [Disabled widgets](disabled-widgets.md)
@@ -55,6 +55,7 @@ velo/include/velo/
   Menu.h                 MenuBar, MenuItem, ContextMenu and keyboard Shortcut parsing
   MessageBox.h           showMessageBox(): modal message box with buttons
   ScrollViewer.h         scrolling container with scroll bars; scrollIntoView() for the viewers around a widget
+  SingleInstance.h       claim(): later launches hand their command line to the running instance
   Slider.h               slider: a value picked by dragging a thumb along a track
   TabControl.h           TabControl and TabItem: pages behind horizontal or vertical tabs
   TextBox.h              single-line text entry

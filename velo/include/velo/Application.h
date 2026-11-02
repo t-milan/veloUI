@@ -71,6 +71,16 @@ public:
     // still waiting when the application quits don't run.
     void post(std::function<void()> fn);
 
+    // A later launch of the application handed its command line over (see
+    // SingleInstance::claim()): its arguments (UTF-8, without argv[0]) and the
+    // folder it was started in, to resolve relative paths against. Runs on
+    // the UI thread, from run() or processEvents(), as a post()ed function
+    // does, once per launch in the order they arrived. Launches that arrive
+    // before it is set wait for it. Windows doesn't let the application take
+    // the foreground on its own, but the launch lets it: call
+    // Window::bringToFront() on the window that shows the result.
+    std::function<void(std::vector<std::string> args, std::string workingDir)> onSecondInstance;
+
     // Makes run() return after the current events. run() then closes the
     // windows still open, newest first, without asking onCloseRequested;
     // each window's onClosed runs, though functions they post() don't. When

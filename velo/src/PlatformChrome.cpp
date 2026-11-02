@@ -94,8 +94,15 @@ void styleDropdownPopup(SDL_Window* popup) {
     DwmSetWindowAttribute(hwnd, kCornerPreference, &kRoundSmall, sizeof(kRoundSmall));
 }
 
+bool isForegroundWindow(SDL_Window* window) {
+    auto hwnd = static_cast<HWND>(
+        SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
+    return !hwnd || GetForegroundWindow() == hwnd;
+}
+
 #else
 
+bool isForegroundWindow(SDL_Window*) { return true; }
 void installBorderlessMaximizeFix(SDL_Window*) {}
 void styleBorderlessWindow(SDL_Window*, bool) {}
 void setDarkFrame(SDL_Window*, bool) {}

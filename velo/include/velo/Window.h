@@ -194,6 +194,15 @@ public:
     // effect while the window is maximized or fullscreen (as in SDL).
     void setPosition(SDL_Point screen);
 
+    // Restores the window if it is minimized, raises it above other windows
+    // and activates it, e.g. for a file handed over by a later launch (see
+    // Application::onSecondInstance). While it has a dialog open, the newest
+    // dialog comes forward on top and takes the focus; on a dialog, its
+    // window comes too. Windows only lets an application take the foreground
+    // in some cases (just launched, or allowed by the process that is):
+    // otherwise the window's taskbar button flashes until the user picks it.
+    void bringToFront();
+
     // True while one of this window's dialogs is open
     bool hasDialog() const;
 

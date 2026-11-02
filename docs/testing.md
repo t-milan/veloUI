@@ -32,6 +32,11 @@ ctest --test-dir build --output-on-failure
   - windows and dialogs: event routing, modality, closing and quitting,
     message boxes, sizing to content, `Application::post()` from another
     thread and waking the event loop, dropped files
+  - single instance: a later launch handing its arguments and working
+    directory to the first, launches kept until there is an Application and
+    a callback, several at once, one refused while quitting reaching the
+    next instance, letting go of the name with the Application;
+    `bringToFront()` with dialogs open
   - removing widgets: the window letting go of the focus, tooltips, context
     menus, their pending commands and ids
   - keyboard focus: Tab order, click to focus, button keys, default and

@@ -124,6 +124,64 @@ From the UI thread, `post()` runs something once the current events are
 handled. Functions run in the order posted; those still waiting when the
 application quits don't run.
 
+## Single instance
+
+`SingleInstance::claim(name, args)` makes an application run once per user
+session: a later launch hands its command line to the running one and exits,
+so that opening a file from Explorer (Open With, a double-click) adds it to
+the open window instead of starting a second copy. Call it at the top of
+`main`, before the `Application`, on the thread that will run it; a launch
+that hands over doesn't start SDL or open a window:
+
+```cpp
+int main(int argc, char* argv[]) {
+    const std::vector<std::string> args(argv + 1, argv + argc); // UTF-8 with SDL_main.h
+    if (!velo::SingleInstance::claim("veloPDF", args)) return 0; // The running one has them
+    velo::Application app;
+    velo::Window& window = app.createWindow(markup);
+    app.onSecondInstance = [&](std::vector<std::string> args, std::string workingDir) {
+        for (const std::string& file : args) openTab(window, workingDir, file);
+        window.bringToFront();
+    };
+    for (const std::string& file : args) openTab(window, "", file);
+    return app.run();
+}
+```
+
+- `claim()` returns true for the first instance, which then listens, and
+  false once the running one has received the arguments (UTF-8, without
+  `argv[0]`) and the folder the launch started in, which relative paths are
+  relative to.
+- `Application::onSecondInstance` runs on the UI thread, from `run()` or
+  `processEvents()` as a `post()`ed function does, once per launch in the
+  order they came. Launches that arrive before the `Application` exists or
+  before the callback is set wait for it, so files opened while the first
+  instance is still starting aren't lost.
+- Several launches at once (choosing Open With on a selection of files) all
+  reach whichever process wins. One that finds the winner not listening yet,
+  or quitting, tries again for up to 10 seconds, after which it carries on as
+  an instance of its own rather than lose its files. The first instance
+  stops listening when `run()` returns or the `Application` is destroyed;
+  launches after that start the next instance.
+- On Windows only the process the user just launched may take the
+  foreground. Before handing over it lets the running one take it
+  (`AllowSetForegroundWindow`), so `bringToFront()` in the callback can
+  activate a window that is behind others or minimized.
+
+It is a mutex in the session's `Local\` namespace and a message-only window
+that receives the command line as `WM_COPYDATA`; SDL's event loop dispatches
+its messages, so there is no extra thread.
+
+`Window::bringToFront()` restores a minimized window, raises it and activates
+it. If it has a dialog open, the newest dialog comes forward on top of it and
+takes the focus. When Windows doesn't let the application take the
+foreground (outside the cases above), the window's taskbar button flashes
+until the user picks it.
+
 ## Limitations
 
 - Message box lines don't wrap; break long messages with `\n`.
+- `SingleInstance` works on Windows only; elsewhere `claim()` always returns
+  true. An elevated (administrator) instance doesn't receive launches from
+  a normal one: Windows blocks the message, so after its 10 seconds the
+  launch opens an instance of its own.

@@ -1,4 +1,5 @@
 #include "velo/Application.h"
+#include "velo/SingleInstance.h"
 
 #include "TabDrag.h"
 
@@ -138,9 +139,11 @@ Application::Application(const char* fontPath, std::optional<Theme> theme)
     // Repaint while the user drags a window edge: Windows runs a modal loop during
     // resizing, so the event loop doesn't get control back until release.
     SDL_AddEventWatch(&Application::liveResizeWatch, this);
+    SingleInstance::attach(this);
 }
 
 Application::~Application() {
+    SingleInstance::detach(this);
     SDL_RemoveEventWatch(&Application::liveResizeWatch, this);
     tabDrag_.reset(); // Gives back the hints it changed
     // Newest first: dialogs go before the windows they belong to
@@ -327,6 +330,7 @@ int Application::run() {
         if (i < windows_.size() && windows_[i]->open_) windows_[i]->close();
     }
     destroyClosedWindows();
+    SingleInstance::detach(this); // A launch from now on starts the next instance
     return 0;
 }
 
@@ -341,6 +345,7 @@ bool Application::processEvents() {
         handleEvent(event);
     }
     if (!quitting_) runPosted();
+    if (!quitting_ && onSecondInstance && SingleInstance::hasLaunches()) SingleInstance::deliver(*this);
 
     // Indexed loops: windows may open (dialogs) while these run
     const Uint64 now = SDL_GetTicks();

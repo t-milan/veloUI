@@ -31,4 +31,9 @@ void setDarkFrame(SDL_Window* window, bool dark);
 // rounded corners and a drop shadow on Windows 11. No-op elsewhere.
 void styleDropdownPopup(SDL_Window* popup);
 
+// Whether the window is the one Windows has in the foreground, e.g. after
+// SDL_RaiseWindow(), which Windows may refuse. True elsewhere, and for
+// windows without a Windows handle (SDL's dummy video driver).
+bool isForegroundWindow(SDL_Window* window);
+
 } // namespace velo::detail

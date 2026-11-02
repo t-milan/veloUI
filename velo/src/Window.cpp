@@ -993,6 +993,30 @@ void Window::setPosition(SDL_Point screen) {
     trackRestored();
 }
 
+void Window::bringToFront() {
+    if (!open_) return;
+    Window* top = this;
+    while (top->parent_) top = top->parent_;
+    if (SDL_GetWindowFlags(top->window_) & SDL_WINDOW_MINIMIZED) SDL_RestoreWindow(top->window_); // Its dialogs too
+    SDL_RaiseWindow(top->window_);
+
+    // A modal dialog keeps the input: the newest one, of the newest one...
+    Window* target = top;
+    for (bool found = true; found;) {
+        found = false;
+        for (size_t i = app_.windows_.size(); i-- > 0;) {
+            Window& window = *app_.windows_[i];
+            if (window.open_ && window.parent_ == target) {
+                target = &window;
+                found  = true;
+                break;
+            }
+        }
+    }
+    if (target != top) SDL_RaiseWindow(target->window_);
+    if (!detail::isForegroundWindow(target->window_)) SDL_FlashWindow(target->window_, SDL_FLASH_UNTIL_FOCUSED);
+}
+
 void Window::updateTextInput() {
     const bool wanted = open_ && active_ && focus_ && focus_->wantsTextInput();
     if (wanted) {
