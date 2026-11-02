@@ -253,6 +253,10 @@ Window::~Window() {
     doc_.root.reset();
     doc_.idRegistry.clear();
     toolTip_->releaseTextures();
+    for (SubmenuPopup& popup : submenuPopups_) {
+        SDL_DestroyRenderer(popup.renderer);
+        SDL_DestroyWindow(popup.window);
+    }
     if (popupRenderer_) SDL_DestroyRenderer(popupRenderer_);
     if (popup_) SDL_DestroyWindow(popup_);
     if (renderer_) SDL_DestroyRenderer(renderer_);
@@ -354,6 +358,7 @@ void Window::applyTheme(const Theme& theme) {
     ctx_.theme = theme;
     detail::setDarkFrame(window_, theme.isDark);
     if (popup_) detail::setDarkFrame(popup_, theme.isDark);
+    for (SubmenuPopup& popup : submenuPopups_) detail::setDarkFrame(popup.window, theme.isDark);
     if (doc_.icon.empty()) updateIcon(); // The built-in icon is drawn in the accent color
     dirty_ = true;
 }
@@ -403,6 +408,7 @@ void Window::close() {
         SDL_HideWindow(popup_);
         popupShown_ = false;
     }
+    hideSubmenuPopups();
     if (parent_) SDL_SetWindowModal(window_, false); // Re-enables the parent right away
     SDL_HideWindow(window_);
     if (parent_ && parent_->open_) SDL_RaiseWindow(parent_->window_);
@@ -521,18 +527,26 @@ void Window::pointerLeft() {
     dispatch(pointerOutside(SDL_GetWindowID(window_)));
 }
 
-// The dropdown popup never takes focus, so this is its mouse and window events
+// The popups never take focus, so this is their mouse and window events
 bool Window::isPopupEvent(const SDL_Event& event) const {
     if (!popup_) return false;
     switch (event.type) {
-    case SDL_EVENT_MOUSE_MOTION:      return event.motion.windowID == popupID_;
+    case SDL_EVENT_MOUSE_MOTION:      return popupRectOf(event.motion.windowID) != nullptr;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
-    case SDL_EVENT_MOUSE_BUTTON_UP:   return event.button.windowID == popupID_;
-    case SDL_EVENT_MOUSE_WHEEL:       return event.wheel.windowID == popupID_;
+    case SDL_EVENT_MOUSE_BUTTON_UP:   return popupRectOf(event.button.windowID) != nullptr;
+    case SDL_EVENT_MOUSE_WHEEL:       return popupRectOf(event.wheel.windowID) != nullptr;
     default:
         return event.type >= SDL_EVENT_WINDOW_FIRST && event.type <= SDL_EVENT_WINDOW_LAST &&
-               event.window.windowID == popupID_;
+               popupRectOf(event.window.windowID) != nullptr;
     }
+}
+
+const SDL_Rect* Window::popupRectOf(SDL_WindowID id) const {
+    if (id == popupID_) return &popupRect_;
+    for (const SubmenuPopup& popup : submenuPopups_) {
+        if (id == popup.id) return &popup.rect;
+    }
+    return nullptr;
 }
 
 void Window::dispatch(const SDL_Event& input) {
@@ -574,16 +588,18 @@ void Window::dispatch(const SDL_Event& input) {
             event.button.windowID = SDL_GetWindowID(window_);
         }
     } else if (isPopupEvent(event)) {
-        // Late input from the popup after it was hidden: into window coordinates
+        // Late input from a popup after it was hidden: into window coordinates
         // like all menu geometry
         const SDL_WindowID windowID = SDL_GetWindowID(window_);
         if (event.type == SDL_EVENT_MOUSE_MOTION) {
-            event.motion.x += static_cast<float>(popupRect_.x);
-            event.motion.y += static_cast<float>(popupRect_.y);
+            const SDL_Rect& rect = *popupRectOf(event.motion.windowID);
+            event.motion.x += static_cast<float>(rect.x);
+            event.motion.y += static_cast<float>(rect.y);
             event.motion.windowID = windowID;
         } else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP) {
-            event.button.x += static_cast<float>(popupRect_.x);
-            event.button.y += static_cast<float>(popupRect_.y);
+            const SDL_Rect& rect = *popupRectOf(event.button.windowID);
+            event.button.x += static_cast<float>(rect.x);
+            event.button.y += static_cast<float>(rect.y);
             event.button.windowID = windowID;
         }
     }
@@ -1032,10 +1048,11 @@ void Window::updateTextInput() {
 
 Uint64 Window::nextTick() const {
     if (!open_) return 0;
-    const Uint64 focusTick = active_ && focus_ ? focus_->nextTick() : 0;
-    const Uint64 tipTick   = toolTipTick();
-    if (!focusTick || !tipTick) return focusTick ? focusTick : tipTick;
-    return std::min(focusTick, tipTick);
+    auto earlier = [](Uint64 a, Uint64 b) { return !a || (b && b < a) ? b : a; }; // 0 is never
+    Uint64 due   = earlier(active_ && focus_ ? focus_->nextTick() : 0, toolTipTick());
+    if (doc_.menu) due = earlier(due, doc_.menu->nextTick()); // A submenu's hover delay
+    if (ContextMenu* menu = openContextMenu()) due = earlier(due, menu->nextTick());
+    return due;
 }
 
 void Window::tick(Uint64 now) {
@@ -1043,6 +1060,8 @@ void Window::tick(Uint64 now) {
         const Uint64 due = focus_->nextTick();
         if (due && now >= due) dirty_ |= focus_->tick(now);
     }
+    if (doc_.menu) dirty_ |= doc_.menu->tick(now); // Opens or closes a submenu after the hover delay
+    if (ContextMenu* menu = openContextMenu()) dirty_ |= menu->tick(now);
     updateToolTip(now);
 }
 
@@ -1292,6 +1311,15 @@ bool Window::ensurePopup() {
 }
 
 bool Window::createPopup() {
+    if (!createPopupWindow(popup_, popupRenderer_)) {
+        popupFailed_ = true;
+        return false;
+    }
+    popupID_ = SDL_GetWindowID(popup_);
+    return true;
+}
+
+bool Window::createPopupWindow(SDL_Window*& window, SDL_Renderer*& renderer) {
     SDL_PropertiesID props = SDL_CreateProperties();
     SDL_SetPointerProperty(props, SDL_PROP_WINDOW_CREATE_PARENT_POINTER, window_);
     SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_MENU_BOOLEAN, true);
@@ -1302,19 +1330,17 @@ bool Window::createPopup() {
     SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_Y_NUMBER, 0);
     SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, 1);
     SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, 1);
-    popup_ = SDL_CreateWindowWithProperties(props);
+    window = SDL_CreateWindowWithProperties(props);
     SDL_DestroyProperties(props);
-    if (popup_) popupRenderer_ = SDL_CreateRenderer(popup_, SDL_SOFTWARE_RENDERER);
-    if (!popupRenderer_) {
-        if (popup_) SDL_DestroyWindow(popup_);
-        popup_       = nullptr;
-        popupFailed_ = true;
+    renderer = window ? SDL_CreateRenderer(window, SDL_SOFTWARE_RENDERER) : nullptr;
+    if (!renderer) {
+        if (window) SDL_DestroyWindow(window);
+        window = nullptr;
         return false;
     }
-    SDL_SetRenderDrawBlendMode(popupRenderer_, SDL_BLENDMODE_BLEND);
-    popupID_ = SDL_GetWindowID(popup_);
-    detail::styleDropdownPopup(popup_);
-    detail::setDarkFrame(popup_, ctx_.theme.isDark);
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    detail::styleDropdownPopup(window);
+    detail::setDarkFrame(window, ctx_.theme.isDark);
     return true;
 }
 
@@ -1358,6 +1384,7 @@ void Window::syncPopup() {
             SDL_HideWindow(popup_);
             popupShown_ = false;
         }
+        hideSubmenuPopups();
         return;
     }
     if (!popupShown_ || !SDL_RectsEqual(rect, &popupRect_)) {
@@ -1369,6 +1396,64 @@ void Window::syncPopup() {
     if (!popupShown_) {
         SDL_ShowWindow(popup_);
         popupShown_ = true;
+    }
+    syncSubmenuPopups();
+}
+
+int Window::openMenuLevels() const {
+    if (doc_.menu && doc_.menu->isOpen()) return doc_.menu->openLevels(); // As openPopup() picks
+    if (ContextMenu* menu = openContextMenu()) return menu->openLevels();
+    return 0;
+}
+
+const SDL_Rect* Window::openMenuLevel(int level) const {
+    if (doc_.menu && doc_.menu->isOpen()) return doc_.menu->levelRect(level);
+    if (ContextMenu* menu = openContextMenu()) return menu->levelRect(level);
+    return nullptr;
+}
+
+void Window::renderMenuLevel(RenderContext& ctx, int level, SDL_Point origin) {
+    if (doc_.menu && doc_.menu->isOpen()) {
+        doc_.menu->renderLevel(ctx, level, origin);
+    } else if (ContextMenu* menu = openContextMenu()) {
+        menu->renderLevel(ctx, level, origin);
+    }
+}
+
+void Window::syncSubmenuPopups() {
+    const int submenus = popupHoldsToolTip_ ? 0 : std::max(openMenuLevels() - 1, 0);
+    for (int i = 0; i < submenus; ++i) {
+        if (i == static_cast<int>(submenuPopups_.size())) {
+            SubmenuPopup popup;
+            if (!createPopupWindow(popup.window, popup.renderer)) break; // The submenu works, unseen
+            popup.id = SDL_GetWindowID(popup.window);
+            submenuPopups_.push_back(popup);
+        }
+        SubmenuPopup& popup  = submenuPopups_[i];
+        const SDL_Rect& rect = *openMenuLevel(i + 1);
+        if (!popup.shown || !SDL_RectsEqual(&rect, &popup.rect)) {
+            popup.rect = rect;
+            SDL_SetWindowPosition(popup.window, rect.x, rect.y); // Relative to the window
+            SDL_SetWindowSize(popup.window, rect.w, rect.h);
+            dirty_ = true;
+        }
+        if (!popup.shown) {
+            SDL_ShowWindow(popup.window); // Over the menu it overlaps, which was shown before it
+            popup.shown = true;
+        }
+    }
+    for (size_t i = static_cast<size_t>(submenus); i < submenuPopups_.size(); ++i) {
+        if (!submenuPopups_[i].shown) continue;
+        SDL_HideWindow(submenuPopups_[i].window);
+        submenuPopups_[i].shown = false;
+    }
+}
+
+void Window::hideSubmenuPopups() {
+    for (SubmenuPopup& popup : submenuPopups_) {
+        if (!popup.shown) continue;
+        SDL_HideWindow(popup.window);
+        popup.shown = false;
     }
 }
 
@@ -1578,6 +1663,16 @@ void Window::renderFrame() {
             toolTip_->render(popupCtx, origin);
         }
         SDL_RenderPresent(popupRenderer_);
+    }
+    for (size_t i = 0; i < submenuPopups_.size(); ++i) {
+        SubmenuPopup& popup = submenuPopups_[i];
+        if (!popup.shown) continue;
+        RenderContext popupCtx = ctx_;
+        popupCtx.renderer      = popup.renderer;
+        SDL_SetRenderDrawColor(popup.renderer, bg.r, bg.g, bg.b, 255);
+        SDL_RenderClear(popup.renderer);
+        renderMenuLevel(popupCtx, static_cast<int>(i) + 1, {popup.rect.x, popup.rect.y});
+        SDL_RenderPresent(popup.renderer);
     }
 }
 

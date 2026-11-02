@@ -26,9 +26,14 @@ int main(int argc, char* argv[]) try {
         <Window title="VeloUI - Toolbar" width="760" height="300">
             <Menu>
                 <MenuItem header="_View">
-                    <MenuItem id="mnuThemeSystem" header="Follow _System" group="theme" checked="true" />
-                    <MenuItem id="mnuThemeLight" header="_Light" group="theme" />
-                    <MenuItem id="mnuThemeDark" header="_Dark" group="theme" />
+                    <MenuItem header="_Theme">
+                        <MenuItem id="mnuThemeSystem" header="Follow _System" group="theme" checked="true" />
+                        <Separator />
+                        <MenuItem id="mnuThemeLight" header="_Light" group="theme" />
+                        <MenuItem id="mnuThemeDark" header="_Dark" group="theme" />
+                        <MenuItem id="mnuThemeClassic" header="_Classic" group="theme" />
+                        <MenuItem id="mnuThemeNord" header="_Nord" group="theme" />
+                    </MenuItem>
                 </MenuItem>
             </Menu>
             <Grid rows="*,auto">
@@ -141,6 +146,8 @@ int main(int argc, char* argv[]) try {
     window.getById<velo::MenuItem>("mnuThemeSystem")->onClick = [&app]() { app.followSystemTheme(); };
     window.getById<velo::MenuItem>("mnuThemeLight")->onClick  = [&app]() { app.setTheme(velo::Theme::light()); };
     window.getById<velo::MenuItem>("mnuThemeDark")->onClick   = [&app]() { app.setTheme(velo::Theme::dark()); };
+    window.getById<velo::MenuItem>("mnuThemeClassic")->onClick = [&app]() { app.setTheme(velo::Theme::classic()); };
+    window.getById<velo::MenuItem>("mnuThemeNord")->onClick    = [&app]() { app.setTheme(velo::Theme::nord()); };
 
     update();
     return app.run();

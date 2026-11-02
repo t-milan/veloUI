@@ -1,6 +1,7 @@
 #include "velo/Widget.h"
 
 #include "velo/Menu.h"
+#include "NoInline.h"
 
 #include <algorithm>
 #include <utility>
@@ -353,16 +354,8 @@ bool wrapParagraph(std::string_view paragraph, int maxWidth, Width width, std::v
 
 } // namespace
 
-// MinGW's SJLJ exceptions cost every call of a function with objects to
-// destroy, also one that returns early: WrappedText::wrap() stays out of
-// WrappedText::measure(), so a measure that changes nothing stays cheap
-#if defined(__GNUC__)
-#define VELO_NOINLINE __attribute__((noinline))
-#elif defined(_MSC_VER)
-#define VELO_NOINLINE __declspec(noinline)
-#else
-#define VELO_NOINLINE
-#endif
+// WrappedText::wrap() stays out of WrappedText::measure() (VELO_NOINLINE), so
+// a measure that changes nothing stays cheap
 
 SDL_Point WrappedText::measure(const LayoutContext& ctx, const std::string& text, int maxWidth, TTF_Font* font) {
     if (!font) font = ctx.font;

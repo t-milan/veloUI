@@ -1,5 +1,7 @@
 #include "velo/Menu.h"
 
+#include "NoInline.h"
+
 #include <algorithm>
 #include <cctype>
 #include <utility>
@@ -16,6 +18,8 @@ constexpr int kItemHeight       = 28;
 constexpr int kSeparatorHeight  = 9;
 constexpr int kGutter           = 32;  // Left of the item text; holds the check mark
 constexpr int kRadioDot         = 6;   // A group's checked item: the dot's diameter
+constexpr int kArrowSize        = 12;  // An item's submenu arrow, in the shortcut column
+constexpr int kSubmenuOverlap   = 2;   // A submenu covers this much of its menu's edge
 constexpr int kShortcutGap      = 32;  // Minimum gap between item text and shortcut
 constexpr int kRightPadding     = 16;
 constexpr int kMinDropdownWidth = 160;
@@ -97,7 +101,9 @@ struct MenuDropdown {
         }
     }
 
-    // A dropdown's size: the widest text and widest shortcut, plus a 1 px border all round
+    // A dropdown's size: the widest text and widest shortcut (or submenu
+    // arrow), plus a 1 px border all round. Items with submenus get their
+    // submenu's size in dropdown_.
     static SDL_Point measure(const LayoutContext& ctx, const MenuItems& items, float scale) {
         TTF_Font* font = ctx.chromeFont();
         int textW = 0, shortcutW = 0;
@@ -113,6 +119,12 @@ struct MenuDropdown {
                                       : item->measuredShortcut_.measure(ctx, item->shortcutText_, font);
             textW     = std::max(textW, item->textSize_.x);
             shortcutW = std::max(shortcutW, item->shortcutSize_.x);
+            if (item->hasSubmenu()) {
+                shortcutW              = std::max(shortcutW, scaled(kArrowSize, scale));
+                const SDL_Point size   = measure(ctx, item->items_, scale);
+                item->dropdown_.w      = size.x;
+                item->dropdown_.h      = size.y;
+            }
             h += scaled(kItemHeight, scale);
         }
         const int w = scaled(kGutter, scale) + textW + (shortcutW > 0 ? scaled(kShortcutGap, scale) + shortcutW : 0) +
@@ -129,6 +141,46 @@ struct MenuDropdown {
             item->bounds = {box.x + border, y, box.w - border * 2, h};
             y += h;
         }
+    }
+
+    // A submenu's box for its item, in the menu at box: beside the menu,
+    // overlapping its edge, with its first item level with the item; to the
+    // left when there's no room on the right; within area (constrainY: its
+    // height too, else only its width)
+    static void placeSubmenu(MenuItem& item, const SDL_Rect& box, const SDL_Rect& area, bool constrainY,
+                             float scale) {
+        SDL_Rect& sub     = item.dropdown_;
+        const int overlap = scaled(kSubmenuOverlap, scale);
+        const int right   = area.x + area.w;
+        sub.x             = box.x + box.w - overlap;
+        if (sub.x + sub.w > right) sub.x = box.x - sub.w + overlap;
+        if (sub.x < area.x) sub.x = std::max(area.x, right - sub.w);
+        sub.y = item.bounds.y - scaled(1, scale) - scaled(kDropdownPadding, scale);
+        if (constrainY) sub.y = std::max(area.y, std::min(sub.y, area.y + area.h - sub.h));
+        place(item.items_, sub, scale);
+    }
+
+    // The first enabled item whose shortcut matches, also in submenus of
+    // enabled items (isEnabled() covers the items around it); null if none.
+    // Items with submenus have no shortcut. Runs for every key press while
+    // the menus are closed, so the cheap match comes before isEnabled().
+    static MenuItem* findShortcut(const MenuItems& items, const SDL_KeyboardEvent& key) {
+        for (const auto& item : items) {
+            if (item->hasSubmenu()) {
+                if (MenuItem* found = findShortcut(item->items_, key)) return found;
+            } else if (item->shortcut_.matches(key) && item->selectable()) {
+                return item.get();
+            }
+        }
+        return nullptr;
+    }
+
+    // Whether an item, enabled or not, has the shortcut, also in submenus
+    static bool hasShortcut(const MenuItems& items, const SDL_KeyboardEvent& key) {
+        for (const auto& item : items) {
+            if (item->hasSubmenu() ? hasShortcut(item->items_, key) : item->shortcut_.matches(key)) return true;
+        }
+        return false;
     }
 
     static int itemAt(const MenuItems& items, const SDL_Rect& box, int x, int y) {
@@ -240,7 +292,13 @@ struct MenuDropdown {
 
             renderText(ctx, item, box.x + px(kGutter), cy, color, font, cues);
 
-            if (!item.shortcutText_.empty()) {
+            if (item.hasSubmenu()) {
+                // The arrow, right-aligned where a shortcut would end
+                const int size = px(kArrowSize);
+                drawGlyph(renderer, Glyph::ChevronRight,
+                          {box.x + box.w - line - px(kRightPadding) - size, cy - size / 2, size, size},
+                          item.isEnabled() ? theme.menuShortcutText : theme.menuTextDisabled);
+            } else if (!item.shortcutText_.empty()) {
                 item.shortcutCache_.update(ctx, item.shortcutText_, item.isEnabled() ? theme.menuShortcutText : theme.menuTextDisabled, font);
                 const CachedText& text = item.shortcutCache_;
                 if (text.texture) {
@@ -283,50 +341,208 @@ static bool runCommands(std::vector<MenuItem*>& pending) {
 }
 
 // --- MenuLevels ---
+// The small ones run for every event while a menu is open: inline, as only
+// this file uses them
 inline void MenuLevels::open(const Items& items, const SDL_Rect& box, bool highlightFirst) {
-    levels_.assign(1, Level{&items, &box, highlightFirst ? MenuDropdown::next(items, -1, 1) : -1});
+    levels_.assign(1, Level{&items, &box, highlightFirst ? MenuDropdown::next(items, -1, 1) : -1, -1});
+    due_ = 0;
+}
+
+void MenuLevels::setArea(const SDL_Rect& area, bool constrainY, float scale) {
+    area_       = area;
+    constrainY_ = constrainY;
+    scale_      = scale;
+}
+
+void MenuLevels::placeSubmenus() {
+    for (int level = 1; level < count(); ++level) placeSubmenu(level);
+}
+
+void MenuLevels::placeSubmenu(int level) {
+    const Level& below = levels_[level - 1];
+    MenuDropdown::placeSubmenu(*(*below.items)[levels_[level].parent], *below.box, area_, constrainY_, scale_);
+}
+
+int MenuLevels::highlighted(int level) const {
+    return level >= 0 && level < count() ? levels_[level].highlighted : -1;
+}
+
+inline int MenuLevels::levelAt(int x, int y) const {
+    for (int level = count() - 1; level >= 0; --level) {
+        if (velo::contains(*levels_[level].box, x, y)) return level;
+    }
+    return -1;
 }
 
 inline bool MenuLevels::contains(int x, int y) const {
-    for (const Level& level : levels_) {
-        if (velo::contains(*level.box, x, y)) return true;
-    }
-    return false;
+    return levelAt(x, y) >= 0;
 }
 
+inline int MenuLevels::selectableAt(int level, int x, int y) const {
+    return MenuDropdown::selectableAt(*levels_[level].items, *levels_[level].box, x, y);
+}
+
+bool MenuLevels::opensSubmenu(int level, int item) const {
+    const Items& items = *levels_[level].items;
+    return item >= 0 && item < static_cast<int>(items.size()) && items[item]->hasSubmenu() &&
+           items[item]->selectable();
+}
+
+VELO_NOINLINE void MenuLevels::openSubmenu(int level, int item, bool highlightFirst) {
+    levels_.resize(level + 1);
+    levels_[level].highlighted = item;
+    MenuItem& parent           = *(*levels_[level].items)[item];
+    const int first            = highlightFirst ? MenuDropdown::next(parent.items_, -1, 1) : -1;
+    levels_.push_back(Level{&parent.items_, &parent.dropdown_, first, item});
+    placeSubmenu(level + 1);
+}
+
+VELO_NOINLINE void MenuLevels::switchTo(int level, int item, bool highlightFirst) {
+    if (level + 1 < count() && levels_[level + 1].parent == item) {
+        levels_.resize(level + 2); // Its submenu is open already: only those beyond it close
+        levels_[level].highlighted = item;
+        return;
+    }
+    levels_.resize(level + 1);
+    levels_[level].highlighted = item;
+    if (opensSubmenu(level, item)) openSubmenu(level, item, highlightFirst);
+}
+
+VELO_NOINLINE void MenuLevels::chooseItem(int level, int item, MenuItem*& chosen) {
+    if (opensSubmenu(level, item)) {
+        openSubmenu(level, item, true);
+    } else {
+        chosen = (*levels_[level].items)[item].get();
+    }
+}
+
+bool MenuLevels::restorePath(int below) {
+    bool changed = false;
+    for (int level = 0; level < below && level + 1 < count(); ++level) {
+        if (levels_[level].highlighted != levels_[level + 1].parent) {
+            levels_[level].highlighted = levels_[level + 1].parent;
+            changed                    = true;
+        }
+    }
+    if (due_ && dueLevel_ < below) due_ = 0; // A switch there is off
+    return changed;
+}
+
+void MenuLevels::schedule(int level, int item) {
+    if (level == count() - 1 && !opensSubmenu(level, item)) {
+        due_ = 0; // Nothing to open, nothing above to close
+        return;
+    }
+    if (due_ && dueLevel_ == level && dueItem_ == item) return; // Waiting for it already
+    due_      = SDL_GetTicks() + kHoverDelay;
+    dueLevel_ = level;
+    dueItem_  = item;
+}
+
+// Runs for every mouse motion: with only the dropdown open, as nearly always,
+// there are no submenus to keep track of
 inline bool MenuLevels::hover(int x, int y) {
-    if (levels_.empty()) return false;
-    Level& top     = levels_.back();
-    const int next = MenuDropdown::selectableAt(*top.items, *top.box, x, y);
-    if (next == top.highlighted) return false;
-    top.highlighted = next;
+    if (levels_.size() != 1) return hoverLevels(x, y);
+    Level& dropdown = levels_.front();
+    const int item  = selectableAt(0, x, y);
+    if (item == dropdown.highlighted) return false;
+    dropdown.highlighted = item;
+    if (due_ || (item >= 0 && (*dropdown.items)[item]->hasSubmenu())) schedule(0, item);
     return true;
 }
 
-inline MenuItem* MenuLevels::selectableAt(int x, int y) const {
-    if (levels_.empty()) return nullptr;
-    const Level& top = levels_.back();
-    const int item   = MenuDropdown::selectableAt(*top.items, *top.box, x, y);
-    return item >= 0 ? (*top.items)[item].get() : nullptr;
+VELO_NOINLINE bool MenuLevels::hoverLevels(int x, int y) {
+    if (levels_.empty()) return false;
+    const int top   = count() - 1;
+    const int level = levelAt(x, y);
+    if (level < 0 || level == top) {
+        // In the top level, or away from the levels: the open submenus stay
+        bool changed   = restorePath(top);
+        const int item = level < 0 ? -1 : selectableAt(top, x, y);
+        if (item != levels_[top].highlighted) {
+            levels_[top].highlighted = item;
+            schedule(top, item);
+            changed = true;
+        }
+        return changed;
+    }
+
+    // A level under an open submenu
+    const int item = selectableAt(level, x, y);
+    if (item < 0) return restorePath(top); // A separator or a disabled item there changes nothing
+    bool changed = restorePath(level);
+    if (item != levels_[level].highlighted) {
+        levels_[level].highlighted = item;
+        changed                    = true;
+    }
+    if (item != levels_[level + 1].parent || top > level + 1) {
+        // After the delay its submenu, or none, replaces the open one; back on
+        // the open submenu's item, the ones beyond that close
+        schedule(level, item);
+    } else {
+        due_ = 0; // Back on the item of the open submenu: it stays
+    }
+    return changed;
+}
+
+bool MenuLevels::press(int x, int y) {
+    const int level = levelAt(x, y);
+    if (level < 0) return false;
+    const int item = selectableAt(level, x, y);
+    if (!opensSubmenu(level, item)) return false;
+    due_ = 0;
+    switchTo(level, item, false);
+    return true;
+}
+
+MenuItem* MenuLevels::commandAt(int x, int y) const {
+    const int level = levelAt(x, y);
+    if (level < 0) return nullptr;
+    const int item = selectableAt(level, x, y);
+    if (item < 0) return nullptr;
+    MenuItem* command = (*levels_[level].items)[item].get();
+    return command->hasSubmenu() ? nullptr : command;
+}
+
+bool MenuLevels::tick(Uint64 now) {
+    if (!due_ || now < due_) return false;
+    due_ = 0;
+    if (dueLevel_ >= count()) return false;
+    switchTo(dueLevel_, dueItem_, false);
+    return true;
 }
 
 bool MenuLevels::handleKey(const SDL_KeyboardEvent& key, SDL_Keycode sym, MenuItem*& chosen) {
     if (levels_.empty()) return false;
-    Level& top         = levels_.back();
-    const Items& items = *top.items;
+    const int top = count() - 1;
+    if (due_) {
+        due_ = 0; // The keyboard takes over from a hover's delay
+        restorePath(top);
+    }
+    Level& current     = levels_[top];
+    const Items& items = *current.items;
     switch (sym) {
     case SDLK_UP:
     case SDLK_DOWN:
-        top.highlighted = MenuDropdown::next(items, top.highlighted, sym == SDLK_DOWN ? 1 : -1);
+        current.highlighted = MenuDropdown::next(items, current.highlighted, sym == SDLK_DOWN ? 1 : -1);
         return true;
     case SDLK_HOME:
     case SDLK_END:
-        top.highlighted = MenuDropdown::next(items, -1, sym == SDLK_HOME ? 1 : -1);
+        current.highlighted = MenuDropdown::next(items, -1, sym == SDLK_HOME ? 1 : -1);
         return true;
     case SDLK_RETURN:
     case SDLK_KP_ENTER:
     case SDLK_SPACE:
-        if (top.highlighted >= 0 && !key.repeat) chosen = items[top.highlighted].get();
+        if (current.highlighted >= 0 && !key.repeat) chooseItem(top, current.highlighted, chosen);
+        return true;
+    case SDLK_RIGHT:
+        if (!opensSubmenu(top, current.highlighted)) return false;
+        openSubmenu(top, current.highlighted, true);
+        return true;
+    case SDLK_LEFT:
+    case SDLK_ESCAPE:
+        if (top == 0) return false;
+        levels_.pop_back(); // Its item stays highlighted
         return true;
     default:
         break;
@@ -336,29 +552,43 @@ bool MenuLevels::handleKey(const SDL_KeyboardEvent& key, SDL_Keycode sym, MenuIt
     const char accessKey = accessKeyOf(sym);
     if (!accessKey || key.repeat || (key.mod & SDL_KMOD_CTRL)) return false;
     int matches     = 0;
-    const int first = MenuDropdown::withAccessKey(items, top.highlighted, accessKey, matches);
+    const int first = MenuDropdown::withAccessKey(items, current.highlighted, accessKey, matches);
     if (matches == 1) {
-        chosen = items[first].get();
+        chooseItem(top, first, chosen);
     } else if (matches > 1) {
-        top.highlighted = first;
+        current.highlighted = first;
     }
     return true;
 }
 
+bool MenuLevels::closeDisabledSubmenus() {
+    for (int level = 1; level < count(); ++level) {
+        if (!(*levels_[level - 1].items)[levels_[level].parent]->selectable()) {
+            levels_.resize(level); // Its item was disabled: the submenu closes, with any beyond it
+            if (due_ && dueLevel_ >= count()) due_ = 0;
+            return true;
+        }
+    }
+    return false;
+}
+
+// Runs for every event: the submenus, rarely open, are a call away
 inline bool MenuLevels::clearDisabledHighlight() {
-    bool cleared = false;
+    bool changed = levels_.size() > 1 && closeDisabledSubmenus();
     for (Level& level : levels_) {
         if (level.highlighted >= 0 && !(*level.items)[level.highlighted]->selectable()) {
             level.highlighted = -1; // Down or Up highlights an enabled item again
-            cleared           = true;
+            changed           = true;
         }
     }
-    return cleared;
+    return changed;
 }
 
-void MenuLevels::render(RenderContext& ctx, SDL_Point origin, bool cues, bool shadow) const {
-    for (const Level& level : levels_) {
-        MenuDropdown::render(ctx, *level.items, *level.box, origin, level.highlighted, cues, shadow);
+void MenuLevels::render(RenderContext& ctx, SDL_Point origin, bool cues, bool shadow, int level) const {
+    for (int i = 0; i < count(); ++i) {
+        if (level >= 0 && i != level) continue;
+        const Level& open = levels_[i];
+        MenuDropdown::render(ctx, *open.items, *open.box, origin, open.highlighted, cues, shadow);
     }
 }
 
@@ -603,7 +833,15 @@ bool MenuBar::handleKeyDown(const SDL_KeyboardEvent& key) {
         return false;
     }
 
-    // The menu owns the keyboard while it has focus
+    // The menu owns the keyboard while it has focus. An open dropdown takes
+    // keys first: there Left, Right and Esc may open or close a submenu.
+    if (isOpen()) {
+        MenuItem* chosen = nullptr;
+        if (levels_.handleKey(key, sym, chosen)) {
+            if (chosen) choose(*chosen);
+            return true;
+        }
+    }
     switch (sym) {
     case SDLK_ESCAPE:
         if (isOpen()) {
@@ -625,39 +863,34 @@ bool MenuBar::handleKeyDown(const SDL_KeyboardEvent& key) {
         }
         return true;
     }
+    // An open dropdown took these; on the focused bar they open its menu
     case SDLK_UP:
     case SDLK_DOWN:
-        if (!isOpen()) open(hotIndex_, false); // Then the dropdown moves to its first item, or for Up its last
-        if (!isOpen()) return true;
-        break;
+        if (!isOpen()) {
+            open(hotIndex_, false);
+            MenuItem* none = nullptr;
+            levels_.handleKey(key, sym, none); // Highlights the first item, or for Up the last
+        }
+        return true;
     case SDLK_HOME:
     case SDLK_END:
-        if (!isOpen()) return true;
-        break;
+        return true;
     case SDLK_RETURN:
     case SDLK_KP_ENTER:
     case SDLK_SPACE:
-        if (!isOpen()) {
-            open(hotIndex_, true);
-            return true;
-        }
-        break;
+        if (!isOpen()) open(hotIndex_, true);
+        return true;
     default:
         break;
     }
+    if (isOpen()) return false; // A key the dropdown doesn't take
 
-    if (!isOpen()) {
-        // On the focused bar a letter opens the menu with that access key
-        const char accessKey = accessKeyOf(sym);
-        if (!accessKey || key.repeat || (mod & SDL_KMOD_CTRL)) return false;
-        const int menu = menuWithAccessKey(accessKey);
-        if (menu >= 0) open(menu, true);
-        return true;
-    }
-    MenuItem* chosen   = nullptr;
-    const bool handled = levels_.handleKey(key, sym, chosen);
-    if (chosen) choose(*chosen);
-    return handled;
+    // On the focused bar a letter opens the menu with that access key
+    const char accessKey = accessKeyOf(sym);
+    if (!accessKey || key.repeat || (mod & SDL_KMOD_CTRL)) return false;
+    const int menu = menuWithAccessKey(accessKey);
+    if (menu >= 0) open(menu, true);
+    return true;
 }
 
 bool MenuBar::handleKeyUp(const SDL_KeyboardEvent& key) {
@@ -675,7 +908,7 @@ bool MenuBar::handleKeyUp(const SDL_KeyboardEvent& key) {
 bool MenuBar::handleMouseMotion(int x, int y) {
     const int menu = menuAt(x, y);
     if (isOpen()) {
-        if (menu >= 0) {
+        if (menu >= 0 && !levels_.contains(x, y)) { // A submenu may cover the bar
             if (menu == openIndex_ || !canOpen(menu)) return false;
             open(menu, false); // Hovering another header switches menus
             return true;
@@ -689,7 +922,10 @@ bool MenuBar::handleMouseMotion(int x, int y) {
 }
 
 bool MenuBar::handleMouseDown(int x, int y, Uint8 button) {
-    altTap_        = false;
+    altTap_ = false;
+    // Over the menus, which may cover the bar: items act on release, but a
+    // press on an item with a submenu opens it at once
+    if (isOpen() && levels_.contains(x, y)) return button == SDL_BUTTON_LEFT && levels_.press(x, y);
     const int menu = menuAt(x, y);
     if (button == SDL_BUTTON_LEFT && menu >= 0) {
         // Headers toggle on press, like native menus
@@ -702,7 +938,6 @@ bool MenuBar::handleMouseDown(int x, int y, Uint8 button) {
         return true;
     }
     if (!capturesInput()) return false;
-    if (isOpen() && levels_.contains(x, y)) return false; // Items act on release
     closeMenus(); // A click anywhere else only dismisses the menu
     hotIndex_ = menu;
     return true;
@@ -710,8 +945,8 @@ bool MenuBar::handleMouseDown(int x, int y, Uint8 button) {
 
 bool MenuBar::handleMouseUp(int x, int y, Uint8 button) {
     if (!isOpen() || button != SDL_BUTTON_LEFT) return false;
-    MenuItem* item = levels_.selectableAt(x, y);
-    if (!item) return false; // Disabled items and separators keep the menu open
+    MenuItem* item = levels_.commandAt(x, y);
+    if (!item) return false; // Disabled items, separators and items with submenus keep the menu open
     choose(*item);
     return true;
 }
@@ -768,10 +1003,7 @@ int MenuBar::menuWithAccessKey(char key) const {
 
 MenuItem* MenuBar::findShortcut(const SDL_KeyboardEvent& key) const {
     for (const auto& menu : menus_) {
-        if (!menu->isEnabled()) continue;
-        for (const auto& item : menu->items_) {
-            if (item->selectable() && item->shortcut_.matches(key)) return item.get();
-        }
+        if (MenuItem* item = MenuDropdown::findShortcut(menu->items_, key)) return item; // Not in a disabled menu
     }
     return nullptr;
 }
@@ -827,6 +1059,9 @@ void MenuBar::placeDropdowns() {
         }
         MenuDropdown::place(menu->items_, dropdown, scale());
     }
+    // Submenus beside them, within the area; in the window, only its width holds them
+    levels_.setArea(area, hasDropdownArea_, scale());
+    levels_.placeSubmenus();
 }
 
 void MenuBar::render(RenderContext& ctx) {
@@ -858,7 +1093,12 @@ void MenuBar::render(RenderContext& ctx) {
 }
 
 void MenuBar::renderDropdown(RenderContext& ctx, SDL_Point origin) {
-    levels_.render(ctx, origin, accessKeysVisible(), dropdownInWindow);
+    // In a popup only the dropdown: Window shows each submenu in one of its own
+    levels_.render(ctx, origin, accessKeysVisible(), dropdownInWindow, dropdownInWindow ? -1 : 0);
+}
+
+void MenuBar::renderLevel(RenderContext& ctx, int level, SDL_Point origin) {
+    if (level < levels_.count()) levels_.render(ctx, origin, accessKeysVisible(), dropdownInWindow, level);
 }
 
 // --- ContextMenu ---
@@ -914,6 +1154,8 @@ void ContextMenu::place() {
     }
     bounds = box_;
     MenuDropdown::place(items_, box_, scale());
+    levels_.setArea(area_, true, scale()); // Submenus beside it, within the area
+    levels_.placeSubmenus();
 }
 
 bool ContextMenu::closeDisabled() {
@@ -932,17 +1174,13 @@ bool ContextMenu::runPendingCommands() {
 bool ContextMenu::activateShortcut(Widget& target, const SDL_KeyboardEvent& key) {
     if (isOpen() || !isEnabled()) return false;
     // onOpening only runs for a key that some item has, maybe disabled until then
-    bool any = false;
-    for (const auto& item : items_) any |= item->shortcut_.matches(key);
-    if (!any) return false;
+    if (!MenuDropdown::hasShortcut(items_, key)) return false;
     Widget* previous = std::exchange(target_, &target);
     if (onOpening) onOpening(target);
     if (isEnabled()) {
-        for (const auto& item : items_) {
-            if (item->selectable() && item->shortcut_.matches(key)) {
-                pending_.push_back(item.get());
-                return true;
-            }
+        if (MenuItem* item = MenuDropdown::findShortcut(items_, key)) {
+            pending_.push_back(item);
+            return true;
         }
     }
     target_ = previous;
@@ -959,14 +1197,19 @@ bool ContextMenu::handleEvent(const SDL_Event& e) {
     switch (e.type) {
     case SDL_EVENT_MOUSE_MOTION:
         return levels_.hover(toPixel(e.motion.x), toPixel(e.motion.y)); // Leaving the menu clears the highlight
-    case SDL_EVENT_MOUSE_BUTTON_DOWN:
-        if (levels_.contains(toPixel(e.button.x), toPixel(e.button.y))) return false; // Items act on release
+    case SDL_EVENT_MOUSE_BUTTON_DOWN: {
+        const int x = toPixel(e.button.x), y = toPixel(e.button.y);
+        if (levels_.contains(x, y)) {
+            // Items act on release, but a press on an item with a submenu opens it at once
+            return (e.button.button == SDL_BUTTON_LEFT || e.button.button == SDL_BUTTON_RIGHT) && levels_.press(x, y);
+        }
         close(); // A press anywhere else only closes the menu
         return true;
+    }
     case SDL_EVENT_MOUSE_BUTTON_UP: {
         if (e.button.button != SDL_BUTTON_LEFT && e.button.button != SDL_BUTTON_RIGHT) return false;
-        MenuItem* item = levels_.selectableAt(toPixel(e.button.x), toPixel(e.button.y));
-        if (!item) return false; // Disabled items and separators keep the menu open
+        MenuItem* item = levels_.commandAt(toPixel(e.button.x), toPixel(e.button.y));
+        if (!item) return false; // Disabled items, separators and items with submenus keep the menu open
         choose(*item);
         return true;
     }
@@ -978,20 +1221,27 @@ bool ContextMenu::handleEvent(const SDL_Event& e) {
 bool ContextMenu::handleKey(const SDL_KeyboardEvent& key) {
     if (!isOpen() || !key.down) return true;
     const SDL_Keycode sym = unshiftedKey(key);
-    if (sym == SDLK_ESCAPE) {
-        close();
-    } else if (sym == SDLK_LALT) {
+    if (sym == SDLK_LALT) {
         if (!key.repeat) close(); // As the menu bar's Alt dismisses its menu
-    } else {
-        MenuItem* chosen = nullptr;
-        levels_.handleKey(key, sym, chosen); // The menu takes every key, handled or not
+        return true;
+    }
+    // The menu takes every key, handled or not. Esc closes a submenu, or in the menu itself, the menu.
+    MenuItem* chosen = nullptr;
+    if (levels_.handleKey(key, sym, chosen)) {
         if (chosen) choose(*chosen);
+    } else if (sym == SDLK_ESCAPE) {
+        close();
     }
     return true;
 }
 
 void ContextMenu::renderMenu(RenderContext& ctx, SDL_Point origin, bool inWindow) {
-    levels_.render(ctx, origin, keyboardCues_, inWindow);
+    // In a popup only the menu itself: Window shows each submenu in one of its own
+    levels_.render(ctx, origin, keyboardCues_, inWindow, inWindow ? -1 : 0);
+}
+
+void ContextMenu::renderLevel(RenderContext& ctx, int level, SDL_Point origin) {
+    if (level < levels_.count()) levels_.render(ctx, origin, keyboardCues_, false, level);
 }
 
 } // namespace velo

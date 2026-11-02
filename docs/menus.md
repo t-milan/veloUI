@@ -56,6 +56,7 @@ window can't be created, dropdowns are drawn inside the window instead.
   activating a checkable item toggles `checked` before `onClick` runs.
 - **`group`** makes the items of one menu with the same group exclusive, like
   radio buttons; see [Exclusive items](#exclusive-items).
+- **Items of its own** make an item a submenu; see [Submenus](#submenus).
 
 It behaves like a native Windows menu bar:
 
@@ -90,6 +91,50 @@ the check has moved. Code may uncheck the checked item and leave the group
 with none. In markup, at most one item of a group in a menu can be
 `checked`, and top-level menus can't have a group. Items of context menus
 can be grouped the same way.
+
+## Submenus
+
+```xml
+<MenuItem header="_View">
+    <MenuItem header="_Theme">
+        <MenuItem id="mnuThemeSystem" header="Follow _System" group="theme" checked="true" />
+        <MenuItem id="mnuThemeLight" header="_Light" group="theme" />
+        <MenuItem id="mnuThemeDark" header="_Dark" group="theme" />
+    </MenuItem>
+    <MenuItem id="mnuStatus" header="_Status Bar" checked="true" />
+</MenuItem>
+```
+
+An item inside a menu that holds `MenuItem`s and `Separator`s of its own opens
+them as a submenu, beside its menu, and shows an arrow where a shortcut would
+be. Submenus can hold submenus too. Choosing the item opens its submenu rather
+than running a command, so it can't have a `shortcut`, `checkable`, `checked`
+or `group` in markup. From code, `addItem()` on any item gives it a submenu,
+and `hasSubmenu()` tells whether it has one.
+
+- **Mouse.** Hovering the item opens its submenu after 400 ms, Windows'
+  default menu delay; pressing it opens it at once. Hovering another item of
+  the menu highlights that item at once, but the open submenu waits as long
+  before it closes, so the pointer can cross other items on its way into it.
+  Leaving the menus keeps the open submenus. Clicking a command in any of them
+  closes them all and runs it; releasing over an item with a submenu doesn't.
+- **Keyboard.** `Right`, `Enter`, `Space` or the item's access key opens its
+  submenu with the first item highlighted; the keys then act on the submenu.
+  `Left` and `Esc` close it again, leaving its item highlighted. In a menu
+  bar, `Right` on an item without a submenu moves to the next menu, and
+  `Left` in a dropdown to the one before, as before.
+- A submenu opens to the right, overlapping its menu's edge by 2 px, with its
+  first item level with its item; to the left when there's no room on the
+  right, and shifted up at the bottom of the screen.
+- Disabled items with submenus are greyed out and don't open. Disabling one
+  while its submenu is open closes the submenu. Shortcuts of items in
+  submenus work as in any menu, unless an item around them is disabled.
+
+Each open submenu gets a popup window of its own, created when one first
+opens at that depth and reused afterwards. If one can't be created, the
+submenu still works but isn't shown. Without popups at all, submenus are
+drawn inside the window with the dropdown. Context menus, and the dropdown
+menus of icon buttons, take submenus the same way.
 
 ## A widget after the menus
 
@@ -177,7 +222,7 @@ blocks (e.g. a native dialog) never shows over a stale dropdown. Items are
 
 ## Limitations
 
-- Menus can't nest (no submenus), and top-level menus must contain items.
+- Top-level menus must contain items.
 - The row holds one widget after the menus, none before them; put several in
   a panel. There is no keyboard path from the menu bar's keyboard mode to it.
 - A dropdown taller than the screen doesn't scroll.

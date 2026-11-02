@@ -119,8 +119,8 @@ TEST_CASE(context_menu_markup_errors) {
              std::string("line 1, column 9: <ContextMenu> must be inside a widget element, such as <Button> or <StackPanel>"));
     CHECK_EQ(error(R"(<Window><Label><ContextMenu><Label /></ContextMenu></Label></Window>)"),
              std::string("line 1, column 29: a <ContextMenu> can contain only <MenuItem>s and <Separator>s, found <Label>"));
-    CHECK_EQ(error(R"(<Window><Label><ContextMenu><MenuItem><MenuItem /></MenuItem></ContextMenu></Label></Window>)"),
-             std::string("line 1, column 39: menus can't nest: a <MenuItem> inside a menu can't contain elements"));
+    CHECK_EQ(error(R"(<Window><Label><ContextMenu><MenuItem shortcut="F5"><MenuItem /></MenuItem></ContextMenu></Label></Window>)"),
+             std::string("line 1, column 29: a <MenuItem> with a submenu can't have 'shortcut': choosing it opens the submenu"));
     CHECK_EQ(error(R"(<Window><Label><ContextMenu title="x" /></Label></Window>)"),
              std::string("line 1, column 16: unknown attribute 'title' on <ContextMenu>"));
     CHECK_EQ(error(R"(<Window><Label><Separator /></Label></Window>)"),
@@ -809,4 +809,57 @@ TEST_CASE(context_menu_tabs_have_their_own_menus) {
     tabs->setSelectedIndex(1);
     f.app.processEvents();
     CHECK(window.openContextMenu() == nullptr);
+}
+
+TEST_CASE(submenus_in_a_window) {
+    AppFixture f;
+    Window& window = f.app.createWindow(R"(
+        <Window title="Submenus" width="400" height="320">
+            <Menu id="bar">
+                <MenuItem id="view" header="_View">
+                    <MenuItem id="theme" header="_Theme">
+                        <MenuItem id="light" header="_Light" />
+                        <MenuItem id="dark" header="_Dark" />
+                    </MenuItem>
+                </MenuItem>
+            </Menu>
+            <StackPanel id="panel" />
+        </Window>)");
+    auto* bar   = window.getById<velo::MenuBar>("bar");
+    int darks   = 0;
+    window.getById<MenuItem>("dark")->onClick = [&]() { ++darks; };
+
+    // Keys reach the submenu through the window
+    press(window, SDLK_LALT, SDL_KMOD_LALT);
+    tap(window, 'v', SDL_KMOD_LALT);
+    key(window, SDLK_LALT, false);
+    tap(window, SDLK_RIGHT);
+    f.app.processEvents();
+    CHECK_EQ(bar->openLevels(), 2);
+    for (const velo::Theme& theme : {velo::Theme::light(), velo::Theme::dark(), velo::Theme::classic()}) {
+        f.app.setTheme(theme);
+        f.app.processEvents(); // Draws both levels without crashing
+    }
+    tap(window, SDLK_DOWN);
+    tap(window, SDLK_RETURN);
+    f.app.processEvents();
+    CHECK(!bar->isOpen());
+    CHECK_EQ(darks, 1);
+
+    // The window runs the hover delay: the submenu opens without further input
+    clickCenter(window, "panel"); // Somewhere else first
+    clickCenter(window, "view");
+    f.app.processEvents();
+    CHECK(bar->isOpen());
+    const SDL_Rect& item = window.getById<MenuItem>("theme")->bounds;
+    mouseMove(window, item.x + 10, item.y + item.h / 2);
+    f.app.processEvents();
+    CHECK_EQ(bar->openLevels(), 1);
+    const Uint64 start = SDL_GetTicks();
+    while (bar->openLevels() < 2 && SDL_GetTicks() - start < 2000) {
+        SDL_Delay(10);
+        f.app.processEvents();
+    }
+    CHECK_EQ(bar->openLevels(), 2);
+    CHECK(SDL_GetTicks() - start >= velo::MenuLevels::kHoverDelay - 20);
 }

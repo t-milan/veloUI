@@ -765,3 +765,353 @@ TEST_CASE(menu_held_enter_doesnt_choose_for_what_opened_the_menu) {
     f.bar.runPendingCommands();
     CHECK_EQ(f.opened, 1);
 }
+
+// --- Submenus ---
+
+namespace {
+
+// View: Zoom In, Theme > (Follow System, Light, Dark, -, More > (Nord)), Status Bar.
+// Help: About.
+constexpr const char* kSubmenuMarkup = R"xaml(
+    <Window title="Submenus" width="440" height="300">
+        <Menu>
+            <MenuItem header="_View">
+                <MenuItem id="zoom" header="_Zoom In" />
+                <MenuItem id="theme" header="_Theme">
+                    <MenuItem id="system" header="Follow _System" group="theme" checked="true" />
+                    <MenuItem id="light" header="_Light" group="theme" shortcut="Ctrl+L" />
+                    <MenuItem id="dark" header="_Dark" group="theme" />
+                    <Separator />
+                    <MenuItem id="more" header="_More">
+                        <MenuItem id="nord" header="_Nord" />
+                    </MenuItem>
+                </MenuItem>
+                <MenuItem id="status" header="_Status Bar" checked="true" />
+            </MenuItem>
+            <MenuItem header="_Help">
+                <MenuItem id="about" header="_About" />
+            </MenuItem>
+        </Menu>
+    </Window>
+)xaml";
+
+constexpr int kZoom = 0, kTheme = 1, kStatus = 2;  // In View
+constexpr int kSystem = 0, kLight = 1, kMore = 4;  // In Theme
+constexpr Uint64 kLater = ~Uint64{0};              // Past any hover delay
+
+// The bar of kSubmenuMarkup laid out at y = 32 in a 440 px wide window,
+// dropdowns inside the window as without popups
+struct SubmenuFixture {
+    velo::UIDocument doc = velo::UIFactory::loadFromMarkup(kSubmenuMarkup);
+    MenuBar& bar         = *doc.menu;
+
+    SubmenuFixture() {
+        velo::LayoutContext ctx;
+        ctx.measureText = [](const std::string& text) { return SDL_Point{static_cast<int>(text.size()) * 8, 20}; };
+        velo::layoutTree(bar, {0, 32, 440, MenuBar::kHeight}, ctx);
+    }
+
+    MenuItem* item(const char* id) const { return doc.getById<MenuItem>(id); }
+    SDL_Point at(const char* id) const {
+        const SDL_Rect& r = item(id)->bounds;
+        return {r.x + r.w / 2, r.y + r.h / 2};
+    }
+
+    bool send(const SDL_Event& e) { return bar.handleEvent(e); }
+    void hover(const char* id) { send(motion(at(id).x, at(id).y)); }
+    void press(const char* id) { send(mouseButton(SDL_EVENT_MOUSE_BUTTON_DOWN, at(id).x, at(id).y)); }
+    void release(const char* id) { send(mouseButton(SDL_EVENT_MOUSE_BUTTON_UP, at(id).x, at(id).y)); }
+    void openView() {
+        send(mouseButton(SDL_EVENT_MOUSE_BUTTON_DOWN, 20, 40));
+        send(mouseButton(SDL_EVENT_MOUSE_BUTTON_UP, 20, 40));
+    }
+    void key(SDL_Keycode sym, SDL_Keymod mod = SDL_KMOD_NONE) {
+        send(::key(SDL_EVENT_KEY_DOWN, sym, mod));
+        send(::key(SDL_EVENT_KEY_UP, sym, mod));
+    }
+    void altPress(SDL_Keycode sym) {
+        send(::key(SDL_EVENT_KEY_DOWN, SDLK_LALT, SDL_KMOD_LALT));
+        key(sym, SDL_KMOD_LALT);
+        send(::key(SDL_EVENT_KEY_UP, SDLK_LALT));
+    }
+};
+
+} // namespace
+
+TEST_CASE(menu_submenu_markup_and_measure) {
+    SubmenuFixture f;
+    CHECK(f.item("theme")->hasSubmenu());
+    CHECK(f.item("more")->hasSubmenu());
+    CHECK(!f.item("zoom")->hasSubmenu());
+    CHECK_EQ(f.item("theme")->items().size(), size_t(5));
+    CHECK_EQ(f.item("nord")->parent(), static_cast<velo::Widget*>(f.item("more")));
+    // The submenu is as wide as its widest text and shortcut: 32 + 104 + 32 + 48 + 16 + 2
+    f.openView();
+    f.press("theme");
+    CHECK_EQ(f.bar.openLevels(), 2);
+    CHECK_EQ(f.bar.levelRect(1)->w, 234);
+}
+
+TEST_CASE(menu_submenu_opens_beside_its_item_after_the_hover_delay) {
+    SubmenuFixture f;
+    f.openView();
+    CHECK_EQ(f.bar.openLevels(), 1);
+    CHECK(f.bar.levelRect(1) == nullptr);
+    f.hover("theme");
+    CHECK_EQ(f.bar.highlightedItem(), kTheme);
+    CHECK_EQ(f.bar.openLevels(), 1); // Not yet
+    const Uint64 due = f.bar.nextTick();
+    CHECK(due > 0);
+    f.hover("theme"); // Moving over the item doesn't restart the delay
+    CHECK_EQ(f.bar.nextTick(), due);
+    CHECK(!f.bar.tick(due - 1));
+    CHECK(f.bar.tick(due));
+    CHECK_EQ(f.bar.openLevels(), 2);
+    CHECK_EQ(f.bar.nextTick(), Uint64{0});
+    CHECK_EQ(f.bar.highlightedItem(0), kTheme); // Its item stays highlighted
+    CHECK_EQ(f.bar.highlightedItem(1), -1);
+
+    // Beside the dropdown, overlapping its edge by 2 px, the first item level with Theme
+    const SDL_Rect& dropdown = *f.bar.levelRect(0);
+    const SDL_Rect& submenu  = *f.bar.levelRect(1);
+    CHECK_EQ(submenu.x, dropdown.x + dropdown.w - 2);
+    CHECK_EQ(f.item("system")->bounds.y, f.item("theme")->bounds.y);
+
+    // Hovering a command of the dropdown starts no delay to open anything
+    f.hover("system");
+    CHECK_EQ(f.bar.highlightedItem(1), kSystem);
+    CHECK_EQ(f.bar.nextTick(), Uint64{0});
+}
+
+TEST_CASE(menu_submenu_survives_crossing_other_items_on_the_way) {
+    SubmenuFixture f;
+    f.openView();
+    f.press("theme"); // Opens at once
+    CHECK_EQ(f.bar.openLevels(), 2);
+
+    // Crossing Zoom In highlights it, but the submenu waits
+    f.hover("zoom");
+    CHECK_EQ(f.bar.highlightedItem(0), kZoom);
+    CHECK_EQ(f.bar.openLevels(), 2);
+    CHECK(f.bar.nextTick() > 0);
+
+    // Reaching the submenu in time keeps it, with Theme highlighted again
+    f.hover("light");
+    CHECK_EQ(f.bar.highlightedItem(0), kTheme);
+    CHECK_EQ(f.bar.highlightedItem(1), kLight);
+    CHECK_EQ(f.bar.nextTick(), Uint64{0});
+    CHECK(!f.bar.tick(kLater));
+    CHECK_EQ(f.bar.openLevels(), 2);
+
+    // Staying on another item closes it once the delay is over
+    f.hover("status");
+    CHECK(f.bar.tick(kLater));
+    CHECK_EQ(f.bar.openLevels(), 1);
+    CHECK_EQ(f.bar.highlightedItem(), kStatus);
+
+    // Leaving the menus keeps an open submenu
+    f.press("theme");
+    f.send(motion(430, 290));
+    CHECK_EQ(f.bar.openLevels(), 2);
+    CHECK_EQ(f.bar.highlightedItem(0), kTheme);
+    CHECK(!f.bar.tick(kLater));
+}
+
+TEST_CASE(menu_submenu_item_with_a_submenu_is_never_chosen) {
+    SubmenuFixture f;
+    int clicks                  = 0;
+    f.item("theme")->onClick    = [&]() { ++clicks; };
+    f.openView();
+    f.press("theme");
+    f.release("theme");
+    CHECK(f.bar.isOpen());
+    CHECK_EQ(f.bar.openLevels(), 2);
+    CHECK(!f.bar.runPendingCommands());
+    CHECK_EQ(clicks, 0);
+
+    // Clicking a command in the submenu closes everything and runs it
+    f.press("dark");
+    f.release("dark");
+    CHECK(!f.bar.isOpen());
+    CHECK_EQ(f.bar.openLevels(), 0);
+    CHECK(f.bar.runPendingCommands());
+    CHECK(f.item("dark")->isChecked());
+    CHECK(!f.item("system")->isChecked());
+}
+
+TEST_CASE(menu_submenu_command_of_a_lower_level_is_chosen_while_one_is_open) {
+    SubmenuFixture f;
+    f.openView();
+    f.press("theme");
+    f.press("status");
+    f.release("status");
+    CHECK(!f.bar.isOpen());
+    f.bar.runPendingCommands();
+    CHECK(!f.item("status")->isChecked());
+}
+
+TEST_CASE(menu_submenu_keyboard) {
+    SubmenuFixture f;
+    f.altPress('v');
+    CHECK_EQ(f.bar.highlightedItem(), kZoom);
+    f.key(SDLK_DOWN);
+    f.key(SDLK_RIGHT); // Opens Theme on its first item
+    CHECK_EQ(f.bar.openLevels(), 2);
+    CHECK_EQ(f.bar.highlightedItem(1), kSystem);
+    f.key(SDLK_UP); // Keys act on the submenu, wrapping
+    CHECK_EQ(f.bar.highlightedItem(1), kMore);
+    CHECK_EQ(f.bar.highlightedItem(0), kTheme);
+    f.key(SDLK_RIGHT);
+    CHECK_EQ(f.bar.openLevels(), 3);
+    CHECK_EQ(f.bar.highlightedItem(2), 0);
+    f.key(SDLK_LEFT); // Closes one level, its item still highlighted
+    CHECK_EQ(f.bar.openLevels(), 2);
+    CHECK_EQ(f.bar.highlightedItem(1), kMore);
+    f.key(SDLK_ESCAPE);
+    CHECK_EQ(f.bar.openLevels(), 1);
+    CHECK_EQ(f.bar.highlightedItem(), kTheme);
+    f.key(SDLK_RETURN); // Enter opens it too
+    CHECK_EQ(f.bar.openLevels(), 2);
+    CHECK_EQ(f.bar.highlightedItem(1), kSystem);
+
+    // Right on an item without a submenu moves to the next menu, as Left does in the dropdown
+    f.key(SDLK_RIGHT);
+    CHECK_EQ(f.bar.openIndex(), 1);
+    CHECK_EQ(f.bar.openLevels(), 1);
+    f.key(SDLK_LEFT);
+    CHECK_EQ(f.bar.openIndex(), 0);
+
+    // Esc in the dropdown goes back to the bar
+    f.key(SDLK_ESCAPE);
+    CHECK(!f.bar.isOpen());
+    CHECK(f.bar.capturesInput());
+}
+
+TEST_CASE(menu_submenu_access_keys) {
+    SubmenuFixture f;
+    f.altPress('v');
+    f.key('t'); // Opens Theme, as Enter would
+    CHECK_EQ(f.bar.openLevels(), 2);
+    CHECK_EQ(f.bar.highlightedItem(1), kSystem);
+    f.key('d');
+    CHECK(!f.bar.isOpen());
+    CHECK(f.bar.runPendingCommands());
+    CHECK(f.item("dark")->isChecked());
+}
+
+TEST_CASE(menu_submenu_opens_left_without_room_on_the_right) {
+    SubmenuFixture f;
+    f.openView();
+    f.press("theme");
+    f.press("more");
+    CHECK_EQ(f.bar.openLevels(), 3);
+    const SDL_Rect& theme = *f.bar.levelRect(1);
+    const SDL_Rect& more  = *f.bar.levelRect(2);
+    CHECK_EQ(more.x, theme.x - more.w + 2); // 440 px leave no room on the right
+    CHECK_EQ(f.item("nord")->bounds.y, f.item("more")->bounds.y);
+
+    // Where it overlaps the Theme submenu, the deeper one is on top
+    const SDL_Point overlap = {more.x + more.w - 2, f.at("nord").y}; // Its last item column, on Theme's border
+    CHECK(velo::contains(theme, overlap.x, overlap.y));
+    f.send(motion(overlap.x, overlap.y));
+    CHECK_EQ(f.bar.highlightedItem(2), 0);
+    f.send(mouseButton(SDL_EVENT_MOUSE_BUTTON_UP, overlap.x, overlap.y));
+    CHECK(!f.bar.isOpen());
+}
+
+TEST_CASE(menu_submenu_of_a_disabled_item) {
+    SubmenuFixture f;
+    f.item("theme")->setEnabled(false);
+    f.openView();
+    f.hover("theme");
+    CHECK_EQ(f.bar.highlightedItem(), -1);
+    CHECK_EQ(f.bar.nextTick(), Uint64{0});
+    f.press("theme");
+    CHECK_EQ(f.bar.openLevels(), 1);
+    f.key(SDLK_DOWN); // Zoom In
+    f.key(SDLK_DOWN);
+    CHECK_EQ(f.bar.highlightedItem(), kStatus); // Skipped
+    f.key('t');
+    CHECK_EQ(f.bar.openLevels(), 1);
+
+    // Disabling it while its submenu is open closes the submenu
+    f.item("theme")->setEnabled(true);
+    f.press("theme");
+    f.key(SDLK_DOWN);
+    CHECK_EQ(f.bar.openLevels(), 2);
+    f.item("theme")->setEnabled(false);
+    CHECK(f.bar.closeDisabled());
+    CHECK_EQ(f.bar.openLevels(), 1);
+    CHECK_EQ(f.bar.highlightedItem(), -1);
+    CHECK(f.bar.isOpen());
+}
+
+TEST_CASE(menu_submenu_shortcuts) {
+    SubmenuFixture f;
+    f.key('l', SDL_KMOD_LCTRL);
+    CHECK(f.bar.runPendingCommands());
+    CHECK(f.item("light")->isChecked());
+
+    f.item("dark")->setChecked(true);
+    f.item("theme")->setEnabled(false); // Its items' shortcuts go with it
+    CHECK(f.bar.findShortcut(::key(SDL_EVENT_KEY_DOWN, 'l', SDL_KMOD_LCTRL).key) == nullptr);
+}
+
+TEST_CASE(menu_submenu_closes_with_the_menu) {
+    SubmenuFixture f;
+    f.openView();
+    f.hover("theme");
+    f.bar.close();
+    CHECK_EQ(f.bar.openLevels(), 0);
+    CHECK_EQ(f.bar.nextTick(), Uint64{0}); // The delay is off too
+    f.openView();
+    CHECK_EQ(f.bar.openLevels(), 1);
+}
+
+TEST_CASE(menu_submenu_in_a_context_menu) {
+    velo::ContextMenu menu;
+    MenuItem* sort  = menu.addItem(std::make_unique<MenuItem>("_Sort By"));
+    MenuItem* name  = sort->addItem(std::make_unique<MenuItem>("_Name"));
+    sort->addItem(std::make_unique<MenuItem>("_Date"));
+    menu.addItem(std::make_unique<MenuItem>("_Refresh"));
+    int names    = 0;
+    name->onClick = [&]() { ++names; };
+
+    velo::LayoutContext ctx;
+    ctx.measureText = [](const std::string& text) { return SDL_Point{static_cast<int>(text.size()) * 8, 20}; };
+    velo::Label target("t");
+    CHECK(menu.open(target, {10, 10, 0, 0}, {0, 0, 800, 600}, ctx, true));
+    CHECK_EQ(menu.highlightedItem(), 0);
+
+    auto keyDown = [&](SDL_Keycode sym) {
+        SDL_KeyboardEvent e{};
+        e.type = SDL_EVENT_KEY_DOWN;
+        e.key  = sym;
+        e.down = true;
+        return menu.handleKey(e);
+    };
+    keyDown(SDLK_RIGHT);
+    CHECK_EQ(menu.openLevels(), 2);
+    CHECK(menu.levelRect(1)->x > menu.openRect()->x);
+    keyDown(SDLK_ESCAPE); // Closes only the submenu
+    CHECK(menu.isOpen());
+    CHECK_EQ(menu.openLevels(), 1);
+    keyDown(SDLK_RIGHT);
+    keyDown(SDLK_RETURN);
+    CHECK(!menu.isOpen());
+    CHECK(menu.runPendingCommands());
+    CHECK_EQ(names, 1);
+
+    // The mouse: a release on the item with the submenu keeps it open
+    menu.open(target, {10, 10, 0, 0}, {0, 0, 800, 600}, ctx, false);
+    const SDL_Rect& r = sort->bounds;
+    SDL_Event up      = mouseButton(SDL_EVENT_MOUSE_BUTTON_UP, r.x + 10, r.y + r.h / 2);
+    SDL_Event down    = mouseButton(SDL_EVENT_MOUSE_BUTTON_DOWN, r.x + 10, r.y + r.h / 2);
+    CHECK(menu.handleEvent(down));
+    menu.handleEvent(up);
+    CHECK(menu.isOpen());
+    CHECK_EQ(menu.openLevels(), 2);
+    keyDown(SDLK_ESCAPE);
+    keyDown(SDLK_ESCAPE);
+    CHECK(!menu.isOpen());
+}

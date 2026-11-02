@@ -237,8 +237,8 @@ TEST_CASE(misplaced_elements_are_errors) {
              std::string("line 1, column 15: <Menu> can contain only <MenuItem>s and one widget element, found <Separator>"));
     CHECK_EQ(loadError("<Window><Menu><MenuItem><Label /></MenuItem></Menu></Window>"),
              std::string("line 1, column 25: a menu can contain only <MenuItem>s and <Separator>s, found <Label>"));
-    CHECK_EQ(loadError("<Window><Menu><MenuItem><MenuItem><MenuItem /></MenuItem></MenuItem></Menu></Window>"),
-             std::string("line 1, column 35: menus can't nest: a <MenuItem> inside a menu can't contain elements"));
+    CHECK_EQ(loadError("<Window><Menu><MenuItem><MenuItem checked=\"true\"><MenuItem /></MenuItem></MenuItem></Menu></Window>"),
+             std::string("line 1, column 25: a <MenuItem> with a submenu can't have 'checked': choosing it opens the submenu"));
 }
 
 TEST_CASE(duplicate_ids_are_errors) {

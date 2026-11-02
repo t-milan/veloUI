@@ -270,11 +270,18 @@ private:
     void updateSystemIcon();            // Taskbar, Alt+Tab: drawn for the display's scale
     void updateIcon();                  // Both, for a new scale or theme
     bool createPopup();                // The popup window; false if it can't be created
+    bool createPopupWindow(SDL_Window*& window, SDL_Renderer*& renderer); // One popup window; false if it fails
     bool ensurePopup();                // Creates it if need be; false if popups are drawn inside the window
     void updatePopupArea();            // Where dropdowns and popups may go, in window coordinates
     const SDL_Rect* openPopup() const; // The open menu dropdown, context menu, focused widget's popup or tooltip
     void syncPopup();                  // Shows, moves or hides the popup window to match openPopup()
+    void syncSubmenuPopups();          // A popup for each open submenu of the menu in the popup, none for the rest
+    void hideSubmenuPopups();
+    int openMenuLevels() const;        // The open menu's levels (see MenuLevels): 0 if none is open
+    const SDL_Rect* openMenuLevel(int level) const;
+    void renderMenuLevel(RenderContext& ctx, int level, SDL_Point origin);
     bool isPopupEvent(const SDL_Event& event) const;
+    const SDL_Rect* popupRectOf(SDL_WindowID id) const; // Placement of the popup window with that ID; null if none
 
     void handleEvent(const SDL_Event& event); // Window and input events for this window or its popup
     void handleWindowEvent(const SDL_Event& event);
@@ -409,6 +416,17 @@ private:
     bool popupHoldsToolTip_      = false; // Not a menu: the pointer is taken where SDL reports it
     bool popupFailed_            = false;
     SDL_Rect popupArea_          = {0, 0, 0, 0}; // The monitor's work area, or the window after popupFailed_
+
+    // One more popup per open submenu, created when one first opens: a submenu
+    // overlaps its menu, so they can't share a window. [i] holds level i + 1.
+    struct SubmenuPopup {
+        SDL_Window* window     = nullptr;
+        SDL_Renderer* renderer = nullptr;
+        SDL_WindowID id        = 0;
+        SDL_Rect rect          = {0, 0, 0, 0}; // Its placement, in window coordinates
+        bool shown             = false;
+    };
+    std::vector<SubmenuPopup> submenuPopups_;
 };
 
 } // namespace velo

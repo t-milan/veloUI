@@ -38,7 +38,7 @@ saveMenu->onOpening = [&](velo::Widget& target) {
 Any widget element can hold one `<ContextMenu>`, among its children or
 instead of them (a `Button` or `Label` has nothing else inside). It holds
 `MenuItem`s and `Separator`s, which take the same attributes as in the menu
-bar (see [Menus](menus.md)) and can't nest. From code,
+bar, and items can open submenus (see [Menus](menus.md#submenus)). From code,
 `Widget::setContextMenu()` gives a widget a menu, replacing the one it had,
 and `contextMenu()` returns it.
 

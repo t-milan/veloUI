@@ -954,9 +954,14 @@ std::unique_ptr<MenuItem> UIFactory::buildMenuItem(const MarkupNode& node, UIDoc
     item->setShortcut(shortcut);
     registerId(*item, node, doc);
 
-    // Top-level menus hold commands and separators; deeper nesting is not supported
+    // Items inside a menu with items of their own open them as a submenu,
+    // which takes the place of a command: nothing to check, no shortcut
     if (!topLevel && !node.children.empty()) {
-        fail(node.children[0], "menus can't nest: a <MenuItem> inside a menu can't contain elements");
+        for (const char* name : {"shortcut", "checkable", "checked", "group"}) {
+            if (attrs.has(name)) {
+                fail(node, std::string("a <MenuItem> with a submenu can't have '") + name + "': choosing it opens the submenu");
+            }
+        }
     }
     for (const auto& child : node.children) {
         if (child.tag == "MenuItem") {
