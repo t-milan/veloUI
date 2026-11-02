@@ -121,23 +121,12 @@ Window::Window(Application& app, UIDocument document, Window* parent, const Wind
     }
     useScale((displayScale > 0.0f ? displayScale : 1.0f) * app_.scaleFactor_);
 
-    // Window icon (taskbar, Alt+Tab and the custom title bar). Dialogs have
-    // none: they belong to their parent's taskbar button.
-    SDL_Surface* icon = nullptr;
-    if (!dialog) {
-        if (!doc_.iconPath.empty()) {
-            icon = SDL_LoadBMP(doc_.iconPath.c_str());
-            if (!icon) {
-                std::cerr << "Warning: Could not load icon '" << doc_.iconPath << "' (" << SDL_GetError() << ").\n";
-            }
-        }
-        if (!icon) {
-            icon         = createDefaultIcon(scaled(32, scale_), ctx_.theme.accentNormal);
-            defaultIcon_ = true; // Redrawn in the accent color of a new theme, and for a new scale
-        }
-    }
+    // The title bar's icon is drawn for the scale; the system's icons follow
+    // once the window exists. Dialogs have none: they belong to their
+    // parent's taskbar button.
     if (customChrome) {
-        createTitleBar(icon); // Takes ownership of the icon
+        createTitleBar();
+        updateTitleBarIcon();
     }
 
     // The document keeps its declared size; custom chrome and a menu bar add their
@@ -205,14 +194,8 @@ Window::Window(Application& app, UIDocument document, Window* parent, const Wind
     // input to a window with an open dialog itself, also where SDL can't
     window_ = create(true);
     if (!window_ && dialog) window_ = create(false);
-    if (!window_) {
-        if (icon && !titleBar_) SDL_DestroySurface(icon);
-        throw std::runtime_error(std::string("SDL_CreateWindow failed: ") + SDL_GetError());
-    }
-    if (icon) {
-        SDL_SetWindowIcon(window_, icon); // Copies it
-        if (!titleBar_) SDL_DestroySurface(icon);
-    }
+    if (!window_) throw std::runtime_error(std::string("SDL_CreateWindow failed: ") + SDL_GetError());
+    updateSystemIcon();
     restoredScale_ = scale_;
     trackRestored(); // Where a maximized window restores to
 
@@ -276,10 +259,9 @@ Window::~Window() {
     if (window_) SDL_DestroyWindow(window_);
 }
 
-void Window::createTitleBar(SDL_Surface* icon) {
+void Window::createTitleBar() {
     // Dialogs can't be minimized on their own; fixed-size windows can't be maximized
     titleBar_ = std::make_unique<TitleBar>(doc_.title, parent_ == nullptr, doc_.resizable);
-    titleBar_->setIcon(icon);
     titleBar_->onMinimize       = [this]() { SDL_MinimizeWindow(window_); };
     titleBar_->onToggleMaximize = [this]() {
         if (SDL_GetWindowFlags(window_) & SDL_WINDOW_MAXIMIZED) {
@@ -325,7 +307,7 @@ bool Window::updateScale(bool resizeWindow) {
         SDL_SetWindowSize(window_, std::max(static_cast<int>(SDL_lroundf(w * ratio)), 1),
                           std::max(static_cast<int>(SDL_lroundf(h * ratio)), 1));
     }
-    updateDefaultIcon();
+    updateIcon();
     if (focus_) focus_->closePopup(); // Its placement was for the old sizes
     if (doc_.menu) doc_.menu->close();
     closeContextMenu();
@@ -341,23 +323,38 @@ void Window::updateMinimumSize() {
     SDL_SetWindowMinimumSize(window_, scaled(TitleBar::kButtonWidth * 3 + 120, scale_), chromeHeight + scaled(60, scale_));
 }
 
-void Window::updateDefaultIcon() {
-    if (!defaultIcon_) return;
-    SDL_Surface* icon = createDefaultIcon(scaled(32, scale_), ctx_.theme.accentNormal);
-    if (!icon) return;
-    SDL_SetWindowIcon(window_, icon); // Copies it
-    if (titleBar_) {
-        titleBar_->setIcon(icon); // Takes ownership
-    } else {
-        SDL_DestroySurface(icon);
-    }
+SDL_Surface* Window::renderIcon(int size) const {
+    SDL_Surface* icon = doc_.icon.render(size);
+    return icon ? icon : createDefaultIcon(size, ctx_.theme.accentNormal);
+}
+
+void Window::updateTitleBarIcon() {
+    if (titleBar_ && !parent_) titleBar_->setIcon(renderIcon(scaled(TitleBar::kIconSize, scale_)));
+}
+
+void Window::updateSystemIcon() {
+    if (parent_ || !window_) return;
+    // At the sizes the system shows them, for the display (VELO_SCALE aside):
+    // Windows' small and big icons are 16 and 32 px at 100%
+    const float display = SDL_GetWindowDisplayScale(window_);
+    const float scale   = display > 0.0f ? display : 1.0f;
+    SDL_Surface* small  = renderIcon(scaled(16, scale));
+    SDL_Surface* big    = renderIcon(scaled(32, scale));
+    detail::setWindowIcon(window_, small, big);
+    SDL_DestroySurface(small);
+    SDL_DestroySurface(big);
+}
+
+void Window::updateIcon() {
+    updateTitleBarIcon();
+    updateSystemIcon();
 }
 
 void Window::applyTheme(const Theme& theme) {
     ctx_.theme = theme;
     detail::setDarkFrame(window_, theme.isDark);
     if (popup_) detail::setDarkFrame(popup_, theme.isDark);
-    updateDefaultIcon();
+    if (doc_.icon.empty()) updateIcon(); // The built-in icon is drawn in the accent color
     dirty_ = true;
 }
 

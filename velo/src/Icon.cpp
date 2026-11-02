@@ -1,7 +1,11 @@
 #include "velo/Icon.h"
 
+#include "PlatformChrome.h"
+
 #include <algorithm>
 #include <cmath>
+#include <string>
+#include <utility>
 
 namespace velo {
 
@@ -53,6 +57,65 @@ SDL_Surface* createDefaultIcon(int size, SDL_Color accent) {
         }
     }
     return surface;
+}
+
+WindowIcon::WindowIcon(std::shared_ptr<Image> image, std::shared_ptr<Image> small)
+    : image_(std::move(image)), small_(image_ ? std::move(small) : nullptr) {}
+
+WindowIcon WindowIcon::fromResource(int id) {
+    WindowIcon icon;
+#if defined(_WIN32)
+    if (detail::iconResourceSizes(id).empty()) {
+        throw ImageError("the program has no icon resource " + std::to_string(id));
+    }
+    icon.resource_ = id;
+#else
+    (void)id;
+#endif
+    return icon;
+}
+
+SDL_Surface* WindowIcon::render(int size) const {
+    if (size <= 0) return nullptr;
+    SDL_Surface* drawn = nullptr;
+    if (resource_) {
+        // Its image of this size, or else the smallest larger one (the largest
+        // if none is), scaled to it
+        const std::vector<int> sizes = detail::iconResourceSizes(resource_);
+        int best = 0;
+        for (int s : sizes) {
+            if (s == size || (best < size ? s > best : s >= size && s < best)) best = s;
+            if (best == size) break;
+        }
+        drawn = best ? detail::loadIconResource(resource_, best) : nullptr;
+        if (!drawn || (drawn->w == size && drawn->h == size)) return drawn;
+        try {
+            const auto image = Image::fromSurface(drawn);
+            SDL_DestroySurface(drawn);
+            return image->render(size, size);
+        } catch (const ImageError&) {
+            SDL_DestroySurface(drawn);
+            return nullptr;
+        }
+    }
+
+    const Image* image = small_ && size <= kSmallSize ? small_.get() : image_.get();
+    if (!image || image->size().x <= 0 || image->size().y <= 0) return nullptr;
+    // Fitted into the square, centered
+    const SDL_Point own = image->size();
+    const float scale   = std::min(static_cast<float>(size) / own.x, static_cast<float>(size) / own.y);
+    const int w         = std::clamp(static_cast<int>(std::lround(own.x * scale)), 1, size);
+    const int h         = std::clamp(static_cast<int>(std::lround(own.y * scale)), 1, size);
+    drawn               = image->render(w, h);
+    if (!drawn || (w == size && h == size)) return drawn;
+    SDL_Surface* square = SDL_CreateSurface(size, size, SDL_PIXELFORMAT_RGBA32); // Transparent
+    if (square) {
+        SDL_SetSurfaceBlendMode(drawn, SDL_BLENDMODE_NONE);
+        const SDL_Rect at = {(size - w) / 2, (size - h) / 2, w, h};
+        SDL_BlitSurface(drawn, nullptr, square, &at);
+    }
+    SDL_DestroySurface(drawn);
+    return square;
 }
 
 } // namespace velo

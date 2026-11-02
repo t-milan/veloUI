@@ -20,6 +20,39 @@ Window management is still left to the OS, so it behaves like a native window:
 - Content is re-laid out and repainted from an SDL event watch while an edge
   is being dragged, rather than only when the mouse is released.
 
+## Window icons
+
+A window's `icon` shows in its title bar (custom chrome), the taskbar and
+Alt+Tab, and in the system's title bar with `chrome="system"`:
+
+```xml
+<Window title="Viewer" icon="icons/app.svg" smallicon="icons/app-small.svg">
+```
+
+- An **SVG, PNG or BMP file**, found as icon buttons find theirs: a relative
+  path is looked for in the current directory, then next to the program, so
+  the icon is found when the app is opened from a file association. Ship the
+  files next to the exe. A file that doesn't load is a markup error.
+- **`smallicon`** is drawn instead of `icon` wherever the icon is 24 px or
+  smaller: the 16 px title bar icon at 100% and 150%, and the system's small
+  icon. Small sizes need a simpler drawing with fewer, pixel-aligned
+  details; a detailed icon scaled down to 16 px gets muddy.
+- **`icon="resource:1"`** (Windows) takes the program's own icon resource 1,
+  as in `1 ICON "app.ico"` in its `.rc` file: the same icon Explorer shows for
+  the exe. Each size is drawn from the `.ico`'s image of that size, so its
+  hand-made 16, 20 and 24 px images are used as they are; a size it doesn't
+  have is scaled down from the next larger one. It can't have a `smallicon`.
+  A resource the program doesn't have is a markup error; on other platforms
+  the window has the built-in icon.
+
+The window draws the icon at each size it shows at, for its scale, and again
+when the scale changes: the title bar's at 16 px times the window's scale,
+and on Windows the system's small and big icons at their exact sizes for the
+display (16 and 32 px at 100%, 24 and 48 px at 150%), so an SVG stays sharp.
+Without an icon, VeloUI draws its built-in icon in the theme's accent color.
+Dialogs have no icon of their own. From code, set `UIDocument::icon` to a
+`velo::WindowIcon` (`Icon.h`) before the window is created.
+
 ## Fullscreen
 
 `Window::setFullscreen(true)` (see [Windows and dialogs](windows-and-dialogs.md))
@@ -34,5 +67,6 @@ tab doesn't follow a dragged tab while it is fullscreen.
 
 - Custom chrome has only been tested on Windows 11. The Windows 11 Snap
   Layouts flyout (hovering the maximize button) isn't supported.
-- Icons must be BMP files (no SDL_image dependency); an icon file is drawn
-  scaled from its own size, only the built-in icon is redrawn for the scale.
+- A window's icon is set when it is created; it can't be changed while it is
+  open. Other platforms than Windows get one icon, at 32 px times the
+  display's scale.

@@ -1,0 +1,2 @@
+// The icon test_windowicon.cpp reads as icon="resource:7": 16, 24 and 48 px
+7 ICON "test_icon.ico"

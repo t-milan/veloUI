@@ -63,6 +63,10 @@ ctest --test-dir build --output-on-failure
     keys, checkable buttons, exclusive groups, a group's single tab stop and
     arrow keys, dropdown menus (markup, press, keys, not the context menu,
     replacing and removing)
+  - window icons: `icon` and `smallicon` in markup and their errors, the
+    small image at 24 px and below, `resource:` icons drawn from the
+    `.ico`'s image of each size (the test program has one), the title bar
+    drawing the icon for the scale
   - sliders: markup and its errors, size, range and snapping, track presses
     and thumb drags (also outside the window), keys, vertical sliders,
     disabling mid-drag

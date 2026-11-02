@@ -52,7 +52,9 @@ public:
     void setTitle(const std::string& title) { title_ = title; }
     const std::string& getTitle() const { return title_; }
 
-    // Takes ownership of the surface; it is drawn scaled to kIconSize
+    // Takes ownership of the surface; null for none. It is drawn at kIconSize
+    // logical px, so give it at that size for the scale, as Window does, or
+    // it is scaled to fit.
     void setIcon(SDL_Surface* icon);
 
     void setMaximized(bool maximized);

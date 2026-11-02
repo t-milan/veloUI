@@ -49,7 +49,7 @@ velo/include/velo/
   Document.h             UIDocument and UIFactory (markup -> widget tree)
   Grid.h                 Grid panel and GridLength track sizes
   GridSplitter.h         divider dragged to resize a grid column or row
-  Icon.h                 built-in procedurally drawn app icon
+  Icon.h                 WindowIcon: a window's icon at every size; the built-in app icon
   IconButton.h           flat toolbar button showing an image; checkable, grouped, dropdown menu
   Image.h                images from PNG, BMP and SVG files, SVG text or surfaces, drawn at any size
   Markup.h               XAML-lite parser

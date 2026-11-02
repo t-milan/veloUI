@@ -261,11 +261,14 @@ private:
     // window centered on the primary display
     Window(Application& app, UIDocument document, Window* parent, const WindowPlacement* placement);
 
-    void createTitleBar(SDL_Surface* icon);
+    void createTitleBar();
     void useScale(float scale);         // Its fonts and contexts, no layout
     bool updateScale(bool resizeWindow); // Follows the display's scale; true if it changed
     void updateMinimumSize();
-    void updateDefaultIcon();           // Drawn for the scale in the theme's accent color
+    SDL_Surface* renderIcon(int size) const; // The document's icon, or else the built-in one; caller owns it
+    void updateTitleBarIcon();          // Drawn for the scale
+    void updateSystemIcon();            // Taskbar, Alt+Tab: drawn for the display's scale
+    void updateIcon();                  // Both, for a new scale or theme
     bool createPopup();                // The popup window; false if it can't be created
     bool ensurePopup();                // Creates it if need be; false if popups are drawn inside the window
     void updatePopupArea();            // Where dropdowns and popups may go, in window coordinates
@@ -361,7 +364,6 @@ private:
     bool active_       = true;    // SDL activates windows when it shows them
     bool textInput_    = false;   // SDL text input is on for this window
     SDL_Rect textInputArea_ = {0, 0, 0, 0}; // Last given to SDL_SetTextInputArea
-    bool defaultIcon_  = false;   // Drawn by VeloUI in the theme's accent color, for the scale
     bool dropText_     = false;   // The last key press went to the menu: its text must not be typed
     bool inLayout_     = false;   // In layoutTrees(): notify() waits until it is done
 

@@ -2,6 +2,8 @@
 
 #include <SDL3/SDL.h>
 
+#include <vector>
+
 namespace velo::detail {
 
 // Hints for borderless windows with custom chrome. Must be called before
@@ -35,5 +37,19 @@ void styleDropdownPopup(SDL_Window* popup);
 // SDL_RaiseWindow(), which Windows may refuse. True elsewhere, and for
 // windows without a Windows handle (SDL's dummy video driver).
 bool isForegroundWindow(SDL_Window* window);
+
+// Sets the window's icons: on Windows small (the system title bar's, and
+// wherever Windows shows a small icon) and big (Alt+Tab, the taskbar), each
+// at the size Windows shows it at. Elsewhere, and for windows without a
+// Windows handle, SDL_SetWindowIcon() with big. The surfaces are copied.
+void setWindowIcon(SDL_Window* window, SDL_Surface* small, SDL_Surface* big);
+
+// The sizes of the program's icon resource with this ID, in px (an .ico's
+// images are square); empty if it has none, and on platforms other than Windows
+std::vector<int> iconResourceSizes(int id);
+
+// The image of that icon resource that is size px, in its own pixels; null if
+// there is none, or it can't be read
+SDL_Surface* loadIconResource(int id, int size);
 
 } // namespace velo::detail

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "velo/Icon.h"
 #include "velo/Markup.h"
 #include "velo/Menu.h"
 #include "velo/Theme.h"
@@ -36,7 +37,10 @@ struct UIDocument {
     std::optional<SDL_Color> bgColor; // bg="#RRGGBB"; unset uses the theme's windowBg
     bool customChrome = true; // chrome="custom" (default) or "system"
     bool resizable    = true; // resizable="false": fixed size, no maximize button
-    std::string iconPath;     // icon="file.bmp"; empty uses the built-in icon
+    // icon="app.svg" (an SVG, PNG or BMP file) with an optional
+    // smallicon="app-small.svg" for 24 px and below, or icon="resource:1"
+    // (the program's icon resource 1, on Windows); empty uses the built-in icon
+    WindowIcon icon;
     RenderBackend renderer = RenderBackend::Default; // renderer="software" (default) or "hardware"
 
     std::unique_ptr<Widget> root;

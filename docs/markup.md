@@ -16,7 +16,7 @@ one `Menu` (see [Menus](menus.md)), before or after the content.
 
 | Element      | Attributes (default)                                          |
 | ------------ | ------------------------------------------------------------- |
-| `Window`     | `title` ("VeloUI Application"), `width` (420), `height` (250), `bg` (the theme's `windowBg`), `chrome` (`custom`), `resizable` (`true`), `icon` (built-in), `renderer` (`software`) |
+| `Window`     | `title` ("VeloUI Application"), `width` (420), `height` (250), `bg` (the theme's `windowBg`), `chrome` (`custom`), `resizable` (`true`), `icon` (built-in), `smallicon` (none), `renderer` (`software`) |
 | `StackPanel` | `orientation` (`vertical` or `horizontal`), `padding` (24), `spacing` (14) |
 | `Grid`       | `rows` (`*`), `columns` (`*`), `padding` (0), `spacing` (0), `rowspacing`, `columnspacing` (both default to `spacing`) |
 | `Border`     | `background` (`none`), `borderbrush` (`none`): `none`, `card` (the theme's card colors) or `#RRGGBB`; `borderthickness` (1), `cornerradius` (0), `padding` (0: `8`, `8,4` or `8,4,8,0` like `margin`); contains the content. See [Borders](layout.md#borders). |
@@ -64,8 +64,11 @@ Every widget element (all but `Window`, `Menu`, `MenuItem`, `Separator`,
 32 px taller to fit the title bar. `auto` sizes the window to its content,
 but never narrower than the title bar and menu bar need. `resizable="false"`
 gives a fixed-size window without a maximize button. `chrome="system"` uses the operating
-system's title bar instead. `icon` takes a path to a `.bmp` file, used for the
-title bar, taskbar and Alt+Tab; without it VeloUI draws a default icon.
+system's title bar instead. `icon` is the window's icon in the title bar,
+taskbar and Alt+Tab: an SVG, PNG or BMP file, found as an `IconButton`'s is
+(see below), with an optional `smallicon` used instead at 24 px and below,
+or `resource:1` for the program's own icon resource on Windows. Without it
+VeloUI draws a default icon. See [Window icons](window-chrome.md#window-icons).
 `renderer="hardware"` uses the GPU instead of SDL's CPU renderer (see
 [Benchmarks](benchmarks.md) for when that's the better choice).
 
@@ -86,8 +89,8 @@ spacing, `row` and `column` can't be negative, spans are at least 1, and a
 most one `TreeViewItem` of a `TreeView` can be `selected`. Margins
 may be negative. A `Slider`'s numbers may have decimals (`0.5`, `1e3`); its
 `maximum` must be at least its `minimum`, and its `value` between them. An
-`IconButton`'s `icon` must load: a relative path is looked for in the
-current directory, then in the program's. A menu item's `shortcut` must be one `parseShortcut()`
+`IconButton`'s `icon` (and a `Window`'s `icon` and `smallicon`) must load: a
+relative path is looked for in the current directory, then in the program's. A menu item's `shortcut` must be one `parseShortcut()`
 understands (see [Menus](menus.md)); from code, `setShortcut()` also takes
 text that is only shown.
 

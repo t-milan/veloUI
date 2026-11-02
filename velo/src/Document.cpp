@@ -249,12 +249,35 @@ Border::Paint paint(const Attributes& attrs, const char* name) {
     attrs.invalid(name, attrs.text(name), "'none', 'card' or a color as #RRGGBB");
 }
 
-// The icon at path, see velo::loadIcon()
-std::shared_ptr<Image> iconAt(const MarkupNode& node, const std::string& path) {
+// The icon at path, see velo::loadIcon(); attribute names it in errors
+std::shared_ptr<Image> iconAt(const MarkupNode& node, const std::string& path, const char* attribute = "icon") {
     try {
         return loadIcon(path);
     } catch (const ImageError& e) {
-        fail(node, "invalid icon=\"" + path + "\" on " + element(node) + ": " + e.what());
+        fail(node, std::string("invalid ") + attribute + "=\"" + path + "\" on " + element(node) + ": " + e.what());
+    }
+}
+
+// The <Window>'s icon and smallicon: image files, or "resource:<id>"
+WindowIcon windowIcon(const MarkupNode& node, const Attributes& attrs) {
+    const std::string path = attrs.text("icon"), small = attrs.text("smallicon");
+    if (path.empty()) {
+        if (!small.empty()) fail(node, "smallicon=\"" + small + "\" on <Window> needs an icon");
+        return {};
+    }
+    constexpr std::string_view kResource = "resource:";
+    if (toLower(path.substr(0, kResource.size())) != kResource) {
+        return WindowIcon(iconAt(node, path), small.empty() ? nullptr : iconAt(node, small, "smallicon"));
+    }
+    const int id = toInt(std::string_view(path).substr(kResource.size())).value_or(0);
+    if (id < 1 || id > 65535) attrs.invalid("icon", path, "a file, or 'resource:' and an ID from 1 to 65535");
+    if (!small.empty()) {
+        fail(node, "smallicon=\"" + small + "\" on <Window> can't go with a resource icon, which has its own small sizes");
+    }
+    try {
+        return WindowIcon::fromResource(id);
+    } catch (const ImageError& e) {
+        fail(node, "invalid icon=\"" + path + "\" on <Window>: " + e.what());
     }
 }
 
@@ -499,7 +522,8 @@ UIDocument UIFactory::loadFromMarkup(std::string_view markup) {
     UIDocument doc;
     MarkupNode rootNode = MarkupParser::parse(markup);
     if (rootNode.tag != "Window") fail(rootNode, "the root element must be <Window>, found " + element(rootNode));
-    checkAttributes(rootNode, {"title", "width", "height", "bg", "chrome", "resizable", "icon", "renderer"}, false);
+    checkAttributes(rootNode, {"title", "width", "height", "bg", "chrome", "resizable", "icon", "smallicon", "renderer"},
+                    false);
 
     const Attributes attrs(rootNode);
     doc.title        = attrs.text("title", doc.title);
@@ -508,7 +532,7 @@ UIDocument UIFactory::loadFromMarkup(std::string_view markup) {
     doc.bgColor      = attrs.color("bg");
     doc.customChrome = attrs.keyword("chrome", true, {{"custom", true}, {"system", false}}, "'custom' or 'system'");
     doc.resizable    = attrs.flag("resizable", true);
-    doc.iconPath     = attrs.text("icon");
+    doc.icon         = windowIcon(rootNode, attrs);
     doc.renderer     = attrs.keyword("renderer", RenderBackend::Default,
                                      {{"software", RenderBackend::Software}, {"hardware", RenderBackend::Hardware}},
                                      "'software' or 'hardware'");

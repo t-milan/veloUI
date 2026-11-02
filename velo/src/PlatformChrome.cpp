@@ -9,6 +9,8 @@
 #endif
 #include <windows.h>
 #include <dwmapi.h>
+
+#include <utility>
 #endif
 
 namespace velo::detail {
@@ -100,6 +102,136 @@ bool isForegroundWindow(SDL_Window* window) {
     return !hwnd || GetForegroundWindow() == hwnd;
 }
 
+namespace {
+
+// An icon made from the pixels of surface, in any format; null if that fails
+HICON createIcon(SDL_Surface* surface) {
+    SDL_Surface* bgra = SDL_ConvertSurface(surface, SDL_PIXELFORMAT_ARGB8888); // B, G, R, A in memory, as a DIB
+    if (!bgra) return nullptr;
+    const int w = bgra->w, h = bgra->h;
+    BITMAPINFO info{};
+    info.bmiHeader.biSize        = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth       = w;
+    info.bmiHeader.biHeight      = -h; // Top-down
+    info.bmiHeader.biPlanes      = 1;
+    info.bmiHeader.biBitCount    = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    void* bits                   = nullptr;
+    HBITMAP color = CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    HICON icon    = nullptr;
+    if (color && bits) {
+        for (int y = 0; y < h; ++y) {
+            SDL_memcpy(static_cast<Uint8*>(bits) + y * w * 4, static_cast<const Uint8*>(bgra->pixels) + y * bgra->pitch,
+                       static_cast<size_t>(w) * 4);
+        }
+        // An all-zero mask: the alpha channel says what is transparent
+        std::vector<BYTE> zeros(static_cast<size_t>((w + 15) / 16) * 2 * h);
+        HBITMAP mask = CreateBitmap(w, h, 1, 1, zeros.data());
+        if (mask) {
+            ICONINFO iconInfo{TRUE, 0, 0, mask, color};
+            icon = CreateIconIndirect(&iconInfo); // Copies the bitmaps
+            DeleteObject(mask);
+        }
+    }
+    if (color) DeleteObject(color);
+    SDL_DestroySurface(bgra);
+    return icon;
+}
+
+void SDLCALL destroyIcon(void*, void* icon) { DestroyIcon(static_cast<HICON>(icon)); }
+
+// The pixels of a color icon; null for a monochrome one or if they can't be
+// read. Icons without an alpha channel take it from their mask.
+SDL_Surface* iconPixels(HICON icon) {
+    ICONINFO info{};
+    if (!GetIconInfo(icon, &info)) return nullptr;
+    SDL_Surface* surface = nullptr;
+    BITMAP bitmap{};
+    if (info.hbmColor && GetObjectW(info.hbmColor, sizeof bitmap, &bitmap) && bitmap.bmWidth > 0 &&
+        bitmap.bmHeight > 0) {
+        const int w = bitmap.bmWidth, h = bitmap.bmHeight;
+        BITMAPINFO header{};
+        header.bmiHeader.biSize        = sizeof(BITMAPINFOHEADER);
+        header.bmiHeader.biWidth       = w;
+        header.bmiHeader.biHeight      = -h; // Top-down
+        header.bmiHeader.biPlanes      = 1;
+        header.bmiHeader.biBitCount    = 32;
+        header.bmiHeader.biCompression = BI_RGB;
+        std::vector<Uint32> pixels(static_cast<size_t>(w) * h), mask(pixels.size());
+        HDC dc = GetDC(nullptr);
+        if (GetDIBits(dc, info.hbmColor, 0, h, pixels.data(), &header, DIB_RGB_COLORS) == h) {
+            bool alpha = false;
+            for (Uint32 pixel : pixels) alpha = alpha || (pixel >> 24) != 0;
+            // The mask is black where the icon shows
+            if (!alpha && info.hbmMask && GetDIBits(dc, info.hbmMask, 0, h, mask.data(), &header, DIB_RGB_COLORS) == h) {
+                for (size_t i = 0; i < pixels.size(); ++i) {
+                    pixels[i] = (pixels[i] & 0xFFFFFF) | ((mask[i] & 0xFFFFFF) ? 0u : 0xFF000000u);
+                }
+            }
+            surface = SDL_CreateSurface(w, h, SDL_PIXELFORMAT_ARGB8888);
+            for (int y = 0; surface && y < h; ++y) {
+                SDL_memcpy(static_cast<Uint8*>(surface->pixels) + y * surface->pitch, &pixels[static_cast<size_t>(y) * w],
+                           static_cast<size_t>(w) * 4);
+            }
+        }
+        ReleaseDC(nullptr, dc);
+    }
+    if (info.hbmColor) DeleteObject(info.hbmColor);
+    if (info.hbmMask) DeleteObject(info.hbmMask);
+    return surface;
+}
+
+} // namespace
+
+void setWindowIcon(SDL_Window* window, SDL_Surface* small, SDL_Surface* big) {
+    const SDL_PropertiesID props = SDL_GetWindowProperties(window);
+    auto hwnd = static_cast<HWND>(SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
+    if (!hwnd) {
+        if (big) SDL_SetWindowIcon(window, big); // Copies it
+        return;
+    }
+    // SDL_SetWindowIcon() would give Windows one icon for both. The window
+    // keeps its icons, destroying them when they are replaced and with it.
+    const std::pair<WPARAM, SDL_Surface*> icons[] = {{ICON_SMALL, small}, {ICON_BIG, big}};
+    for (const auto& [kind, surface] : icons) {
+        HICON icon = surface ? createIcon(surface) : nullptr;
+        if (!icon) continue;
+        SendMessageW(hwnd, WM_SETICON, kind, reinterpret_cast<LPARAM>(icon));
+        SDL_SetPointerPropertyWithCleanup(props, kind == ICON_SMALL ? "velo.icon.small" : "velo.icon.big", icon,
+                                          &destroyIcon, nullptr);
+    }
+}
+
+std::vector<int> iconResourceSizes(int id) {
+    std::vector<int> sizes;
+    if (id <= 0 || id > 0xFFFF) return sizes;
+    HMODULE module = GetModuleHandleW(nullptr);
+    HRSRC found    = FindResourceW(module, MAKEINTRESOURCEW(id), reinterpret_cast<LPCWSTR>(RT_GROUP_ICON));
+    HGLOBAL loaded = found ? LoadResource(module, found) : nullptr;
+    const auto* data = loaded ? static_cast<const BYTE*>(LockResource(loaded)) : nullptr;
+    const DWORD size = found ? SizeofResource(module, found) : 0;
+    if (!data || size < 6) return sizes;
+    // A GRPICONDIR: reserved, type and count (16 bits each), then 14-byte
+    // entries that start with the width and height (0 for 256)
+    const int count = data[4] | (data[5] << 8);
+    for (int i = 0; i < count && 6 + (i + 1) * 14 <= static_cast<int>(size); ++i) {
+        const int width = data[6 + i * 14];
+        sizes.push_back(width ? width : 256);
+    }
+    return sizes;
+}
+
+SDL_Surface* loadIconResource(int id, int size) {
+    if (id <= 0 || id > 0xFFFF || size <= 0) return nullptr;
+    // At the size of one of its images, LoadImage() takes that image as it is
+    auto icon = static_cast<HICON>(
+        LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(id), IMAGE_ICON, size, size, LR_DEFAULTCOLOR));
+    if (!icon) return nullptr;
+    SDL_Surface* surface = iconPixels(icon);
+    DestroyIcon(icon);
+    return surface;
+}
+
 #else
 
 bool isForegroundWindow(SDL_Window*) { return true; }
@@ -107,6 +239,13 @@ void installBorderlessMaximizeFix(SDL_Window*) {}
 void styleBorderlessWindow(SDL_Window*, bool) {}
 void setDarkFrame(SDL_Window*, bool) {}
 void styleDropdownPopup(SDL_Window*) {}
+
+void setWindowIcon(SDL_Window* window, SDL_Surface*, SDL_Surface* big) {
+    if (big) SDL_SetWindowIcon(window, big); // Copies it
+}
+
+std::vector<int> iconResourceSizes(int) { return {}; }
+SDL_Surface* loadIconResource(int, int) { return nullptr; }
 
 #endif
 

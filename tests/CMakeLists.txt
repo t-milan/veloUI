@@ -39,8 +39,14 @@ add_executable(velo_tests
     test_tooltip.cpp
     test_visibility.cpp
     test_widgets.cpp
+    test_windowicon.cpp
     test_wrap.cpp
 )
+if(WIN32)
+    # An icon resource for icon="resource:..."
+    enable_language(RC)
+    target_sources(velo_tests PRIVATE support/test_icon.rc)
+endif()
 target_link_libraries(velo_tests PRIVATE velo::velo velo_check)
 velo_copy_runtime_dlls(velo_tests)
 
