@@ -26,7 +26,9 @@ int main(int argc, char* argv[]) try {
         <Window title="VeloUI - Toolbar" width="760" height="300">
             <Menu>
                 <MenuItem header="_View">
-                    <MenuItem id="mnuDark" header="_Dark Theme" checkable="true" />
+                    <MenuItem id="mnuThemeSystem" header="Follow _System" group="theme" checked="true" />
+                    <MenuItem id="mnuThemeLight" header="_Light" group="theme" />
+                    <MenuItem id="mnuThemeDark" header="_Dark" group="theme" />
                 </MenuItem>
             </Menu>
             <Grid rows="*,auto">
@@ -135,8 +137,10 @@ int main(int argc, char* argv[]) try {
     };
     zoom->onValueChanged = [&]() { update(); };
 
-    auto* dark    = window.getById<velo::MenuItem>("mnuDark");
-    dark->onClick = [&app, dark]() { app.setTheme(dark->isChecked() ? velo::Theme::dark() : velo::Theme::light()); };
+    // A group: onClick runs only when the choice changes
+    window.getById<velo::MenuItem>("mnuThemeSystem")->onClick = [&app]() { app.followSystemTheme(); };
+    window.getById<velo::MenuItem>("mnuThemeLight")->onClick  = [&app]() { app.setTheme(velo::Theme::light()); };
+    window.getById<velo::MenuItem>("mnuThemeDark")->onClick   = [&app]() { app.setTheme(velo::Theme::dark()); };
 
     update();
     return app.run();
