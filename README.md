@@ -65,8 +65,9 @@ without a window.
   list with native mouse and keyboard behavior; see
   [Check boxes, radio buttons and combo boxes](docs/choices.md).
 - **Toolbars.** Flat `IconButton`s showing PNG, BMP or SVG icons (SVG
-  sharp at any scale, monochrome icons following the theme), checkable or
-  grouped like radio buttons, and a Windows 11 style `Slider`; see
+  sharp at any scale, monochrome icons following the theme), checkable,
+  grouped like radio buttons or dropping down a menu, and a Windows 11
+  style `Slider`; see
   [Icon buttons, images and sliders](docs/toolbars.md).
 - **Margins and scrolling.** Any widget can have a `margin`, and a
   `ScrollViewer` scrolls its content with Windows 11 style scroll bars, the

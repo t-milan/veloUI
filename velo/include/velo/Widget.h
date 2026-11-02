@@ -373,6 +373,12 @@ public:
     void setContextMenu(std::unique_ptr<ContextMenu> menu);
     ContextMenu* contextMenu() const { return contextMenu_.get(); }
 
+    // A menu the widget drops down itself, such as an IconButton's dropdown
+    // menu, which Window::showDropdownMenu() opens; null for none. The widget
+    // keeps it, as its parent. Unlike its context menu, a right-click, Shift+F10
+    // and its items' shortcuts don't reach it.
+    virtual ContextMenu* dropdownMenu() const { return nullptr; }
+
     // Where tooltips and context menus are looked for at x, y, a point in the
     // widget's bounds that none of its children takes: the widget itself, or
     // a part of it that is a widget of its own, such as a tab control's

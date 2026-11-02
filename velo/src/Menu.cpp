@@ -936,7 +936,8 @@ bool ContextMenu::handleKey(const SDL_KeyboardEvent& key) {
     case SDLK_RETURN:
     case SDLK_KP_ENTER:
     case SDLK_SPACE:
-        if (itemIndex_ >= 0) choose(*items_[itemIndex_]);
+        // Not a repeat: Enter held on a button that opened the menu mustn't choose its first item
+        if (itemIndex_ >= 0 && !key.repeat) choose(*items_[itemIndex_]);
         return true;
     default:
         break;

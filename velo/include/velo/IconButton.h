@@ -1,6 +1,7 @@
 #pragma once
 
 #include "velo/Image.h"
+#include "velo/Menu.h"
 #include "velo/Widgets.h"
 
 #include <functional>
@@ -32,13 +33,27 @@ namespace velo {
 // the window, and clicking the checked one does nothing. A group is a single
 // tab stop, its checked button (or its first, while none is checked), and the
 // arrow keys move to the previous or next button of the group and check it.
+//
+// A button with a dropdown menu (setDropdownMenu(), or a <DropdownMenu> in
+// markup) shows a chevron after its icon and opens the menu below itself
+// instead of clicking: on a press, so press-drag-release over an item picks
+// it, and with Space, Enter, Alt+Down or F4 while focused, the menu then
+// highlighting its first item. It looks pressed while the menu is open, and
+// pressing it again closes the menu. onClick doesn't run, and it isn't
+// checked. The menu is a ContextMenu, opened with
+// Window::showDropdownMenu(): onOpening(button) runs first. It isn't the
+// button's context menu: a right-click shows the button's own context menu,
+// or that of the widgets around it, and its items' shortcuts do nothing.
 class IconButton : public ButtonBase {
 public:
-    static constexpr int kIconSize = 16; // Default
-    static constexpr int kPadding  = 4;  // Around the icon
+    static constexpr int kIconSize    = 16; // Default
+    static constexpr int kPadding     = 4;  // Around the icon
+    static constexpr int kChevronGap  = 2;  // Between the icon and a dropdown menu's chevron
+    static constexpr int kChevronSize = 8;  // The chevron's width, then kPadding
 
     // After a click, Space or Enter, once a checkable button has been toggled
-    // (not after setChecked()). Not called for a click on a group's checked button.
+    // (not after setChecked()). Not called for a click on a group's checked
+    // button, nor for a button with a dropdown menu.
     std::function<void()> onClick;
 
     bool checkable = false; // Implied by a group
@@ -64,10 +79,18 @@ public:
     // one without a group
     std::vector<IconButton*> groupMembers() const;
 
-    // Toggles or checks it if it is checkable, then calls onClick, as a click does
+    // Opened below the button instead of clicking it (see above); null for
+    // none. Replaces (and destroys) the menu it had, closing it if open.
+    void setDropdownMenu(std::unique_ptr<ContextMenu> menu);
+    ContextMenu* dropdownMenu() const override { return dropdown_.get(); }
+    bool isDropdownOpen() const; // Its dropdown menu is open
+
+    // Toggles or checks it if it is checkable, then calls onClick, as a click
+    // does; with a dropdown menu, opens it instead
     void click() override;
 
     bool inTabOrder() const override;
+    bool handleEvent(const SDL_Event& e) override;
     bool handleKey(const SDL_KeyboardEvent& key) override;
     void render(RenderContext& ctx) override;
 
@@ -75,6 +98,9 @@ protected:
     SDL_Point measureContent(const LayoutContext& ctx, SDL_Point available) override;
 
 private:
+    void openDropdown();
+
+    std::unique_ptr<ContextMenu> dropdown_;
     std::shared_ptr<Image> icon_;
     int iconSize_    = kIconSize;
     bool monochrome_ = false;

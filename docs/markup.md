@@ -28,7 +28,7 @@ one `Menu` (see [Menus](menus.md)), before or after the content.
 | `RadioButton` | `text`, `checked` (`false`), `group` (none: the radio buttons of the same parent) |
 | `ComboBox`   | `placeholder`, `selectedindex` (-1: none); contains `Item`s. As wide as its widest item; at least 32 px tall. |
 | `Item`       | `text`: an entry of a `ComboBox`                             |
-| `IconButton` | `icon` (a PNG, BMP or SVG file; none), `iconsize` (16), `monochrome` (`false`), `checkable` (`false`), `checked` (`false`), `group` (none). The icon plus 4 px on every side; left-aligned and vertically centered by default. See [Icon buttons](toolbars.md#icon-buttons). |
+| `IconButton` | `icon` (a PNG, BMP or SVG file; none), `iconsize` (16), `monochrome` (`false`), `checkable` (`false`), `checked` (`false`), `group` (none); can contain a `DropdownMenu`. The icon plus 4 px on every side; left-aligned and vertically centered by default. See [Icon buttons](toolbars.md#icon-buttons). |
 | `Slider`     | `orientation` (`horizontal` or `vertical`), `minimum` (0), `maximum` (100), `value` (the minimum), `step` (1; 0: any value), `pagestep` (10), `tickfrequency` (0: none), `ticks` (values such as `25,50`). Wants 120 px along and 32 px across. See [Sliders](toolbars.md#sliders). |
 | `TabControl` | `placement` (`top`, `bottom`, `left` or `right`), `tabstyle` (`folder` or `selector`), `compact` (`false`), `strip` (`always`, `multiple` or `never`), `selectedindex` (0), `allowreorder` (`false`), `allowrename` (`false`), `allowtearoff` (`false`), `draggroup` (empty: tabs stay in this control; see [Between windows](tabs.md#between-windows)), `closebuttons` (`false`), `maxtabwidth` (`0`: no limit; longer headers are cut with an ellipsis, see [Long headers](tabs.md#long-headers)); contains `TabItem`s |
 | `TabItem`    | `header`, `closable` (`true`); contains the page's content. Can't take `visible`. |
@@ -39,9 +39,10 @@ one `Menu` (see [Menus](menus.md)), before or after the content.
 | `MenuItem`   | `header`, `shortcut`, `enabled` (`true`), `checkable` (`false`), `checked` (`false`) |
 | `Separator`  | Line between items of a dropdown or context menu              |
 | `ContextMenu` | `id`; contains `MenuItem`s and `Separator`s. Goes inside any widget element, at most one each (see [Context menus](context-menus.md)) |
+| `DropdownMenu` | `id`; contains `MenuItem`s and `Separator`s. Goes inside an `IconButton`, at most one, which then opens it instead of clicking (see [Dropdown menus](toolbars.md#dropdown-menus)) |
 
 Every widget element (all but `Window`, `Menu`, `MenuItem`, `Separator`,
-`Item`, `ContextMenu` and `TreeViewItem`) also accepts:
+`Item`, `ContextMenu`, `DropdownMenu` and `TreeViewItem`) also accepts:
 
 | Attribute            | Meaning                                                |
 | -------------------- | ------------------------------------------------------ |
@@ -150,7 +151,8 @@ markup (an unclosed or mismatched tag, an unquoted value), an unknown element
 or attribute, an attribute value that doesn't parse or is out of range, an
 element in the wrong place (a `TabItem` outside a `TabControl`, a
 `TreeViewItem` outside a `TreeView`, children of a
-`Button` other than a `ContextMenu`, two `ContextMenu`s in one element, two
+`Button` other than a `ContextMenu`, two `ContextMenu`s in one element, a
+`DropdownMenu` outside an `IconButton`, two
 widget elements in a `Menu`) or an `id` used twice, an icon that doesn't load,
 or a `TabStrip` whose `for` names no `TabControl`, or one that already has a strip. Its `what()` gives the place, counting lines
 from the start of the markup string; errors about an element or its

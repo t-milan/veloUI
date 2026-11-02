@@ -65,6 +65,8 @@ struct WindowPlacement {
 // it belongs to is disabled or hidden. While none is open, the item shortcuts
 // of the menu Shift+F10 would open, and of the menus around it, work like menu
 // bar shortcuts, after the focused widget and before the menu bar.
+// showContextMenu() opens one from code, and showDropdownMenu() a widget's
+// dropdown menu (an IconButton's), which then behaves as a context menu.
 //
 // Tooltips (Widget::setToolTip()) show for the innermost widget under the
 // pointer that has one, once the pointer has been over it for the
@@ -210,8 +212,34 @@ public:
     void close();
     bool isOpen() const { return open_; }
 
-    // The open context menu; null if none
+    // The open context menu, or dropdown menu (Widget::dropdownMenu()); null if none
     ContextMenu* openContextMenu() const;
+
+    // Opens the context menu of target, or of the innermost widget around it
+    // that has one, as a right-click on target would: onOpening(target) runs
+    // first. It goes below anchor, in window coordinates as widgets' bounds
+    // are, or above it when there's no room below. Without an anchor, below
+    // target where the scroll viewers around it show it, as for Shift+F10.
+    // E.g. from a button's onClick, for a menu that drops down from it: a
+    // second click on the button only closes the menu, as any press outside
+    // an open menu does. If the last key or mouse button pressed was a key
+    // (Enter or Space on the button), the menu opens as from the keyboard,
+    // with its first item highlighted. Closes the menu bar's dropdown and a
+    // context menu that is open first. Returns false, opening nothing, if no
+    // menu applies (or it is empty after onOpening), target is disabled,
+    // hidden or not in this window, or the window is inactive or has a
+    // dialog open.
+    bool showContextMenu(Widget& target);
+    bool showContextMenu(Widget& target, const SDL_Rect& anchor);
+
+    // Opens owner's dropdownMenu() below anchor, as showContextMenu() opens a
+    // context menu, with onOpening(owner): what an IconButton with a dropdown
+    // menu does when pressed, for custom widgets that drop down a menu of
+    // their own. While it is open, openContextMenu() returns it and it
+    // behaves as a context menu, closing the same ways. Returns false,
+    // opening nothing, if owner has no dropdown menu or for the same reasons
+    // as showContextMenu().
+    bool showDropdownMenu(Widget& owner, const SDL_Rect& anchor);
 
     // The widget whose tooltip is up, and where the tooltip is, in window
     // coordinates; null while none is up
@@ -281,7 +309,10 @@ private:
     Widget* keyboardContextTarget() const;            // The target for those keys; null if no content
     bool contextShortcut(const SDL_KeyboardEvent& key); // Queues the item of a context menu shortcut
     void addCommandOwner(Widget& owner);              // Its menu may have commands pending
-    bool showContextMenu(Widget& target, const SDL_Rect& anchor, bool byKeyboard);
+    bool showMenu(Widget& target, const SDL_Rect& anchor, bool dropdown); // For showContextMenu() and showDropdownMenu()
+    bool openContextMenuFor(Widget& target, const SDL_Rect& anchor, bool byKeyboard, bool dropdown = false);
+    ContextMenu* menuOfOwner() const;                 // contextOwner_'s context or dropdown menu, open or not
+    SDL_Rect visibleAnchor(Widget& widget) const;     // Its contextAnchor(), within the scroll viewers around it
     void closeContextMenu();
 
     // Tooltips
@@ -341,12 +372,16 @@ private:
     Notifications notifications_;
     std::vector<Notifications*> runningNotifications_;
 
-    // The widget whose context menu opened last, which may still be open, and
-    // those whose menus may have commands pending. removing() lets go of
-    // them when their widget leaves the tree.
+    // The widget whose context or dropdown menu opened last, which may still
+    // be open, and those whose menus may have commands pending. removing()
+    // lets go of them when their widget leaves the tree. The menus are found
+    // through them each time, as a widget can be given another menu.
     Widget* contextOwner_ = nullptr;
+    bool ownerDropdown_   = false; // contextOwner_'s menu is its dropdown menu
+    std::vector<std::vector<Widget*>*> runningOwners_; // Those runPendingCommands() is going through now
     std::vector<Widget*> commandOwners_;
     bool rightPress_      = false; // The right button went down over the content, not to close a menu
+    bool keyPressed_      = false; // The last key or mouse button pressed was a key
 
     // Tooltips: the widget under the pointer whose tooltip is up, or due at tipDue_
     std::unique_ptr<detail::ToolTip> toolTip_;

@@ -546,9 +546,11 @@ bool Window::isPopupEvent(const SDL_Event& event) const {
 
 void Window::dispatch(const SDL_Event& input) {
     if (input.type == SDL_EVENT_KEY_DOWN || input.type == SDL_EVENT_KEY_UP) {
+        keyPressed_ |= input.type == SDL_EVENT_KEY_DOWN;
         dispatchKey(input);
         return;
     }
+    if (input.type == SDL_EVENT_MOUSE_BUTTON_DOWN) keyPressed_ = false;
     if (input.type == SDL_EVENT_TEXT_INPUT) {
         // Text follows its key press. If the menu took that key (an access key,
         // which may also have closed the menu), the text isn't typed.
@@ -1070,34 +1072,40 @@ ContextMenu* Window::contextMenuOf(Widget& widget) {
     return widget.contextMenu() ? widget.contextMenu() : widget.standardContextMenu();
 }
 
-ContextMenu* Window::openContextMenu() const {
+ContextMenu* Window::menuOfOwner() const {
     if (!contextOwner_) return nullptr;
-    ContextMenu* menu = contextMenuOf(*contextOwner_); // It may have been given another menu since
+    return ownerDropdown_ ? contextOwner_->dropdownMenu() : contextMenuOf(*contextOwner_);
+}
+
+ContextMenu* Window::openContextMenu() const {
+    ContextMenu* menu = menuOfOwner(); // It may have been given another menu since
     return menu && menu->isOpen() ? menu : nullptr;
 }
 
 bool Window::openContextMenuAt(int x, int y) {
     Widget* hit = contentAt(x, y);
-    return hit && hit->isEnabled() && showContextMenu(*hit->contextTargetAt(x, y), {x, y, 0, 0}, false);
+    return hit && hit->isEnabled() && openContextMenuFor(*hit->contextTargetAt(x, y), {x, y, 0, 0}, false);
 }
 
 bool Window::openContextMenuByKey() {
     if (!doc_.root) return false;
     if (!focus_) {
         const SDL_Rect& content = doc_.root->bounds;
-        return showContextMenu(*doc_.root, {content.x, content.y, 0, 0}, true);
+        return openContextMenuFor(*doc_.root, {content.x, content.y, 0, 0}, true);
     }
-    // Below the focused widget, or the part of it that the scroll viewers around it show
-    const SDL_Rect anchor = focus_->contextAnchor();
+    return openContextMenuFor(*keyboardContextTarget(), visibleAnchor(*focus_), true); // Below the focused widget
+}
+
+// The part of the widget's anchor that the scroll viewers around it show; all
+// of it if they show none
+SDL_Rect Window::visibleAnchor(Widget& widget) const {
+    const SDL_Rect anchor = widget.contextAnchor();
     SDL_Rect visible      = anchor;
-    for (Widget* widget = focus_->parent(); widget; widget = widget->parent()) {
-        const SDL_Rect clip = widget->childClip();
-        if (!SDL_GetRectIntersection(&visible, &clip, &visible)) {
-            visible = anchor;
-            break;
-        }
+    for (Widget* around = widget.parent(); around; around = around->parent()) {
+        const SDL_Rect clip = around->childClip();
+        if (!SDL_GetRectIntersection(&visible, &clip, &visible)) return anchor;
     }
-    return showContextMenu(*keyboardContextTarget(), visible, true);
+    return visible;
 }
 
 Widget* Window::keyboardContextTarget() const {
@@ -1126,13 +1134,38 @@ void Window::addCommandOwner(Widget& owner) {
     }
 }
 
-bool Window::showContextMenu(Widget& target, const SDL_Rect& anchor, bool byKeyboard) {
-    Widget* owner = contextSource(&target, [](Widget& widget) { return contextMenuOf(widget) != nullptr; });
+bool Window::showContextMenu(Widget& target) {
+    return showContextMenu(target, visibleAnchor(target));
+}
+
+bool Window::showContextMenu(Widget& target, const SDL_Rect& anchor) {
+    return showMenu(target, anchor, false);
+}
+
+bool Window::showDropdownMenu(Widget& owner, const SDL_Rect& anchor) {
+    return showMenu(owner, anchor, true);
+}
+
+bool Window::showMenu(Widget& target, const SDL_Rect& anchor, bool dropdown) {
+    if (!open_ || !active_ || hasDialog() || target.window() != this || !target.isVisible() || hiddenBy(target)) {
+        return false;
+    }
+    if (doc_.menu) doc_.menu->close();
+    closeContextMenu(); // Its own included: it opens again at anchor
+    dirty_ = true;
+    return openContextMenuFor(target, anchor, keyPressed_, dropdown); // False also for a disabled target
+}
+
+bool Window::openContextMenuFor(Widget& target, const SDL_Rect& anchor, bool byKeyboard, bool dropdown) {
+    Widget* owner = dropdown ? (target.dropdownMenu() && target.isEnabled() ? &target : nullptr)
+                             : contextSource(&target, [](Widget& widget) { return contextMenuOf(widget) != nullptr; });
     if (!owner) return false;
     ensurePopup(); // Before placing the menu: without a popup window, it stays inside this one
     hideToolTip(false);
-    if (!contextMenuOf(*owner)->open(target, anchor, popupArea_, layoutCtx_, byKeyboard)) return false;
-    contextOwner_ = owner;
+    ContextMenu* menu = dropdown ? owner->dropdownMenu() : contextMenuOf(*owner);
+    if (!menu->open(target, anchor, popupArea_, layoutCtx_, byKeyboard)) return false;
+    contextOwner_  = owner;
+    ownerDropdown_ = dropdown;
     addCommandOwner(*owner);
     releasePointer(); // Nothing under the menu stays hovered or pressed
     return true;
@@ -1352,9 +1385,12 @@ bool Window::runPendingCommands() {
     bool ran = doc_.menu && doc_.menu->runPendingCommands();
     std::vector<Widget*> owners;
     owners.swap(commandOwners_); // Commands may queue more
-    for (Widget* owner : owners) {
-        if (ContextMenu* menu = contextMenuOf(*owner)) ran |= menu->runPendingCommands();
+    runningOwners_.push_back(&owners); // A command may remove an owner, e.g. Remove on a toolbar button: removing() nulls it
+    for (Widget*& owner : owners) {
+        if (ContextMenu* menu = owner ? contextMenuOf(*owner) : nullptr) ran |= menu->runPendingCommands();
+        if (ContextMenu* menu = owner ? owner->dropdownMenu() : nullptr) ran |= menu->runPendingCommands();
     }
+    runningOwners_.pop_back();
     if (openContextMenu()) addCommandOwner(*contextOwner_); // Still open, or opened by a command
     return ran;
 }
@@ -1455,6 +1491,11 @@ void Window::removing(Widget& subtree) {
     }
     if (inside(contextOwner_)) contextOwner_ = nullptr;
     commandOwners_.erase(std::remove_if(commandOwners_.begin(), commandOwners_.end(), inside), commandOwners_.end());
+    for (std::vector<Widget*>* running : runningOwners_) {
+        for (Widget*& owner : *running) {
+            if (inside(owner)) owner = nullptr;
+        }
+    }
     std::vector<Widget*> pending = {doc_.root.get(), doc_.menu.get()}; // The menu bar for its trailing widget
     while (!pending.empty()) {
         Widget* widget = pending.back();

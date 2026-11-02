@@ -26,7 +26,7 @@ ctest --test-dir build --output-on-failure
     right-click and for Shift+F10 and the Menu key, placement at the area's
     edges, mouse and keys while open, right-clicking elsewhere, shortcuts,
     `onOpening`, closing with their widget, the window and dialogs, the
-    text box's standard menu, tab menus
+    text box's standard menu, tab menus, opening one from code
   - tooltips: which one shows (innermost, disabled widgets, tabs), the
     delays and duration, what hides them and keeps them away, text changes
   - windows and dialogs: event routing, modality, closing and quitting,
@@ -54,7 +54,8 @@ ctest --test-dir build --output-on-failure
     renderer outliving or outlived by the image
   - icon buttons: markup and icon errors, size and alignment, clicks and
     keys, checkable buttons, exclusive groups, a group's single tab stop and
-    arrow keys
+    arrow keys, dropdown menus (markup, press, keys, not the context menu,
+    replacing and removing)
   - sliders: markup and its errors, size, range and snapping, track presses
     and thumb drags (also outside the window), keys, vertical sliders,
     disabling mid-drag

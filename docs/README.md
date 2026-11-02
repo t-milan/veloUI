@@ -49,7 +49,7 @@ velo/include/velo/
   Grid.h                 Grid panel and GridLength track sizes
   GridSplitter.h         divider dragged to resize a grid column or row
   Icon.h                 built-in procedurally drawn app icon
-  IconButton.h           flat toolbar button showing an image; checkable, grouped
+  IconButton.h           flat toolbar button showing an image; checkable, grouped, dropdown menu
   Image.h                images from PNG, BMP and SVG files, SVG text or surfaces, drawn at any size
   Markup.h               XAML-lite parser
   Menu.h                 MenuBar, MenuItem, ContextMenu and keyboard Shortcut parsing

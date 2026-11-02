@@ -143,6 +143,7 @@ private:
     static std::unique_ptr<MenuBar> buildMenu(const MarkupNode& node, UIDocument& doc);
     static std::unique_ptr<MenuItem> buildMenuItem(const MarkupNode& node, UIDocument& doc, bool topLevel);
     static void addContextMenu(Widget& widget, const MarkupNode& node, UIDocument& doc); // From its <ContextMenu>, if any
+    static std::unique_ptr<ContextMenu> buildContextMenu(const MarkupNode& node, UIDocument& doc); // <ContextMenu> or <DropdownMenu>
 };
 
 } // namespace velo

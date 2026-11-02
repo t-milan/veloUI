@@ -379,6 +379,148 @@ TEST_CASE(context_menu_keyboard_opens_below_the_focus) {
     CHECK_EQ(t.copies, 1);
 }
 
+TEST_CASE(context_menu_opens_from_code_below_an_anchor) {
+    Fixture t;
+    auto* btn      = t.window.getById<velo::Button>("btn");
+    Widget* target = nullptr;
+    t.menu("btnMenu")->onOpening = [&](Widget& w) { target = &w; };
+    btn->onClick = [&]() {
+        ++t.clicks;
+        CHECK(t.window.showContextMenu(*btn, btn->bounds));
+    };
+    clickCenter(t.window, "btn");
+    t.run();
+    CHECK_EQ(t.clicks, 1);
+    CHECK(t.open() == t.menu("btnMenu"));
+    CHECK(target == btn);
+    if (const SDL_Rect* rect = t.open() ? t.open()->openRect() : nullptr) {
+        CHECK_EQ(rect->x, btn->bounds.x);
+        CHECK_EQ(rect->y, btn->bounds.y + btn->bounds.h);
+    }
+    CHECK_EQ(t.open()->highlightedItem(), -1); // Opened by the mouse
+    CHECK(!t.open()->accessKeysVisible());
+    CHECK(!btn->isPressed());
+    CHECK(!btn->isHovered());
+
+    // A second click on the button only closes the menu
+    clickCenter(t.window, "btn");
+    t.run();
+    CHECK(t.open() == nullptr);
+    CHECK_EQ(t.clicks, 1);
+
+    clickCenter(t.window, "btn");
+    t.run();
+    CHECK(t.open() != nullptr);
+    t.clickItem("paste");
+    CHECK(t.open() == nullptr);
+    CHECK_EQ(t.pastes, 1);
+    CHECK_EQ(t.clicks, 2);
+}
+
+TEST_CASE(context_menu_from_code_after_a_key_opens_as_from_the_keyboard) {
+    Fixture t;
+    auto* btn    = t.window.getById<velo::Button>("btn");
+    btn->onClick = [&]() { t.window.showContextMenu(*btn, btn->bounds); };
+    CHECK(t.window.setFocus(btn));
+    press(t.window, SDLK_RETURN);
+    t.run();
+    CHECK(t.open() == t.menu("btnMenu"));
+    CHECK_EQ(t.open()->highlightedItem(), 0);
+    CHECK(t.open()->accessKeysVisible());
+
+    // Enter held down doesn't choose the highlighted item
+    SDL_Event repeat{};
+    repeat.type         = SDL_EVENT_KEY_DOWN;
+    repeat.key.windowID = SDL_GetWindowID(t.window.sdlWindow());
+    repeat.key.key      = SDLK_RETURN;
+    repeat.key.down     = true;
+    repeat.key.repeat   = true;
+    SDL_PushEvent(&repeat);
+    key(t.window, SDLK_RETURN, false);
+    t.run();
+    CHECK(t.open() != nullptr);
+    CHECK_EQ(t.copies, 0);
+    tap(t.window, SDLK_RETURN);
+    t.run();
+    CHECK(t.open() == nullptr);
+    CHECK_EQ(t.copies, 1);
+
+    // Space opens it on release
+    press(t.window, SDLK_SPACE);
+    t.run();
+    CHECK(t.open() == nullptr);
+    key(t.window, SDLK_SPACE, false);
+    t.run();
+    CHECK(t.open() == t.menu("btnMenu"));
+    CHECK_EQ(t.open()->highlightedItem(), 0);
+    tap(t.window, SDLK_ESCAPE);
+    t.run();
+
+    // After a mouse press, as by the mouse; without an anchor, below the widget
+    clickCenter(t.window, "lbl");
+    t.run();
+    CHECK(t.window.showContextMenu(*btn));
+    CHECK(t.open() == t.menu("btnMenu"));
+    CHECK_EQ(t.open()->highlightedItem(), -1);
+    if (const SDL_Rect* rect = t.open() ? t.open()->openRect() : nullptr) {
+        CHECK_EQ(rect->x, btn->bounds.x);
+        CHECK_EQ(rect->y, btn->bounds.y + btn->bounds.h);
+    }
+}
+
+TEST_CASE(context_menu_from_code_closes_other_menus_or_opens_nothing) {
+    Fixture t;
+    Widget* lbl = t.widget("lbl");
+    CHECK(t.window.showContextMenu(*lbl)); // The menu around it, for it
+    CHECK(t.open() == t.menu("panelMenu"));
+    CHECK(t.menu("panelMenu")->target() == lbl);
+
+    // The open one closes first
+    CHECK(t.window.showContextMenu(*t.widget("btn"), {5, 6, 0, 0}));
+    CHECK(t.open() == t.menu("btnMenu"));
+    CHECK(!t.menu("panelMenu")->isOpen());
+    if (const SDL_Rect* rect = t.open() ? t.open()->openRect() : nullptr) {
+        CHECK_EQ(rect->x, 5);
+        CHECK_EQ(rect->y, 6);
+    }
+    tap(t.window, SDLK_ESCAPE);
+    t.run();
+
+    // So does the menu bar
+    tap(t.window, SDLK_F10);
+    t.run();
+    CHECK(t.window.document().menu->capturesInput());
+    CHECK(t.window.showContextMenu(*lbl));
+    CHECK(!t.window.document().menu->capturesInput());
+    tap(t.window, SDLK_ESCAPE);
+    t.run();
+    CHECK(t.open() == nullptr);
+
+    // Nothing opens for a disabled, hidden or loose widget...
+    CHECK(!t.window.showContextMenu(*t.widget("off")));
+    lbl->setVisible(false);
+    CHECK(!t.window.showContextMenu(*lbl));
+    lbl->setVisible(true);
+    velo::Label loose("Loose");
+    loose.setContextMenu(std::make_unique<ContextMenu>());
+    loose.contextMenu()->addItem(std::make_unique<MenuItem>("_Item"));
+    CHECK(!t.window.showContextMenu(loose));
+
+    // ...nor in an inactive window, or one with a dialog open
+    windowEvent(t.window, SDL_EVENT_WINDOW_FOCUS_LOST);
+    t.run();
+    CHECK(!t.window.showContextMenu(*lbl));
+    windowEvent(t.window, SDL_EVENT_WINDOW_FOCUS_GAINED);
+    t.run();
+    CHECK(t.window.showContextMenu(*lbl));
+    tap(t.window, SDLK_ESCAPE);
+    t.run();
+    t.window.openDialog(R"(<Window title="Dialog" width="100" height="60"><StackPanel /></Window>)");
+    t.run();
+    CHECK(!t.window.showContextMenu(*lbl));
+    CHECK(t.open() == nullptr);
+}
+
 TEST_CASE(context_menu_takes_all_keys_while_open) {
     Fixture t;
     t.window.setFocus(t.widget("box"));

@@ -320,7 +320,7 @@ std::optional<CustomElement> customElement(const std::string& tag) {
 // Every element UIFactory builds itself; keep in step with buildWidget() and
 // the elements that only go inside others
 constexpr std::string_view kBuiltInElements[] = {
-    "Window", "Menu", "MenuItem", "Separator", "ContextMenu", "StackPanel", "Grid", "GridSplitter",
+    "Window", "Menu", "MenuItem", "Separator", "ContextMenu", "DropdownMenu", "StackPanel", "Grid", "GridSplitter",
     "ScrollViewer", "Label", "Button", "IconButton", "Slider", "TextBox", "CheckBox", "RadioButton",
     "ComboBox", "Item", "TabControl", "TabItem", "TabStrip", "TreeView", "TreeViewItem",
 };
@@ -334,9 +334,16 @@ void checkNoChildren(const MarkupNode& node) {
 // A widget element's <ContextMenu> isn't one of its children
 bool isContextMenu(const MarkupNode& node) { return node.tag == "ContextMenu"; }
 
+bool isDropdownMenu(const MarkupNode& node) { return node.tag == "DropdownMenu"; }
+
+void failMisplacedDropdown(const MarkupNode& node) {
+    fail(node, "<DropdownMenu> must be inside an <IconButton>");
+}
+
 // For widget elements without children, which may still have a <ContextMenu>
 void checkNoContent(const MarkupNode& node) {
     for (const auto& child : node.children) {
+        if (isDropdownMenu(child)) failMisplacedDropdown(child);
         if (!isContextMenu(child)) {
             fail(child, element(node) + " can't contain elements other than a <ContextMenu>, found " + element(child));
         }
@@ -596,7 +603,15 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
         widget = std::move(button);
     } else if (node.tag == "IconButton") {
         checkAttributes(node, {"icon", "iconsize", "monochrome", "checkable", "checked", "group"});
-        checkNoContent(node);
+        const MarkupNode* dropdown = nullptr;
+        for (const auto& child : node.children) {
+            if (isContextMenu(child)) continue;
+            if (!isDropdownMenu(child)) {
+                fail(child, "<IconButton> can contain only a <ContextMenu> and a <DropdownMenu>, found " + element(child));
+            }
+            if (dropdown) fail(child, "<IconButton> can have only one <DropdownMenu>");
+            dropdown = &child;
+        }
         const std::string path = attrs.text("icon");
         auto button = std::make_unique<IconButton>(path.empty() ? nullptr : iconAt(node, path));
         button->setIconSize(attrs.number("iconsize", IconButton::kIconSize, 1));
@@ -604,6 +619,7 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
         button->checkable = attrs.flag("checkable", false);
         button->group     = attrs.text("group");
         button->setChecked(attrs.flag("checked", false)); // Not in the tree yet: leaves the others alone
+        if (dropdown) button->setDropdownMenu(buildContextMenu(*dropdown, doc));
         widget = std::move(button);
     } else if (node.tag == "Slider") {
         checkAttributes(node, {"orientation", "minimum", "maximum", "value", "step", "pagestep", "tickfrequency",
@@ -737,6 +753,8 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
         fail(node, "<Menu> must be a child of <Window>");
     } else if (isContextMenu(node)) {
         fail(node, "<ContextMenu> must be inside a widget element, such as <Button> or <StackPanel>");
+    } else if (isDropdownMenu(node)) {
+        failMisplacedDropdown(node);
     } else if (const std::optional<CustomElement> custom = customElement(node.tag)) {
         checkAttributesIn(node, custom->attributes, true);
         if (custom->content == ElementContent::None) checkNoContent(node);
@@ -756,7 +774,7 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
 
 void UIFactory::addContent(Widget& widget, const MarkupNode& node, UIDocument& doc) {
     for (const auto& childNode : node.children) {
-        if (isContextMenu(childNode)) continue;
+        if (isContextMenu(childNode) || (isDropdownMenu(childNode) && node.tag == "IconButton")) continue;
         widget.addChild(buildWidget(childNode, doc));
     }
 }
@@ -834,12 +852,14 @@ void UIFactory::addContextMenu(Widget& widget, const MarkupNode& node, UIDocumen
         if (menuNode) fail(child, element(node) + " can have only one <ContextMenu>");
         menuNode = &child;
     }
-    if (!menuNode) return;
+    if (menuNode) widget.setContextMenu(buildContextMenu(*menuNode, doc));
+}
 
-    checkAttributes(*menuNode, {"id"}, false);
+std::unique_ptr<ContextMenu> UIFactory::buildContextMenu(const MarkupNode& node, UIDocument& doc) {
+    checkAttributes(node, {"id"}, false);
     auto menu = std::make_unique<ContextMenu>();
-    registerId(*menu, *menuNode, doc);
-    for (const auto& child : menuNode->children) {
+    registerId(*menu, node, doc);
+    for (const auto& child : node.children) {
         if (child.tag == "MenuItem") {
             menu->addItem(buildMenuItem(child, doc, false));
         } else if (child.tag == "Separator") {
@@ -847,10 +867,10 @@ void UIFactory::addContextMenu(Widget& widget, const MarkupNode& node, UIDocumen
             checkNoChildren(child);
             menu->addItem(MenuItem::separator());
         } else {
-            fail(child, "a <ContextMenu> can contain only <MenuItem>s and <Separator>s, found " + element(child));
+            fail(child, "a " + element(node) + " can contain only <MenuItem>s and <Separator>s, found " + element(child));
         }
     }
-    widget.setContextMenu(std::move(menu));
+    return menu;
 }
 
 std::unique_ptr<MenuItem> UIFactory::buildMenuItem(const MarkupNode& node, UIDocument& doc, bool topLevel) {

@@ -56,6 +56,8 @@ and `contextMenu()` returns it.
   widget (where it is scrolled into view). With nothing focused, the
   content's menu opens at its top-left corner. The focused widget gets the
   key first, and menu bar shortcuts come before it, as on Windows.
+- **From code**: `Window::showContextMenu(target, anchor)` opens the menu
+  a right-click on `target` would, below `anchor` (see below).
 - **Placement**: below the pointer (or the widget), or above it when there's
   no room below; from its left edge, or ending at its right edge when there's
   no room to the right. Like dropdowns, context menus go in a popup window,
@@ -76,6 +78,50 @@ pointer (for a tab, its `TabItem`), or from the keyboard the focused widget
 (a tab control's selected tab). It is the menu's widget or one inside it, so
 one menu on a container can act on whichever child was clicked. It is kept
 after the menu closes, for its commands.
+
+## Opening one from code
+
+```xml
+<Button id="btnMore" text="More" halign="left">
+    <ContextMenu>
+        <MenuItem id="mnuExport" header="_Export..." />
+        <MenuItem id="mnuPrint" header="_Print..." />
+    </ContextMenu>
+</Button>
+```
+
+```cpp
+auto* more = window.getById<velo::Button>("btnMore");
+more->onClick = [&window, more] { window.showContextMenu(*more, more->bounds); };
+```
+
+`showContextMenu(target, anchor)` opens the menu of `target`, or of the
+innermost widget around it that has one, as a right-click on `target` would:
+`onOpening(target)` runs first, and the menu goes below `anchor`, or above it
+when there's no room below (see Placement above). `anchor` is in window
+coordinates, as a widget's `bounds` are, so a widget's bounds drop the menu
+down from it. `showContextMenu(target)` places it as Shift+F10 would, below
+`target` where the scroll viewers around it show it.
+
+- **Toggling**: as any press outside an open menu does, a second click on the
+  button only closes the menu; the button doesn't see it, so it doesn't open
+  the menu again.
+- **Keyboard**: if the last key or mouse button pressed was a key, such as
+  Enter or Space on the button, the menu opens as from the keyboard, with its
+  first item highlighted and access keys underlined. Holding Enter doesn't
+  choose that item.
+- **What else closes**: a menu bar dropdown and a context menu that are open,
+  the menu's own included (it opens again at `anchor`), and the focused
+  widget's popup.
+- **Nothing opens**, and it returns false, if no menu applies or it is still
+  empty after `onOpening`, if `target` is disabled (or one around it is),
+  hidden or not in the window, or while the window is inactive or has a
+  dialog open.
+
+The menu is still the button's context menu: a right-click on the button or
+Shift+F10 opens it too, and its shortcuts work while the button is focused.
+For a menu that only the button opens, give an `IconButton` a
+[dropdown menu](toolbars.md#dropdown-menus) instead.
 
 ## While it is open
 
@@ -140,4 +186,3 @@ does. A widget can offer a menu without one being set by overriding
 ## Limitations
 
 - Items can't have submenus or icons.
-- There's no API to open a context menu from code, e.g. from a button.

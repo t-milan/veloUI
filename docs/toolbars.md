@@ -99,6 +99,52 @@ stop: its checked button, or its first while none is checked. The arrow
 keys move to the previous or next button of the group and check it,
 skipping disabled ones.
 
+### Dropdown menus
+
+```xml
+<IconButton id="btnMore" icon="icons/more.svg" monochrome="true" tooltip="More">
+    <DropdownMenu id="moreMenu">
+        <MenuItem id="mnuExport" header="_Export..." />
+        <Separator />
+        <MenuItem id="mnuShowRulers" header="Show _Rulers" checkable="true" />
+    </DropdownMenu>
+</IconButton>
+```
+
+```cpp
+window.getById<velo::MenuItem>("mnuExport")->onClick = [&] { exportDocument(); };
+
+// From code
+auto menu = std::make_unique<velo::ContextMenu>();
+menu->addItem(std::make_unique<velo::MenuItem>("_Export..."))->onClick = [&] { exportDocument(); };
+more->setDropdownMenu(std::move(menu));
+```
+
+A button with a **dropdown menu** draws a chevron after its icon, 10 px
+wider, and opens the menu below itself instead of clicking:
+
+- **Mouse**: on the press, so press-drag-release over an item picks it, as
+  well as clicking the button, then the item. Pressing the button again
+  closes the menu. The button looks pressed while its menu is open.
+- **Keys while focused**: Space (on release), Enter, Alt+Down or F4 open it,
+  with its first item highlighted, as a combo box's list opens.
+- `onClick` doesn't run and the button isn't checked: give a button a
+  dropdown menu or a click, not both.
+
+The menu is a `ContextMenu`, and works as one (see
+[Context menus](context-menus.md)): the same items, keys and placement, and
+`onOpening(button)` runs just before it opens. `getById()` finds it and its
+items. It is not the button's context menu, though. A right-click or
+Shift+F10 on the button opens the button's `<ContextMenu>`, if it has one,
+or that of the widgets around it, so a toolbar's own menu still works over
+the button. The dropdown menu's item shortcuts do nothing; their text is
+still shown. `setDropdownMenu()` replaces the menu, closing it if it is
+open; `nullptr` removes it and the chevron.
+
+Custom widgets can drop down a menu of their own the same way: return it
+from `dropdownMenu()` and open it with `Window::showDropdownMenu(*this,
+anchor)`.
+
 ## Sliders
 
 A `Slider` picks a value in a range by dragging a thumb along a track,
