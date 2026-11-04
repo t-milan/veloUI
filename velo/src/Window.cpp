@@ -247,6 +247,10 @@ Window::Window(Application& app, UIDocument document, Window* parent, const Wind
 }
 
 Window::~Window() {
+    // The trees go now: their ticking widgets needn't tell the window
+    for (Widget* widget : ticking_) widget->ticking_ = false;
+    ticking_.clear();
+
     // Widgets hold textures of this window's renderers: destroy them first
     titleBar_.reset();
     doc_.menu.reset();
@@ -781,7 +785,7 @@ void Window::reveal(Widget& widget) {
     // A little room around it for focus rings drawn past the bounds
     const int room   = scaled(4, scale_);
     const SDL_Rect b = widget.focusRect();
-    if (scrollIntoView(widget, {b.x - room, b.y - room, b.w + room * 2, b.h + room * 2})) {
+    if (scrollIntoView(widget, {b.x - room, b.y - room, b.w + room * 2, b.h + room * 2}, ScrollViewer::Scroll::Smooth)) {
         refreshHover();
         dirty_ = true;
     }
@@ -1052,6 +1056,7 @@ Uint64 Window::nextTick() const {
     Uint64 due   = earlier(active_ && focus_ ? focus_->nextTick() : 0, toolTipTick());
     if (doc_.menu) due = earlier(due, doc_.menu->nextTick()); // A submenu's hover delay
     if (ContextMenu* menu = openContextMenu()) due = earlier(due, menu->nextTick());
+    for (const Widget* widget : ticking_) due = earlier(due, widget->nextTick());
     return due;
 }
 
@@ -1062,7 +1067,38 @@ void Window::tick(Uint64 now) {
     }
     if (doc_.menu) dirty_ |= doc_.menu->tick(now); // Opens or closes a submenu after the hover delay
     if (ContextMenu* menu = openContextMenu()) dirty_ |= menu->tick(now);
+
+    // Callbacks a tick raises (a scroll viewer's onScrolled) may remove
+    // widgets, this one included: look at the list afresh after each
+    bool moved = false;
+    for (size_t i = 0; i < ticking_.size();) {
+        Widget* widget   = ticking_[i];
+        const Uint64 due = widget->nextTick();
+        if (due && now >= due) moved |= widget->tick(now);
+        if (i >= ticking_.size() || ticking_[i] != widget) continue; // It left: look at what is there now
+        if (widget->nextTick()) {
+            ++i;
+        } else {
+            widget->ticking_ = false;
+            ticking_.erase(ticking_.begin() + static_cast<std::ptrdiff_t>(i));
+        }
+    }
+    if (moved) {
+        dirty_ = true;
+        refreshHover(); // Content may have moved under the pointer
+    }
     updateToolTip(now);
+}
+
+void Window::startTicking(Widget& widget) {
+    if (widget.ticking_) return;
+    widget.ticking_ = true;
+    ticking_.push_back(&widget);
+}
+
+void Window::stopTicking(Widget& widget) {
+    widget.ticking_ = false;
+    ticking_.erase(std::remove(ticking_.begin(), ticking_.end(), &widget), ticking_.end());
 }
 
 // --- Context menus ---
@@ -1580,6 +1616,15 @@ void Window::removing(Widget& subtree) {
         if (ContextMenu* menu = widget->contextMenu(); menu && inside(menu->target_)) menu->target_ = widget;
         for (const auto& child : widget->getChildren()) pending.push_back(child.get());
     }
+
+    // Widgets ticking in it stop; one that goes into a tree again starts again
+    ticking_.erase(std::remove_if(ticking_.begin(), ticking_.end(),
+                                  [&](Widget* widget) {
+                                      if (!inside(widget)) return false;
+                                      widget->ticking_ = false;
+                                      return true;
+                                  }),
+                   ticking_.end());
 
     // Callbacks waiting for the end of a layout, and ids
     for (Notifications* batch : runningNotifications_) {

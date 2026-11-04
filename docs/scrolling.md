@@ -35,7 +35,8 @@ Scroll bars are 12 px wide and take room from the viewport. Like Windows
 pointer is over the bar. Drag the thumb, or press the track to move a page
 towards the pointer.
 
-- **Wheel**: 48 px per notch, and smooth scrolling from touchpads.
+- **Wheel**: 48 px per notch, gliding there if turned on (see
+  [Smooth scrolling](#smooth-scrolling)), and smooth scrolling from touchpads.
   Shift+wheel scrolls sideways. The wheel scrolls the innermost scroll viewer
   under the pointer that can still move that way, so a list inside a
   scrolling page scrolls first and the page takes over at its end. A widget
@@ -114,6 +115,74 @@ already set, rather than `SDL_SetRenderClipRect`, which would replace it.
 A custom container that clips its children overrides `childClip()`, so
 clicks outside it don't reach them.
 
+## Smooth scrolling
+
+Scroll viewers jump by default. Turn on smooth scrolling for those that
+should glide:
+
+```xml
+<ScrollViewer smoothscroll="true">                          <!-- About 120 ms a notch -->
+<ScrollViewer smoothscroll="true" smoothscrolltime="250">   <!-- Softer -->
+```
+
+```cpp
+viewer->setSmoothScrolling(true);
+viewer->setSmoothScrollTime(80);  // Snappier
+```
+
+Then wheel notches, the scroll keys, presses on the track and the focus
+moving into view glide to their place rather than jump: the first frame
+shows at once, and the rest follow at the display's refresh rate, slowing
+down as they arrive. Notches and key repeats that come in while it glides
+add up, from where it is going, so spinning the wheel or holding a key
+keeps it moving. Touchpads and free-spinning wheels already scroll
+smoothly, so they follow at once, as does dragging the thumb, which also
+stops a glide.
+
+`smoothscrolltime` is about how long a wheel notch takes, in milliseconds:
+120 by default, 20 to 1000. Longer distances take somewhat longer, a page
+about 1.7 times as long, since every glide slows down as it arrives. A
+shorter time feels snappier, a longer one softer.
+
+From code, `Scroll::Smooth` glides on a scroll viewer with smooth scrolling
+on, and jumps on one without:
+
+```cpp
+viewer->scrollTo(0, INT_MAX, ScrollViewer::Scroll::Smooth);  // Glide to the bottom
+viewer->scrollBy(0, 200, ScrollViewer::Scroll::Smooth);      // From where it is going
+viewer->bringIntoView(rect, ScrollViewer::Scroll::Smooth);   // Shown where the glide ends
+velo::scrollIntoView(widget, rect, ScrollViewer::Scroll::Smooth);
+SDL_Point now = viewer->offset(), heading = viewer->targetOffset();
+```
+
+- `scrollTo()`, `scrollBy()`, `bringIntoView()` and `scrollIntoView()` jump
+  unless asked to glide, as before; a jump stops a glide. A glide from code
+  returns true if it now goes somewhere else.
+- `offset()` is where the content is now, `targetOffset()` where it is
+  going (`offset()` while it is still). `onScrolled` runs at every frame of
+  a glide, so content that lays out only what is in view keeps up; the
+  window hovers whatever comes under the pointer as the content moves.
+- The wheel goes to an inner scroll viewer while it can still move from
+  where it is *going*, so a notch past its end goes to the outer one at once,
+  even while the inner one is still on its way.
+- Glides need the application's animations: by default they follow the
+  system's setting (on Windows, Settings > Accessibility > Visual effects >
+  Animation effects), so people who turn animations off get jumps.
+  `Application::setAnimations(true or false)` overrides it,
+  `setAnimations(std::nullopt)` follows the system again, and
+  `animations()` tells whether they run.
+- Turning smooth scrolling off during a glide jumps to where it was going.
+
+A frame of a glide moves the content and repaints the window. With the
+default software renderer that's a few milliseconds even for a large window
+(see [Benchmarks](benchmarks.md#smooth-scrolling)), well within a 60 Hz
+frame. On slow machines with large or maximized windows, or on high refresh
+rate displays, `renderer="hardware"` keeps glides at the full frame rate.
+
+Custom widgets can animate the same way: `Widget::startTicking()` asks the
+window to call the widget's `tick()` whenever its `nextTick()` is due,
+whether or not it has the focus, until `nextTick()` returns 0.
+
 ## A bar of the app's own
 
 Content that only lays out what is in view, such as a log of a million lines
@@ -152,8 +221,8 @@ show(0);
 
 ## Limitations
 
-- Scroll viewers jump rather than animate, and scroll bars have no arrow
-  buttons; holding a press on the track pages once, not repeatedly.
+- Scroll bars have no arrow buttons; holding a press on the track pages
+  once, not repeatedly.
 - Dragging a selection or a pressed button past the edge doesn't scroll.
 - A scroll viewer doesn't take focus itself.
 - The content is measured whole, so very long lists cost layout time for

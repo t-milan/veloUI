@@ -116,6 +116,15 @@ public:
     void setToolTipTimes(const ToolTipTimes& times) { toolTipTimes_ = times; }
     const ToolTipTimes& toolTipTimes() const { return toolTipTimes_; }
 
+    // Animations, such as smooth scrolling (see ScrollViewer). By default they
+    // follow the system: on Windows, the "Animation effects" setting
+    // (Settings > Accessibility > Visual effects). true or false overrides
+    // it; std::nullopt follows the system again.
+    void setAnimations(std::optional<bool> on) { animations_ = on; }
+
+    // Whether animations run now: the override, or else the system's setting
+    bool animations() const;
+
     // A system TTF font that exists on a stock install of the current platform
     static const char* defaultFontPath();
 
@@ -181,6 +190,7 @@ private:
     std::vector<Fonts> fonts_;
     float scaleFactor_      = 1.0f;
     ToolTipTimes toolTipTimes_;
+    std::optional<bool> animations_; // Overrides the system's setting
     std::vector<std::unique_ptr<Window>> windows_;
     bool quitting_ = false;
     std::unique_ptr<detail::TabDrag> tabDrag_; // A tab dragged between windows; gets the mouse while it lasts

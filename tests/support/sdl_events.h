@@ -13,7 +13,10 @@ struct OffscreenVideo {
     OffscreenVideo() { SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy"); }
 };
 
+// Animations are off, whatever the system's setting, so scrolling jumps at
+// once; a test of an animation turns them on and drives its ticks itself
 struct AppFixture {
+    AppFixture() { app.setAnimations(false); }
     OffscreenVideo video; // Before the Application initializes SDL
     velo::Application app;
 };

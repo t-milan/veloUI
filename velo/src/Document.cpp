@@ -612,10 +612,13 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
         }
         widget = std::move(splitter);
     } else if (node.tag == "ScrollViewer") {
-        checkAttributes(node, {"vscroll", "hscroll"});
+        checkAttributes(node, {"vscroll", "hscroll", "smoothscroll", "smoothscrolltime"});
         auto viewer = std::make_unique<ScrollViewer>();
         viewer->setVerticalScrollBar(scrollBar(attrs, "vscroll", viewer->verticalScrollBar()));
         viewer->setHorizontalScrollBar(scrollBar(attrs, "hscroll", viewer->horizontalScrollBar()));
+        viewer->setSmoothScrolling(attrs.flag("smoothscroll", false));
+        viewer->setSmoothScrollTime(attrs.number("smoothscrolltime", ScrollViewer::kDefaultSmoothScrollTime,
+                                                 ScrollViewer::kMinSmoothScrollTime, ScrollViewer::kMaxSmoothScrollTime));
         widget = std::move(viewer);
     } else if (node.tag == "Label") {
         checkAttributes(node, {"text", "color", "style", "wrap"});

@@ -659,7 +659,20 @@ void Widget::render(RenderContext& ctx) {
 }
 
 Widget::Widget()  = default; // Here, where ContextMenu is complete
-Widget::~Widget() = default;
+Widget::~Widget() {
+    // A widget destroyed in its tree, such as a part its owner replaced: the
+    // window forgets it. Leaving the tree, or the window going, clears ticking_.
+    if (ticking_) {
+        if (detail::TreeHost* window = host()) window->stopTicking(*this);
+    }
+}
+
+bool Widget::startTicking() {
+    detail::TreeHost* window = host();
+    if (!window) return false;
+    window->startTicking(*this);
+    return true;
+}
 
 void Widget::setContextMenu(std::unique_ptr<ContextMenu> menu) {
     if (menu) adopt(*menu);

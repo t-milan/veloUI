@@ -248,6 +248,8 @@ public:
     virtual void notify(Widget& widget, std::function<void()> callback) = 0; // See Widget::notify()
     virtual void removing(Widget& subtree) = 0; // Before it leaves the tree
     virtual Window* hostWindow() = 0;
+    virtual void startTicking(Widget& widget) = 0; // See Widget::startTicking()
+    virtual void stopTicking(Widget& widget)  = 0; // It is being destroyed
 
 protected:
     ~TreeHost() = default;
@@ -424,9 +426,11 @@ public:
     // window coordinates. The window re-reads it whenever it repaints.
     virtual SDL_Rect textInputArea() const { return bounds; }
 
-    // Timed state of the focused widget, such as a blinking caret. nextTick() is
-    // when tick() should next run, in SDL_GetTicks() milliseconds, or 0 for
-    // never; the event loop sleeps until then. tick() returns true to repaint.
+    // Timed state, such as a blinking caret or an animation. nextTick() is when
+    // tick() should next run, in SDL_GetTicks() milliseconds, or 0 for never;
+    // the event loop sleeps until then. tick() returns true to repaint. The
+    // window ticks its focused widget while the window is active, and any
+    // widget that called startTicking(), until its nextTick() is 0.
     virtual Uint64 nextTick() const { return 0; }
     virtual bool tick(Uint64) { return false; }
 
@@ -525,6 +529,12 @@ protected:
     // get it before the window repaints. Outside a window, calls it now.
     void notify(std::function<void()> callback);
 
+    // Asks the window to tick() this widget whenever its nextTick() is due,
+    // focused or not, as for an animation, until nextTick() returns 0. Call it
+    // again to start again. Returns false outside a window, where nothing
+    // ticks. Leaving the tree stops it.
+    bool startTicking();
+
     // Called when isFocused() changes, e.g. to cancel a key press in progress
     virtual void focusChanged(bool) {}
 
@@ -604,6 +614,7 @@ private:
     bool focused_         = false;
     bool enabled_         = true;  // Its own setting; isEnabled() also asks the widgets around it
     bool visible_         = true;  // Its own setting; isVisible() also asks the widgets around it
+    bool ticking_         = false; // In its window's list of widgets to tick (startTicking())
     Widget* parent_       = nullptr;
     Widget* focusRequest_ = nullptr; // Set by passFocus(), taken by the window
     Widget* pressedChild_ = nullptr; // The child a held press went to; null for none

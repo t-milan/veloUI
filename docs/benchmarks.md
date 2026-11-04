@@ -48,3 +48,20 @@ bar, and present a visible window without vsync.
 especially on old hardware with little memory or slow GPU drivers.
 `hardware` scales better to large or maximized windows, where a software
 repaint takes a few milliseconds.
+
+### Smooth scrolling
+
+Each frame of a [glide](scrolling.md#smooth-scrolling) moves the content
+and repaints the window. Measured on a page of 300 rows (two labels, a check
+box and a button each), scrolled a few pixels per frame:
+
+| Window, `software` renderer | Frame (move, repaint, present) | Of which present |
+| --------------------------- | ------------------------------ | ---------------- |
+| 1000x700                    | ~1.6 ms                        | ~0.6 ms          |
+| 2400x1300                   | ~4.9 ms                        | ~2.7 ms          |
+
+Both fit easily in a 60 Hz frame (16.7 ms), and frames come every 16 ms
+with either renderer. About half of a large software frame is presenting it,
+which copies the whole window whatever changed, so drawing only what
+changed would save little. A machine several times slower, or a 144 Hz
+display (6.9 ms a frame), is where `hardware` pays off for large windows.

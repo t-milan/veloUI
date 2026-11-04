@@ -9,7 +9,7 @@ Start with the [README](../README.md) for building VeloUI and a first program.
 - [Layout](layout.md): the two layout passes, `StackPanel`, `Grid`,
   `Border`, `GridSplitter`, margins, wrapping text and custom containers
 - [Scrolling](scrolling.md): `ScrollViewer`, scroll bars, the wheel and keys,
-  following the scroll position and zooming
+  smooth scrolling, following the scroll position and zooming
 - [Menus](menus.md): the menu bar, access keys and shortcuts
 - [Context menus](context-menus.md): right-click menus, which one opens
   where, and the text box's standard menu

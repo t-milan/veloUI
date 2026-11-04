@@ -255,6 +255,8 @@ private:
     void notify(Widget& widget, std::function<void()> callback) override;
     void removing(Widget& subtree) override;
     Window* hostWindow() override { return this; }
+    void startTicking(Widget& widget) override;
+    void stopTicking(Widget& widget) override;
     void runNotifications(); // Those raised during layout
 
     // A null placement opens a dialog centered on its parent, a top-level
@@ -334,8 +336,8 @@ private:
     Uint64 toolTipTick() const;                // When updateToolTip() is next due; 0 for never
     void applyTheme(const Theme& theme);      // Restyles the window, its frame and default icon
     SDL_Color background() const { return doc_.bgColor.value_or(ctx_.theme.windowBg); }
-    Uint64 nextTick() const;                  // When the focused widget's tick() is due; 0 for never
-    void tick(Uint64 now);                    // Runs it if due
+    Uint64 nextTick() const;                  // When the next tick() is due (focus, menus, tooltip, ticking_); 0 for never
+    void tick(Uint64 now);                    // Runs those that are due
     void pointerLeft();                       // The pointer left the window or the dropdown popup
     void requestClose();
 
@@ -380,6 +382,10 @@ private:
     using Notifications = std::vector<std::pair<Widget*, std::function<void()>>>;
     Notifications notifications_;
     std::vector<Notifications*> runningNotifications_;
+
+    // Widgets that asked to be ticked (Widget::startTicking()), such as a
+    // scroll viewer gliding; each leaves once its nextTick() is 0, or the tree
+    std::vector<Widget*> ticking_;
 
     // The widget whose context or dropdown menu opened last, which may still
     // be open, and those whose menus may have commands pending. removing()

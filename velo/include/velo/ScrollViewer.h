@@ -25,6 +25,14 @@ namespace velo {
 // top and bottom. Moving the focus with the keyboard scrolls the focused widget
 // into view. Bars: drag the thumb, or press the track to page towards the
 // pointer. Ctrl+wheel zooms instead, for a scroll viewer with onZoom.
+//
+// Smooth scrolling, off by default: with setSmoothScrolling(true), wheel
+// notches, scroll keys, presses on the track and the focus moving into view
+// glide to their place over a few frames (about 120 ms for a notch; see
+// setSmoothScrollTime()) rather than jump, unless the application's
+// animations are off (Application::setAnimations(), which follows the system
+// by default). Touchpads and dragging the thumb already move smoothly and
+// follow at once.
 class ScrollViewer : public Widget {
 public:
     enum class ScrollBar {
@@ -37,12 +45,23 @@ public:
     static constexpr int kBarSize = 12; // Thickness of a scroll bar, in logical pixels
     static constexpr int kStep    = 48; // Logical pixels scrolled per wheel notch or arrow key
 
+    // How long a wheel notch glides, in milliseconds (see setSmoothScrollTime())
+    static constexpr int kDefaultSmoothScrollTime = 120;
+    static constexpr int kMinSmoothScrollTime     = 20;
+    static constexpr int kMaxSmoothScrollTime     = 1000;
+
+    // How scrollTo(), scrollBy() and bringIntoView() move: at once, or gliding
+    // there (if smoothScrolling() and the application's animations are on;
+    // otherwise they jump)
+    enum class Scroll { Jump, Smooth };
+
     // Called whenever offset() changes: by the wheel, the bars, keys,
-    // scrollTo(), bringIntoView() and the like, and when a layout clamps the
-    // offset (the content shrank or the viewport grew) or rescales it for
-    // another scale. It can change widgets, such as a label's text: a change
-    // made during layout is reported once the layout is done (see
-    // Widget::notify()), and a callback raised then sees the new layout.
+    // scrollTo(), bringIntoView() and the like, at every frame of a glide,
+    // and when a layout clamps the offset (the content shrank or the viewport
+    // grew) or rescales it for another scale. It can change widgets, such as
+    // a label's text: a change made during layout is reported once the layout
+    // is done (see Widget::notify()), and a callback raised then sees the new
+    // layout.
     std::function<void()> onScrolled;
 
     // Ctrl+wheel over the scroll viewer: zoom by notches, positive to zoom in
@@ -85,8 +104,27 @@ public:
     void setHorizontalScrollBar(ScrollBar bar) { setField(horizontal_, bar); }
 
     // Scroll position: how far the content is scrolled right and down, in
-    // window pixels like all positions (it scales with the window's scale)
+    // window pixels like all positions (it scales with the window's scale).
+    // While it glides, where it is now.
     SDL_Point offset() const { return offset_; }
+
+    // Where it is gliding to; offset() while it isn't
+    SDL_Point targetOffset() const { return target_; }
+
+    // Whether the wheel, keys, track and focus glide: false by default, true
+    // with smoothscroll="true" in markup. Gliding also needs the
+    // application's animations on. Turning it off during a glide jumps to
+    // where it was going.
+    bool smoothScrolling() const { return smooth_; }
+    void setSmoothScrolling(bool on);
+
+    // How smooth: about how long a wheel notch takes to glide, in
+    // milliseconds, clamped to 20 to 1000 (smoothscrolltime in markup). Longer
+    // distances take somewhat longer, a page about 1.7 times as long. Every
+    // glide slows down as it arrives; a longer time feels softer, a shorter
+    // one snappier.
+    int smoothScrollTime() const { return smoothTime_; }
+    void setSmoothScrollTime(int ms);
 
     // The largest offset: how much of the content doesn't fit
     SDL_Point maxOffset() const;
@@ -97,15 +135,19 @@ public:
     const SDL_Rect& viewport() const { return viewport_; }
 
     // Scrolls to x, y, clamped to the content; scrollTo(0, INT_MAX) goes to the
-    // bottom. Before the first layout the clamping waits for it. Returns true if
-    // the offset changed.
-    bool scrollTo(int x, int y);
-    bool scrollBy(int dx, int dy) { return scrollTo(offset_.x + dx, offset_.y + dy); }
+    // bottom. Before the first layout the clamping waits for it, and nothing
+    // glides. Returns true if the offset changed, or for Smooth, where it is
+    // gliding to. A jump stops a glide.
+    bool scrollTo(int x, int y, Scroll how = Scroll::Jump);
+
+    // By dx, dy: a jump from offset(), a glide from targetOffset(), so wheel
+    // notches in quick succession add up
+    bool scrollBy(int dx, int dy, Scroll how = Scroll::Jump);
 
     // Scrolls as little as possible to show rect, in window coordinates; if it is
     // larger than the viewport, its top-left, unless it already fills the
-    // viewport (each axis on its own)
-    bool bringIntoView(const SDL_Rect& rect);
+    // viewport (each axis on its own). Smooth shows it where the glide ends.
+    bool bringIntoView(const SDL_Rect& rect, Scroll how = Scroll::Jump);
 
     // A scroll key (arrows, PgUp/PgDn, Home/End). Returns true if it scrolled.
     // The window calls it for the scroll viewers around the focus, innermost
@@ -113,13 +155,16 @@ public:
     // differently or to leave some keys alone.
     virtual bool scrollByKey(const SDL_KeyboardEvent& key);
 
-    // True if the content can move that way (dx right, dy down) from where it is
+    // True if the content can move that way (dx right, dy down) from where it
+    // is, or is gliding to
     bool canScroll(float dx, float dy) const;
 
     SDL_Rect childClip() const override { return viewport_; }
     bool handleEvent(const SDL_Event& e) override;
     void render(RenderContext& ctx) override;
     void layout(const SDL_Rect& rect) override;
+    Uint64 nextTick() const override; // The next frame while it glides
+    bool tick(Uint64 now) override;
 
 protected:
     SDL_Point measureContent(const LayoutContext& ctx, SDL_Point available) override;
@@ -128,6 +173,10 @@ private:
     enum class Part { None, Vertical, Horizontal }; // A scroll bar
 
     bool scrolls(ScrollBar bar) const { return bar != ScrollBar::Disabled; }
+    SDL_Point clamped(int x, int y) const; // To the content, once laid out
+    bool glides() const;                   // Whether Smooth glides now
+    bool glideTo(SDL_Point to);
+    void stopGliding();                    // Where it is now
     std::pair<bool, bool> barsFor(SDL_Point wants, SDL_Point area) const; // {vertical, horizontal} shown
     void arrangeContent();
     void scrolled(); // Calls onScrolled, now or after the layout
@@ -156,6 +205,15 @@ private:
     bool laidOut_       = false;
     float offsetScale_  = 1.0f;   // The scale offset_ is for
     SDL_FPoint wheelRest_ = {0, 0}; // Fractions of a pixel left from smooth (touchpad) scrolling
+
+    bool smooth_        = false;
+    int smoothTime_     = kDefaultSmoothScrollTime; // Milliseconds a notch glides
+    SDL_Point target_   = {0, 0};  // Where it glides to; offset_ while it doesn't
+    SDL_FPoint glide_   = {0, 0};  // Where the glide is, in fractions of a pixel
+    bool gliding_       = false;
+    bool firstFrame_    = false;   // The glide's first frame is still to come: it is due at once
+    Uint64 lastFrame_   = 0;       // When the glide started or last moved (SDL_GetTicks())
+    Uint32 frameTime_   = 16;      // Milliseconds between frames of the glide: the display's refresh
     std::optional<BarRange> barRange_; // What the vertical bar shows, if not the content's offset
 
     Part hot_            = Part::None; // The bar under the pointer
@@ -170,7 +228,8 @@ private:
 
 // Scrolls the scroll viewers around widget, innermost first, as little as
 // possible to show rect (window coordinates); each outer one shows the part
-// an inner one shows. Returns true if any of them scrolled.
-bool scrollIntoView(Widget& widget, SDL_Rect rect);
+// an inner one shows. Returns true if any of them scrolled, or for Smooth,
+// glides somewhere else.
+bool scrollIntoView(Widget& widget, SDL_Rect rect, ScrollViewer::Scroll how = ScrollViewer::Scroll::Jump);
 
 } // namespace velo

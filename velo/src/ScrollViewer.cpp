@@ -1,7 +1,9 @@
 #include "velo/ScrollViewer.h"
+#include "velo/Application.h"
 
 #include <algorithm>
 #include <climits>
+#include <cmath>
 #include <tuple>
 #include <utility>
 
@@ -17,6 +19,20 @@ constexpr int kThickThumb = 6;  // While the pointer is over the bar or dragging
 // Far outside any content, however far it is scrolled: where the content is
 // told the pointer is while it is outside the viewport
 constexpr float kFarAway = -1.0e9f;
+
+// A glide covers the same share of what is left in the same time:
+// 1 - e^(-t / tau), so a new notch on the way speeds it up smoothly. It ends
+// within half a pixel of its target: a notch (48 px) after tau * ln(96), so
+// tau is the smooth scroll time over ln(96). Longer glides take longer: a
+// page of 1000 px about 1.7 times a notch's time.
+constexpr float kNotchSettles = 4.564f; // ln(96)
+
+// Milliseconds between frames on the window's display, from its refresh rate
+Uint32 frameTime(SDL_Window* window) {
+    const SDL_DisplayMode* mode = window ? SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window)) : nullptr;
+    const float hz              = mode && mode->refresh_rate > 0.0f ? mode->refresh_rate : 60.0f;
+    return static_cast<Uint32>(std::clamp(1000.0f / hz, 4.0f, 33.0f));
+}
 
 // True if an enabled scroll viewer inside widget, under x, y through the
 // children on top (Widget::topChildAt()), can scroll by dx, dy
@@ -98,7 +114,12 @@ void ScrollViewer::layout(const SDL_Rect& rect) {
     const SDL_Point before = offset_;
     if (scale() != offsetScale_) {
         const float ratio = scale() / offsetScale_;
-        offset_      = {static_cast<int>(SDL_lroundf(offset_.x * ratio)), static_cast<int>(SDL_lroundf(offset_.y * ratio))};
+        auto rescale      = [ratio](SDL_Point p) {
+            return SDL_Point{static_cast<int>(SDL_lroundf(p.x * ratio)), static_cast<int>(SDL_lroundf(p.y * ratio))};
+        };
+        offset_      = rescale(offset_);
+        target_      = rescale(target_);
+        glide_       = {glide_.x * ratio, glide_.y * ratio};
         offsetScale_ = scale();
     }
     extent_   = {scrolls(horizontal_) ? std::max(wants.x, viewport_.w) : viewport_.w,
@@ -107,7 +128,10 @@ void ScrollViewer::layout(const SDL_Rect& rect) {
     // The content may have shrunk, or the viewport grown
     const SDL_Point most = maxOffset();
     offset_   = {std::clamp(offset_.x, 0, most.x), std::clamp(offset_.y, 0, most.y)};
+    target_   = {std::clamp(target_.x, 0, most.x), std::clamp(target_.y, 0, most.y)};
+    glide_    = {std::clamp(glide_.x, 0.0f, static_cast<float>(most.x)), std::clamp(glide_.y, 0.0f, static_cast<float>(most.y))};
     laidOut_  = true;
+    if (gliding_) startTicking(); // Gliding when it left a tree and came into this one
     arrangeContent();
     if (offset_.x != before.x || offset_.y != before.y) scrolled();
 }
@@ -138,27 +162,103 @@ SDL_Point ScrollViewer::maxOffset() const {
     return {std::max(extent_.x - viewport_.w, 0), std::max(extent_.y - viewport_.h, 0)};
 }
 
-bool ScrollViewer::scrollTo(int x, int y) {
+SDL_Point ScrollViewer::clamped(int x, int y) const {
     SDL_Point to = {scrolls(horizontal_) ? std::max(x, 0) : 0, scrolls(vertical_) ? std::max(y, 0) : 0};
     if (laidOut_) {
         const SDL_Point most = maxOffset();
         to                   = {std::min(to.x, most.x), std::min(to.y, most.y)};
     }
+    return to;
+}
+
+bool ScrollViewer::scrollTo(int x, int y, Scroll how) {
+    const SDL_Point to = clamped(x, y);
+    if (how == Scroll::Smooth && glides()) return glideTo(to);
+    stopGliding();
     if (to.x == offset_.x && to.y == offset_.y) return false;
-    offset_ = to;
+    offset_ = target_ = to;
+    glide_            = {static_cast<float>(to.x), static_cast<float>(to.y)};
     if (laidOut_) arrangeContent();
     invalidate(false); // Moves the content without measuring it
     scrolled();
     return true;
 }
 
-bool ScrollViewer::canScroll(float dx, float dy) const {
-    const SDL_Point most = maxOffset();
-    return (dx < 0 && offset_.x > 0) || (dx > 0 && offset_.x < most.x) || (dy < 0 && offset_.y > 0) ||
-           (dy > 0 && offset_.y < most.y);
+bool ScrollViewer::scrollBy(int dx, int dy, Scroll how) {
+    const SDL_Point from = how == Scroll::Smooth && glides() ? target_ : offset_;
+    return scrollTo(from.x + dx, from.y + dy, how);
 }
 
-bool ScrollViewer::bringIntoView(const SDL_Rect& rect) {
+void ScrollViewer::setSmoothScrollTime(int ms) {
+    smoothTime_ = std::clamp(ms, kMinSmoothScrollTime, kMaxSmoothScrollTime); // A glide on its way takes the new time
+}
+
+void ScrollViewer::setSmoothScrolling(bool on) {
+    smooth_ = on;
+    if (!on && gliding_) scrollTo(target_.x, target_.y);
+}
+
+bool ScrollViewer::glides() const {
+    if (!smooth_ || !laidOut_) return false;
+    Window* in = window();
+    return in && in->application().animations();
+}
+
+bool ScrollViewer::glideTo(SDL_Point to) {
+    if (to.x == target_.x && to.y == target_.y) return false;
+    target_ = to;
+    if (!gliding_) {
+        gliding_    = true;
+        firstFrame_ = true;
+        glide_      = {static_cast<float>(offset_.x), static_cast<float>(offset_.y)};
+        frameTime_  = frameTime(window()->sdlWindow());
+        lastFrame_  = SDL_GetTicks();
+    }
+    startTicking();
+    return true;
+}
+
+void ScrollViewer::stopGliding() {
+    gliding_ = false;
+    target_  = offset_;
+    glide_   = {static_cast<float>(offset_.x), static_cast<float>(offset_.y)};
+}
+
+Uint64 ScrollViewer::nextTick() const {
+    if (!gliding_) return 0;
+    // The first frame is due at once, so the repaint after the input shows it
+    return std::max<Uint64>(firstFrame_ ? lastFrame_ : lastFrame_ + frameTime_, 1);
+}
+
+bool ScrollViewer::tick(Uint64 now) {
+    if (!gliding_ || now < nextTick()) return false;
+    const Uint64 elapsed = firstFrame_ ? frameTime_ : now - lastFrame_; // The first as if a frame had passed
+    const float tau      = static_cast<float>(smoothTime_) / kNotchSettles;
+    const float keep     = std::exp(-static_cast<float>(elapsed) / tau);
+    firstFrame_          = false;
+    lastFrame_           = now;
+    glide_               = {target_.x + (glide_.x - target_.x) * keep, target_.y + (glide_.y - target_.y) * keep};
+    if (std::fabs(glide_.x - target_.x) < 0.5f && std::fabs(glide_.y - target_.y) < 0.5f) {
+        glide_   = {static_cast<float>(target_.x), static_cast<float>(target_.y)};
+        gliding_ = false; // There
+    }
+    const SDL_Point at = {static_cast<int>(SDL_lroundf(glide_.x)), static_cast<int>(SDL_lroundf(glide_.y))};
+    if (at.x == offset_.x && at.y == offset_.y) return false;
+    offset_ = at;
+    // On a page that isn't shown (a tab control's), the content keeps its empty
+    // bounds; the layout that shows it again arranges it
+    if (bounds.w > 0 && bounds.h > 0) arrangeContent();
+    scrolled(); // Last: onScrolled may remove this scroll viewer
+    return true;
+}
+
+bool ScrollViewer::canScroll(float dx, float dy) const {
+    const SDL_Point most = maxOffset();
+    return (dx < 0 && target_.x > 0) || (dx > 0 && target_.x < most.x) || (dy < 0 && target_.y > 0) ||
+           (dy > 0 && target_.y < most.y);
+}
+
+bool ScrollViewer::bringIntoView(const SDL_Rect& rect, Scroll how) {
     // Along one axis: the least movement that shows [start, start + size), its
     // start if it can't fit, unless it already fills the view
     auto axis = [](int offset, int start, int size, int viewStart, int viewSize) {
@@ -167,21 +267,24 @@ bool ScrollViewer::bringIntoView(const SDL_Rect& rect) {
         const int past = start + size - (viewStart + viewSize);
         return past > 0 ? offset + std::min(past, start - viewStart) : offset;
     };
-    return scrollTo(axis(offset_.x, rect.x, rect.w, viewport_.x, viewport_.w),
-                    axis(offset_.y, rect.y, rect.h, viewport_.y, viewport_.h));
+    // A glide goes on from where it is going: rect is where it will be then
+    const SDL_Point from = how == Scroll::Smooth && glides() ? target_ : offset_;
+    const int x = rect.x - (from.x - offset_.x), y = rect.y - (from.y - offset_.y);
+    const SDL_Point to = {axis(from.x, x, rect.w, viewport_.x, viewport_.w), axis(from.y, y, rect.h, viewport_.y, viewport_.h)};
+    if (to.x == from.x && to.y == from.y) return false; // Shown already (a glide on its way goes on)
+    return scrollTo(to.x, to.y, how);
 }
 
-bool scrollIntoView(Widget& widget, SDL_Rect rect) {
+bool scrollIntoView(Widget& widget, SDL_Rect rect, ScrollViewer::Scroll how) {
     bool scrolled = false;
     for (Widget* parent = widget.parent(); parent; parent = parent->parent()) {
         auto* viewer = dynamic_cast<ScrollViewer*>(parent);
         if (!viewer) continue;
         const SDL_Point before = viewer->offset();
-        if (viewer->bringIntoView(rect)) {
-            scrolled = true;
-            rect.x -= viewer->offset().x - before.x; // It moved with the content
-            rect.y -= viewer->offset().y - before.y;
-        }
+        if (viewer->bringIntoView(rect, how)) scrolled = true;
+        // It moves with the content, to where that is going
+        rect.x -= viewer->targetOffset().x - before.x;
+        rect.y -= viewer->targetOffset().y - before.y;
         SDL_Rect visible;
         if (SDL_GetRectIntersection(&rect, &viewer->viewport(), &visible)) rect = visible;
     }
@@ -198,14 +301,14 @@ bool ScrollViewer::scrollByKey(const SDL_KeyboardEvent& key) {
     if (!key.down || (key.mod & (SDL_KMOD_ALT | SDL_KMOD_GUI))) return false;
     const int step = px(kStep);
     switch (key.key) {
-    case SDLK_UP:       return scrollBy(0, -step);
-    case SDLK_DOWN:     return scrollBy(0, step);
-    case SDLK_LEFT:     return scrollBy(-step, 0);
-    case SDLK_RIGHT:    return scrollBy(step, 0);
-    case SDLK_PAGEUP:   return scrollBy(0, -page(true));
-    case SDLK_PAGEDOWN: return scrollBy(0, page(true));
-    case SDLK_HOME:     return scrollTo(offset_.x, 0);
-    case SDLK_END:      return scrollTo(offset_.x, INT_MAX);
+    case SDLK_UP:       return scrollBy(0, -step, Scroll::Smooth);
+    case SDLK_DOWN:     return scrollBy(0, step, Scroll::Smooth);
+    case SDLK_LEFT:     return scrollBy(-step, 0, Scroll::Smooth);
+    case SDLK_RIGHT:    return scrollBy(step, 0, Scroll::Smooth);
+    case SDLK_PAGEUP:   return scrollBy(0, -page(true), Scroll::Smooth);
+    case SDLK_PAGEDOWN: return scrollBy(0, page(true), Scroll::Smooth);
+    case SDLK_HOME:     return scrollTo(target_.x, 0, Scroll::Smooth);
+    case SDLK_END:      return scrollTo(target_.x, INT_MAX, Scroll::Smooth);
     default:            return false;
     }
 }
@@ -285,7 +388,15 @@ bool ScrollViewer::wheel(const SDL_Event& event) {
     // The innermost scroll viewer that can still move that way takes the wheel
     if (contains(viewport_, x, y) && innerScrolls(*this, x, y, dx, dy)) return Widget::handleEvent(event);
 
-    // Touchpads scroll by fractions of a notch: keep what is less than a pixel
+    // A wheel's whole notches glide, adding up while it turns; the window
+    // hovers what comes under the pointer as the content moves
+    if (dx == std::trunc(dx) && dy == std::trunc(dy) && glides()) {
+        wheelRest_ = {0, 0};
+        return scrollBy(static_cast<int>(dx) * px(kStep), static_cast<int>(dy) * px(kStep), Scroll::Smooth);
+    }
+
+    // Touchpads (and free-spinning wheels) scroll smoothly already, by
+    // fractions of a notch: follow at once, keeping what is less than a pixel
     wheelRest_.x += dx * px(kStep);
     wheelRest_.y += dy * px(kStep);
     const int byX = static_cast<int>(wheelRest_.x), byY = static_cast<int>(wheelRest_.y);
@@ -362,7 +473,7 @@ bool ScrollViewer::pressBar(Part part, int x, int y) {
             return false; // The thumb moves when the app sets the new position
         }
         const int by = along < start ? -page(vertical) : page(vertical);
-        return vertical ? scrollBy(0, by) : scrollBy(by, 0);
+        return vertical ? scrollBy(0, by, Scroll::Smooth) : scrollBy(by, 0, Scroll::Smooth);
     }
     dragging_ = part;
     startDrag(along);
@@ -371,9 +482,10 @@ bool ScrollViewer::pressBar(Part part, int x, int y) {
 
 void ScrollViewer::startDrag(int along) {
     const bool vertical = dragging_ == Part::Vertical;
+    dragsRange_         = vertical && barRange_;
+    if (!dragsRange_) stopGliding(); // The content follows the thumb from where it is
     dragStart_          = along;
     dragOffset_         = vertical ? offset_.y : offset_.x;
-    dragsRange_         = vertical && barRange_;
     dragPosition_ = barMovedTo_ = dragsRange_ ? barRange_->position : 0.0;
 }
 

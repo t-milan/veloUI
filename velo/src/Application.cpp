@@ -1,6 +1,7 @@
 #include "velo/Application.h"
 #include "velo/SingleInstance.h"
 
+#include "PlatformChrome.h"
 #include "TabDrag.h"
 
 #include <algorithm>
@@ -370,6 +371,10 @@ bool Application::processEvents() {
 
     destroyClosedWindows();
     return !quitting_;
+}
+
+bool Application::animations() const {
+    return animations_ ? *animations_ : detail::systemAnimates();
 }
 
 void Application::quit() {

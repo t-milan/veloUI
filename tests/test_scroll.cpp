@@ -12,7 +12,9 @@
 #include <check.h>
 #include <sdl_events.h>
 
+#include <algorithm>
 #include <climits>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -881,6 +883,284 @@ TEST_CASE(ctrl_wheel_goes_to_the_innermost_viewer_that_zooms) {
     CHECK_EQ(innerZooms, 1);
     CHECK_EQ(outerZooms, 2);
     CHECK_EQ(outer.offset().y, 0);
+}
+
+// --- Smooth scrolling ---
+
+namespace {
+
+// Runs the glide's frames one after another, as fast as they come due;
+// returns how many it took (at most 100)
+int settle(ScrollViewer& sv) {
+    int frames = 0;
+    for (; sv.nextTick() && frames < 100; ++frames) sv.tick(sv.nextTick());
+    return frames;
+}
+
+// Runs the event loop in real time until the glide ends, or a second passes:
+// the window must tick the scroll viewer itself
+void runUntilStill(velo::Application& app, const ScrollViewer& sv) {
+    const Uint64 until = SDL_GetTicks() + 1000;
+    do {
+        SDL_Delay(2);
+        app.processEvents();
+    } while (sv.nextTick() && SDL_GetTicks() < until);
+}
+
+} // namespace
+
+TEST_CASE(scroll_wheel_notches_glide_and_add_up) {
+    AppFixture f;
+    f.app.setAnimations(true);
+    Window& window = f.app.createWindow(kWindow);
+    ScrollViewer& sv = viewer(window);
+    CHECK(!sv.smoothScrolling()); // Off unless asked for: the wheel jumps
+    wheel(window, 150, 100, -1.0f);
+    f.app.processEvents();
+    CHECK_EQ(sv.offset().y, 48);
+    sv.scrollTo(0, 0);
+    sv.setSmoothScrolling(true);
+
+    wheel(window, 150, 100, -1.0f);
+    f.app.processEvents();
+    CHECK_EQ(sv.targetOffset().y, 48);
+    CHECK(sv.offset().y > 0); // The first frame shows at once
+    CHECK(sv.offset().y < 48);
+    CHECK(sv.nextTick() != 0);
+
+    wheel(window, 150, 100, -1.0f); // A notch on the way goes on from where it is going
+    f.app.processEvents();
+    CHECK_EQ(sv.targetOffset().y, 96);
+    const int frames = settle(sv);
+    CHECK(frames <= 12); // ~120 ms at 60 Hz
+    CHECK_EQ(sv.offset().y, 96);
+    CHECK_EQ(sv.nextTick(), Uint64{0});
+
+    wheel(window, 150, 100, 1.0f);
+    f.app.processEvents();
+    runUntilStill(f.app, sv);
+    CHECK_EQ(sv.offset().y, 48);
+    CHECK_EQ(sv.nextTick(), Uint64{0});
+}
+
+TEST_CASE(scroll_smooth_scroll_time_sets_how_long_a_glide_takes) {
+    AppFixture f;
+    f.app.setAnimations(true);
+    Window& window = f.app.createWindow(kWindow);
+    ScrollViewer& sv = viewer(window);
+    sv.setSmoothScrolling(true);
+    auto framesFor = [&](int ms) {
+        sv.scrollTo(0, 0);
+        sv.setSmoothScrollTime(ms);
+        wheel(window, 150, 100, -1.0f);
+        f.app.processEvents(); // The first frame
+        const int frames = 1 + settle(sv);
+        CHECK_EQ(sv.offset().y, 48);
+        return frames;
+    };
+    // At 60 Hz, 16 ms a frame
+    const int snappy = framesFor(50), normal = framesFor(120), soft = framesFor(400);
+    CHECK(snappy <= 4);
+    CHECK(normal >= 6 && normal <= 9);
+    CHECK(soft >= 22 && soft <= 27);
+}
+
+TEST_CASE(scroll_glide_reports_each_frame) {
+    AppFixture f;
+    f.app.setAnimations(true);
+    Window& window = f.app.createWindow(kWindow);
+    ScrollViewer& sv = viewer(window);
+    sv.setSmoothScrolling(true);
+    std::vector<int> seen;
+    sv.onScrolled = [&] { seen.push_back(sv.offset().y); };
+
+    wheel(window, 150, 100, -1.0f);
+    f.app.processEvents();
+    settle(sv);
+    CHECK(seen.size() > 2);
+    CHECK(std::is_sorted(seen.begin(), seen.end()));
+    if (!seen.empty()) CHECK_EQ(seen.back(), 48);
+}
+
+TEST_CASE(scroll_keys_track_and_focus_glide) {
+    AppFixture f;
+    f.app.setAnimations(true);
+    Window& window = f.app.createWindow(kWindow);
+    ScrollViewer& sv = viewer(window);
+    sv.setSmoothScrolling(true);
+
+    tap(window, SDLK_PAGEDOWN); // Nothing focused: the first scroll viewer
+    f.app.processEvents();
+    CHECK_EQ(sv.targetOffset().y, 112);
+    CHECK(sv.offset().y < 112);
+    tap(window, SDLK_END); // From where it is going
+    f.app.processEvents();
+    CHECK_EQ(sv.targetOffset().y, 340);
+    settle(sv);
+    CHECK_EQ(sv.offset().y, 340);
+
+    tap(window, SDLK_HOME);
+    f.app.processEvents();
+    settle(sv);
+    CHECK_EQ(sv.offset().y, 0);
+
+    click(window, 294, 190); // The track below the thumb: a page down
+    f.app.processEvents();
+    CHECK_EQ(sv.targetOffset().y, 112);
+    settle(sv);
+    CHECK_EQ(sv.offset().y, 112);
+    sv.scrollTo(0, 0);
+
+    for (int i = 0; i < 5; ++i) tap(window, SDLK_TAB);
+    f.app.processEvents();
+    Widget* b4 = window.getById<Widget>("b4");
+    CHECK(window.focusedWidget() == b4);
+    CHECK_EQ(sv.targetOffset().y, 94); // As without gliding
+    settle(sv);
+    CHECK_EQ(b4->bounds.y + b4->bounds.h, 196);
+}
+
+TEST_CASE(scroll_glide_stops_for_a_jump) {
+    AppFixture f;
+    f.app.setAnimations(true);
+    Window& window = f.app.createWindow(kWindow);
+    ScrollViewer& sv = viewer(window);
+    sv.setSmoothScrolling(true);
+
+    tap(window, SDLK_END);
+    f.app.processEvents();
+    CHECK(sv.nextTick() != 0);
+    CHECK(sv.scrollTo(0, 10));
+    CHECK_EQ(sv.offset().y, 10);
+    CHECK_EQ(sv.targetOffset().y, 10);
+    CHECK_EQ(sv.nextTick(), Uint64{0});
+
+    // Smooth from code glides; scrollBy from where it is going
+    CHECK(sv.scrollTo(0, 100, ScrollViewer::Scroll::Smooth));
+    CHECK(sv.scrollBy(0, 50, ScrollViewer::Scroll::Smooth));
+    CHECK_EQ(sv.targetOffset().y, 150);
+    CHECK(!sv.scrollBy(0, 0, ScrollViewer::Scroll::Smooth));
+
+    // Turning smooth scrolling off jumps to where it was going
+    sv.setSmoothScrolling(false);
+    CHECK_EQ(sv.offset().y, 150);
+    CHECK_EQ(sv.nextTick(), Uint64{0});
+}
+
+TEST_CASE(scroll_touchpads_and_smooth_scrolling_off_jump) {
+    AppFixture f;
+    f.app.setAnimations(true);
+    Window& window = f.app.createWindow(kWindow);
+    ScrollViewer& sv = viewer(window);
+    sv.setSmoothScrolling(true);
+
+    wheel(window, 150, 100, -0.25f); // A touchpad's fractions of a notch
+    wheel(window, 150, 100, -0.25f);
+    f.app.processEvents();
+    CHECK_EQ(sv.offset().y, 24);
+    CHECK_EQ(sv.nextTick(), Uint64{0});
+
+    sv.setSmoothScrolling(false);
+    wheel(window, 150, 100, -1.0f);
+    f.app.processEvents();
+    CHECK_EQ(sv.offset().y, 72);
+    CHECK_EQ(sv.nextTick(), Uint64{0});
+
+    auto doc = load(R"(
+        <Window><StackPanel>
+            <ScrollViewer id="plain" />
+            <ScrollViewer id="smooth" smoothscroll="true" smoothscrolltime="250" />
+        </StackPanel></Window>)");
+    ScrollViewer* plain = doc.getById<ScrollViewer>("plain");
+    CHECK(!plain->smoothScrolling()); // Off unless asked for
+    CHECK_EQ(plain->smoothScrollTime(), ScrollViewer::kDefaultSmoothScrollTime);
+    CHECK(doc.getById<ScrollViewer>("smooth")->smoothScrolling());
+    CHECK_EQ(doc.getById<ScrollViewer>("smooth")->smoothScrollTime(), 250);
+    bool rejected = false; // Out of range in markup is an error; from code it is clamped
+    try {
+        load(R"(<Window><ScrollViewer smoothscrolltime="5" /></Window>)");
+    } catch (const velo::MarkupError&) {
+        rejected = true;
+    }
+    CHECK(rejected);
+    plain->setSmoothScrollTime(5);
+    CHECK_EQ(plain->smoothScrollTime(), ScrollViewer::kMinSmoothScrollTime);
+    plain->setSmoothScrollTime(5000);
+    CHECK_EQ(plain->smoothScrollTime(), ScrollViewer::kMaxSmoothScrollTime);
+    f.app.setAnimations(false); // Overrides the system's setting
+    CHECK(!f.app.animations());
+    f.app.setAnimations(true);
+    CHECK(f.app.animations());
+}
+
+TEST_CASE(scroll_glide_hands_the_wheel_on_from_where_it_is_going) {
+    AppFixture f;
+    f.app.setAnimations(true);
+    Window& window = f.app.createWindow(R"(
+        <Window title="Nested" width="300" height="200" chrome="system">
+            <ScrollViewer id="outer">
+                <StackPanel padding="0" spacing="0">
+                    <ScrollViewer id="inner" height="100">
+                        <Button text="Inner" width="auto" height="150" />
+                    </ScrollViewer>
+                    <Button text="Outer" width="auto" height="400" />
+                </StackPanel>
+            </ScrollViewer>
+        </Window>)");
+    ScrollViewer& outer = viewer(window, "outer");
+    ScrollViewer& inner = viewer(window, "inner");
+    outer.setSmoothScrolling(true);
+    inner.setSmoothScrolling(true);
+
+    wheel(window, 100, 50, -1.0f);
+    wheel(window, 100, 50, -1.0f); // Up to the inner one's end
+    f.app.processEvents();
+    CHECK_EQ(inner.targetOffset().y, 50);
+    CHECK(inner.offset().y < 50); // Still on its way, but going no further
+    wheel(window, 100, 50, -1.0f);
+    f.app.processEvents();
+    CHECK_EQ(inner.targetOffset().y, 50);
+    CHECK_EQ(outer.targetOffset().y, 48);
+}
+
+TEST_CASE(scroll_glide_survives_leaving_the_tree) {
+    AppFixture f;
+    f.app.setAnimations(true);
+    Window& window = f.app.createWindow(kWindow);
+    ScrollViewer* sv = &viewer(window);
+    sv->setSmoothScrolling(true);
+    Widget* grid     = sv->parent();
+
+    // Out of the tree mid-glide, and back: it goes on
+    tap(window, SDLK_END);
+    f.app.processEvents();
+    std::unique_ptr<Widget> removed = grid->removeChild(*sv);
+    f.app.processEvents();
+    grid->addChild(std::move(removed));
+    f.app.processEvents();
+    runUntilStill(f.app, *sv);
+    CHECK_EQ(sv->offset().y, 340);
+    CHECK_EQ(sv->nextTick(), Uint64{0});
+
+    // onScrolled removes it mid-glide: the window lets go of it
+    tap(window, SDLK_HOME);
+    sv->onScrolled = [&] {
+        if (!removed) removed = grid->removeChild(*sv);
+    };
+    f.app.processEvents();
+    CHECK(removed != nullptr);
+    f.app.processEvents();
+    removed.reset(); // Destroyed while it was gliding
+    f.app.processEvents();
+
+    // Destroyed with its window mid-glide
+    Window& other = f.app.createWindow(kWindow);
+    viewer(other).setSmoothScrolling(true);
+    tap(other, SDLK_END);
+    f.app.processEvents();
+    CHECK(viewer(other).nextTick() != 0);
+    other.close();
+    f.app.processEvents();
 }
 
 TEST_CASE(clip_scopes_nest_and_restore) {

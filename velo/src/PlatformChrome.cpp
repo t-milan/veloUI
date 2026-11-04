@@ -102,6 +102,12 @@ bool isForegroundWindow(SDL_Window* window) {
     return !hwnd || GetForegroundWindow() == hwnd;
 }
 
+bool systemAnimates() {
+    BOOL animates = TRUE;
+    if (!SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animates, 0)) return true;
+    return animates != FALSE;
+}
+
 namespace {
 
 // An icon made from the pixels of surface, in any format; null if that fails
@@ -235,6 +241,7 @@ SDL_Surface* loadIconResource(int id, int size) {
 #else
 
 bool isForegroundWindow(SDL_Window*) { return true; }
+bool systemAnimates() { return true; }
 void installBorderlessMaximizeFix(SDL_Window*) {}
 void styleBorderlessWindow(SDL_Window*, bool) {}
 void setDarkFrame(SDL_Window*, bool) {}

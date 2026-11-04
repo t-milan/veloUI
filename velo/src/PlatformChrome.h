@@ -38,6 +38,10 @@ void styleDropdownPopup(SDL_Window* popup);
 // windows without a Windows handle (SDL's dummy video driver).
 bool isForegroundWindow(SDL_Window* window);
 
+// Whether the system wants animations: Windows' "Animation effects" setting
+// (Settings > Accessibility > Visual effects). True elsewhere.
+bool systemAnimates();
+
 // Sets the window's icons: on Windows small (the system title bar's, and
 // wherever Windows shows a small icon) and big (Alt+Tab, the taskbar), each
 // at the size Windows shows it at. Elsewhere, and for windows without a
