@@ -35,7 +35,7 @@ Scroll bars are 12 px wide and take room from the viewport. Like Windows
 pointer is over the bar. Drag the thumb, or press the track to move a page
 towards the pointer.
 
-- **Wheel**: 48 px per notch, gliding there if turned on (see
+- **Wheel**: 48 px per notch (see [Step](#step)), gliding there if turned on (see
   [Smooth scrolling](#smooth-scrolling)), and smooth scrolling from touchpads.
   Shift+wheel scrolls sideways. The wheel scrolls the innermost scroll viewer
   under the pointer that can still move that way, so a list inside a
@@ -46,8 +46,8 @@ towards the pointer.
 - **Ctrl+wheel** zooms a scroll viewer that has `onZoom` instead of
   scrolling it (see below); the innermost one under the pointer with
   `onZoom` gets it. Without one, Ctrl+wheel scrolls like the wheel.
-- **Keys**: Up/Down and Left/Right scroll 48 px, PgUp/PgDn a page (less 48
-  px, so a little stays in view), Home/End to the top and bottom. They go to
+- **Keys**: Up/Down and Left/Right scroll a step (48 px), PgUp/PgDn a page
+  (less a step, so a little stays in view), Home/End to the top and bottom. They go to
   the scroll viewers around the focused widget, innermost first, once the
   widget, menu shortcuts, Tab and the default and cancel buttons have passed
   on them, and before `Window::onKeyDown`. A focused text box keeps
@@ -114,6 +114,26 @@ that clips its own drawing must use `velo::ClipScope`, which narrows the clip
 already set, rather than `SDL_SetRenderClipRect`, which would replace it.
 A custom container that clips its children overrides `childClip()`, so
 clicks outside it don't reach them.
+
+## Step
+
+A wheel notch or an arrow key scrolls 48 logical pixels, about two lines of
+text. `scrollstep` sets it for a scroll viewer, from 1 to 1000; content with
+taller rows, such as a gallery of thumbnails, may want a larger one:
+
+```xml
+<ScrollViewer scrollstep="120">
+```
+
+```cpp
+viewer->setScrollStep(120);
+int step = viewer->scrollStep();
+```
+
+Touchpads count in fractions of a notch, so they speed up by the same
+factor. PgUp/PgDn keep a step of what was in view: they scroll a page less
+the step, but at least half a page. The step scales with the window, like
+other sizes; a change applies from the next notch or key.
 
 ## Smooth scrolling
 

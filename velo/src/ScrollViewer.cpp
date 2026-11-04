@@ -193,6 +193,10 @@ void ScrollViewer::setSmoothScrollTime(int ms) {
     smoothTime_ = std::clamp(ms, kMinSmoothScrollTime, kMaxSmoothScrollTime); // A glide on its way takes the new time
 }
 
+void ScrollViewer::setScrollStep(int step) {
+    step_ = std::clamp(step, kMinStep, kMaxStep); // Only later notches and keys go by it
+}
+
 void ScrollViewer::setSmoothScrolling(bool on) {
     smooth_ = on;
     if (!on && gliding_) scrollTo(target_.x, target_.y);
@@ -294,12 +298,12 @@ bool scrollIntoView(Widget& widget, SDL_Rect rect, ScrollViewer::Scroll how) {
 int ScrollViewer::page(bool vertical) const {
     // A page less a step, so a little of what was in view stays in view
     const int view = vertical ? viewport_.h : viewport_.w;
-    return std::max(view - px(kStep), view / 2);
+    return std::max(view - px(step_), view / 2);
 }
 
 bool ScrollViewer::scrollByKey(const SDL_KeyboardEvent& key) {
     if (!key.down || (key.mod & (SDL_KMOD_ALT | SDL_KMOD_GUI))) return false;
-    const int step = px(kStep);
+    const int step = px(step_);
     switch (key.key) {
     case SDLK_UP:       return scrollBy(0, -step, Scroll::Smooth);
     case SDLK_DOWN:     return scrollBy(0, step, Scroll::Smooth);
@@ -392,13 +396,13 @@ bool ScrollViewer::wheel(const SDL_Event& event) {
     // hovers what comes under the pointer as the content moves
     if (dx == std::trunc(dx) && dy == std::trunc(dy) && glides()) {
         wheelRest_ = {0, 0};
-        return scrollBy(static_cast<int>(dx) * px(kStep), static_cast<int>(dy) * px(kStep), Scroll::Smooth);
+        return scrollBy(static_cast<int>(dx) * px(step_), static_cast<int>(dy) * px(step_), Scroll::Smooth);
     }
 
     // Touchpads (and free-spinning wheels) scroll smoothly already, by
     // fractions of a notch: follow at once, keeping what is less than a pixel
-    wheelRest_.x += dx * px(kStep);
-    wheelRest_.y += dy * px(kStep);
+    wheelRest_.x += dx * px(step_);
+    wheelRest_.y += dy * px(step_);
     const int byX = static_cast<int>(wheelRest_.x), byY = static_cast<int>(wheelRest_.y);
     wheelRest_.x -= static_cast<float>(byX);
     wheelRest_.y -= static_cast<float>(byY);

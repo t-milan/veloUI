@@ -965,6 +965,47 @@ TEST_CASE(scroll_smooth_scroll_time_sets_how_long_a_glide_takes) {
     CHECK(soft >= 22 && soft <= 27);
 }
 
+TEST_CASE(scroll_step_sets_how_far_notches_and_keys_go) {
+    AppFixture f;
+    Window& window = f.app.createWindow(kWindow);
+    ScrollViewer& sv = viewer(window);
+    CHECK_EQ(sv.scrollStep(), ScrollViewer::kDefaultStep);
+    sv.setScrollStep(20);
+
+    wheel(window, 150, 100, -1.0f);
+    f.app.processEvents();
+    CHECK_EQ(sv.offset().y, 20);
+    tap(window, SDLK_DOWN);
+    f.app.processEvents();
+    CHECK_EQ(sv.offset().y, 40);
+    wheel(window, 150, 100, -0.25f); // A touchpad's fraction of a notch speeds up with it
+    f.app.processEvents();
+    CHECK_EQ(sv.offset().y, 45);
+    tap(window, SDLK_PAGEDOWN); // A page less a step
+    f.app.processEvents();
+    CHECK_EQ(sv.offset().y, 185);
+
+    sv.setScrollStep(120); // A page less a step, but at least half a page
+    tap(window, SDLK_PAGEUP);
+    f.app.processEvents();
+    CHECK_EQ(sv.offset().y, 105);
+
+    auto doc = load(R"(<Window><ScrollViewer id="sv" scrollstep="120" /></Window>)");
+    ScrollViewer* fromMarkup = doc.getById<ScrollViewer>("sv");
+    CHECK_EQ(fromMarkup->scrollStep(), 120);
+    bool rejected = false; // Out of range in markup is an error; from code it is clamped
+    try {
+        load(R"(<Window><ScrollViewer scrollstep="0" /></Window>)");
+    } catch (const velo::MarkupError&) {
+        rejected = true;
+    }
+    CHECK(rejected);
+    fromMarkup->setScrollStep(0);
+    CHECK_EQ(fromMarkup->scrollStep(), ScrollViewer::kMinStep);
+    fromMarkup->setScrollStep(5000);
+    CHECK_EQ(fromMarkup->scrollStep(), ScrollViewer::kMaxStep);
+}
+
 TEST_CASE(scroll_glide_reports_each_frame) {
     AppFixture f;
     f.app.setAnimations(true);

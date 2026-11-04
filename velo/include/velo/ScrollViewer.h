@@ -43,7 +43,11 @@ public:
     };
 
     static constexpr int kBarSize = 12; // Thickness of a scroll bar, in logical pixels
-    static constexpr int kStep    = 48; // Logical pixels scrolled per wheel notch or arrow key
+
+    // Logical pixels scrolled per wheel notch or arrow key (see setScrollStep())
+    static constexpr int kDefaultStep = 48;
+    static constexpr int kMinStep     = 1;
+    static constexpr int kMaxStep     = 1000;
 
     // How long a wheel notch glides, in milliseconds (see setSmoothScrollTime())
     static constexpr int kDefaultSmoothScrollTime = 120;
@@ -126,6 +130,13 @@ public:
     int smoothScrollTime() const { return smoothTime_; }
     void setSmoothScrollTime(int ms);
 
+    // How far a wheel notch or arrow key scrolls, in logical pixels, clamped
+    // to 1 to 1000 (scrollstep in markup); 48 by default. Touchpads scroll by
+    // fractions of a notch, so they speed up by the same factor; PgUp/PgDn
+    // keep a step of what was in view.
+    int scrollStep() const { return step_; }
+    void setScrollStep(int px);
+
     // The largest offset: how much of the content doesn't fit
     SDL_Point maxOffset() const;
 
@@ -205,6 +216,7 @@ private:
     bool laidOut_       = false;
     float offsetScale_  = 1.0f;   // The scale offset_ is for
     SDL_FPoint wheelRest_ = {0, 0}; // Fractions of a pixel left from smooth (touchpad) scrolling
+    int step_           = kDefaultStep; // Logical pixels per notch or arrow key
 
     bool smooth_        = false;
     int smoothTime_     = kDefaultSmoothScrollTime; // Milliseconds a notch glides
