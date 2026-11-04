@@ -1115,3 +1115,208 @@ TEST_CASE(menu_submenu_in_a_context_menu) {
     keyDown(SDLK_ESCAPE);
     CHECK(!menu.isOpen());
 }
+
+// --- Changing items: insertItem(), removeItem(), clearItems() ---
+
+TEST_CASE(menu_items_insert_remove_and_clear) {
+    MenuItem menu("_File");
+    MenuItem* b = menu.addItem(std::make_unique<MenuItem>("_B"));
+    MenuItem* a = menu.insertItem(0, std::make_unique<MenuItem>("_A"));
+    MenuItem* d = menu.insertItem(99, std::make_unique<MenuItem>("_D")); // Clamped: at the end
+    MenuItem* c = menu.insertItem(2, std::make_unique<MenuItem>("_C"));
+    CHECK_EQ(menu.items().size(), size_t(4));
+    CHECK(menu.items()[0].get() == a && menu.items()[1].get() == b);
+    CHECK(menu.items()[2].get() == c && menu.items()[3].get() == d);
+    CHECK(c->parent() == &menu);
+
+    CHECK(menu.removeItem(4) == nullptr); // Out of range does nothing
+    CHECK_EQ(menu.items().size(), size_t(4));
+    std::unique_ptr<MenuItem> removed = menu.removeItem(1);
+    CHECK(removed.get() == b);
+    CHECK(b->parent() == nullptr);
+    CHECK(menu.items()[1].get() == c);
+
+    // It can go into another menu
+    MenuItem other("_Edit");
+    other.addItem(std::move(removed));
+    CHECK(b->parent() == &other);
+
+    CHECK(menu.hasSubmenu());
+    menu.clearItems();
+    CHECK(menu.items().empty());
+    CHECK(!menu.hasSubmenu());
+}
+
+TEST_CASE(menu_items_change_while_open_keeps_the_highlight_on_its_item) {
+    SubmenuFixture f;
+    MenuItem& view = *f.bar.menus()[0];
+    f.altPress('v');
+    f.key(SDLK_END);
+    CHECK_EQ(f.bar.highlightedItem(), kStatus);
+
+    view.insertItem(0, std::make_unique<MenuItem>("_New Window"));
+    CHECK(f.bar.isOpen());
+    CHECK_EQ(f.bar.highlightedItem(), kStatus + 1);
+    view.addItem(std::make_unique<MenuItem>("_Full Screen")); // After it: nothing moves
+    CHECK_EQ(f.bar.highlightedItem(), kStatus + 1);
+    std::unique_ptr<MenuItem> first = view.removeItem(0);
+    CHECK_EQ(f.bar.highlightedItem(), kStatus);
+
+    // Measured again with the next layout, as when it opens
+    velo::LayoutContext ctx;
+    ctx.measureText = [](const std::string& text) { return SDL_Point{static_cast<int>(text.size()) * 8, 20}; };
+    const int height = f.bar.levelRect(0)->h;
+    velo::layoutTree(f.bar, {0, 32, 440, MenuBar::kHeight}, ctx);
+    CHECK_EQ(f.bar.levelRect(0)->h, height + 28); // One item more than it had at first
+
+    // Removing the highlighted item clears the highlight; Down highlights the next
+    std::unique_ptr<MenuItem> status = view.removeItem(kStatus);
+    CHECK(f.bar.isOpen());
+    CHECK_EQ(f.bar.highlightedItem(), -1);
+    f.key(SDLK_DOWN);
+    CHECK_EQ(f.bar.highlightedItem(), kZoom);
+}
+
+TEST_CASE(menu_items_removing_the_item_of_an_open_submenu_closes_it) {
+    SubmenuFixture f;
+    MenuItem& view = *f.bar.menus()[0];
+    f.altPress('v');
+    f.key(SDLK_DOWN);
+    f.key(SDLK_RIGHT);
+    f.key(SDLK_UP);
+    f.key(SDLK_RIGHT); // View > Theme > More
+    CHECK_EQ(f.bar.openLevels(), 3);
+
+    // Removing an item before Theme's submenu keeps it open, on its item
+    std::unique_ptr<MenuItem> zoom = view.removeItem(kZoom);
+    CHECK_EQ(f.bar.openLevels(), 3);
+    CHECK_EQ(f.bar.highlightedItem(0), kTheme - 1);
+    f.key(SDLK_LEFT);
+    f.key(SDLK_LEFT);
+    CHECK_EQ(f.bar.openLevels(), 1);
+    CHECK_EQ(f.bar.highlightedItem(0), kTheme - 1);
+
+    // Removing Theme closes its submenu and the one in it
+    f.key(SDLK_RIGHT);
+    f.key(SDLK_UP);
+    f.key(SDLK_RIGHT);
+    CHECK_EQ(f.bar.openLevels(), 3);
+    std::unique_ptr<MenuItem> theme = view.removeItem(kTheme - 1);
+    CHECK(f.bar.isOpen());
+    CHECK_EQ(f.bar.openLevels(), 1);
+    CHECK_EQ(f.bar.highlightedItem(0), -1);
+    f.key(SDLK_DOWN); // Keys act on the dropdown again
+    CHECK_EQ(f.bar.highlightedItem(0), 0);
+}
+
+TEST_CASE(menu_items_a_removed_item_s_hover_delay_is_off) {
+    SubmenuFixture f;
+    MenuItem& view = *f.bar.menus()[0];
+    f.openView();
+    f.hover("theme");
+    CHECK(f.bar.nextTick() > 0);
+    view.insertItem(0, std::make_unique<MenuItem>("_New Window")); // The delay follows Theme
+    CHECK(f.bar.nextTick() > 0);
+    velo::LayoutContext ctx;
+    ctx.measureText = [](const std::string& text) { return SDL_Point{static_cast<int>(text.size()) * 8, 20}; };
+    velo::layoutTree(f.bar, {0, 32, 440, MenuBar::kHeight}, ctx);
+    CHECK(f.bar.tick(kLater));
+    CHECK_EQ(f.bar.openLevels(), 2);
+    CHECK_EQ(f.bar.highlightedItem(0), kTheme + 1);
+
+    f.hover("status"); // Theme's submenu is due to close, Status Bar highlighted
+    CHECK(f.bar.nextTick() > 0);
+    std::unique_ptr<MenuItem> status = view.removeItem(kStatus + 1);
+    CHECK_EQ(f.bar.nextTick(), Uint64{0});
+    CHECK_EQ(f.bar.openLevels(), 2);
+}
+
+TEST_CASE(menu_items_emptying_an_open_submenu_makes_its_item_a_command) {
+    SubmenuFixture f;
+    MenuItem& theme = *f.item("theme");
+    int clicks      = 0;
+    theme.onClick   = [&]() { ++clicks; };
+    f.altPress('v');
+    f.key('t');
+    CHECK_EQ(f.bar.openLevels(), 2);
+    theme.clearItems();
+    CHECK(!theme.hasSubmenu());
+    CHECK_EQ(f.bar.openLevels(), 1);
+    CHECK_EQ(f.bar.highlightedItem(), kTheme);
+    f.key(SDLK_RETURN);
+    CHECK(!f.bar.isOpen());
+    CHECK(f.bar.runPendingCommands());
+    CHECK_EQ(clicks, 1);
+
+    // Items again make it a submenu again
+    theme.addItem(std::make_unique<MenuItem>("_Light"));
+    CHECK(theme.hasSubmenu());
+}
+
+TEST_CASE(menu_items_emptying_the_open_menu_closes_it) {
+    SubmenuFixture f;
+    f.openView();
+    f.press("theme");
+    f.bar.menus()[0]->clearItems();
+    CHECK(!f.bar.isOpen());
+    CHECK_EQ(f.bar.openLevels(), 0);
+    CHECK_EQ(f.bar.nextTick(), Uint64{0});
+    f.openView(); // A menu without items doesn't open
+    CHECK(!f.bar.isOpen());
+}
+
+TEST_CASE(menu_items_removed_items_lose_their_shortcuts_and_queued_commands) {
+    SubmenuFixture f;
+    MenuItem& theme = *f.item("theme");
+    MenuItem& view  = *f.bar.menus()[0];
+    SDL_Event ctrlL = key(SDL_EVENT_KEY_DOWN, 'l', SDL_KMOD_LCTRL);
+    CHECK(f.bar.findShortcut(ctrlL.key) == f.item("light"));
+    std::unique_ptr<MenuItem> light = theme.removeItem(kLight);
+    CHECK(f.bar.findShortcut(ctrlL.key) == nullptr);
+
+    // A chosen command removed before it runs doesn't run, nor do commands in a removed submenu
+    int zooms = 0, nords = 0;
+    f.item("zoom")->onClick = [&]() { ++zooms; };
+    f.item("nord")->onClick = [&]() { ++nords; };
+    f.openView();
+    f.press("zoom");
+    f.release("zoom");
+    f.item("nord")->setShortcut("Ctrl+N");
+    f.send(key(SDL_EVENT_KEY_DOWN, 'n', SDL_KMOD_LCTRL));
+    view.removeItem(kZoom).reset();
+    std::unique_ptr<MenuItem> removedTheme = view.removeItem(kTheme - 1);
+    CHECK(!f.bar.runPendingCommands());
+    CHECK_EQ(zooms, 0);
+    CHECK_EQ(nords, 0);
+}
+
+TEST_CASE(menu_items_a_command_can_remove_itself_and_later_commands) {
+    SubmenuFixture f;
+    MenuItem& view = *f.bar.menus()[0];
+    int statuses = 0, zooms = 0;
+    f.item("status")->setShortcut("Ctrl+B");
+    f.item("status")->onClick = [&]() { ++statuses; };
+    f.item("zoom")->setShortcut("Ctrl+Z");
+    // Zoom In replaces every item of the menu, itself and Status Bar included
+    f.item("zoom")->onClick = [&]() {
+        ++zooms;
+        view.clearItems();
+        view.addItem(std::make_unique<MenuItem>("_Zoom Out"));
+    };
+    f.send(key(SDL_EVENT_KEY_DOWN, 'z', SDL_KMOD_LCTRL));
+    f.send(key(SDL_EVENT_KEY_DOWN, 'b', SDL_KMOD_LCTRL));
+    CHECK(f.bar.runPendingCommands());
+    CHECK_EQ(zooms, 1);
+    CHECK_EQ(statuses, 0);
+    CHECK_EQ(view.items().size(), size_t(1));
+}
+
+TEST_CASE(menu_items_removing_a_group_s_checked_item_leaves_none_checked) {
+    SubmenuFixture f;
+    MenuItem& theme = *f.item("theme");
+    std::unique_ptr<MenuItem> system = theme.removeItem(kSystem);
+    CHECK(system->isChecked());
+    for (const auto& item : theme.items()) CHECK(!item->isChecked());
+    theme.items()[0]->activate(); // Light
+    CHECK(theme.items()[0]->isChecked());
+}

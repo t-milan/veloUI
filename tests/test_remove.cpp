@@ -9,8 +9,10 @@
 #include <check.h>
 #include <sdl_events.h>
 
+#include <algorithm>
 #include <memory>
 #include <string>
+#include <vector>
 
 using namespace sdltest;
 using velo::ContextMenu;
@@ -130,4 +132,118 @@ TEST_CASE(remove_child_drops_the_commands_of_its_menus) {
     t.f.app.post([&] { t.removeGroup(); }); // Runs after the key, before the repaint
     t.run();
     CHECK(!hello);
+}
+
+// --- Menu items: MenuItem::removeItem() and clearItems() ---
+
+namespace {
+
+// File > Open Recent, rebuilt by code as documents open: newest first, each
+// with Ctrl+1, Ctrl+2..., or "No recent files"; then Clear Recent Files
+struct RecentFiles {
+    velo::MenuItem* menu;
+    std::vector<std::string> files, opened;
+
+    void open(const std::string& file) {
+        opened.push_back(file);
+        files.erase(std::remove(files.begin(), files.end(), file), files.end());
+        files.insert(files.begin(), file);
+        rebuild();
+    }
+    void rebuild() {
+        menu->clearItems();
+        if (files.empty()) {
+            auto none = std::make_unique<velo::MenuItem>("No recent files");
+            none->setEnabled(false);
+            menu->addItem(std::move(none));
+        }
+        for (size_t i = 0; i < files.size(); ++i) {
+            const std::string number = std::to_string(i + 1);
+            auto item                = std::make_unique<velo::MenuItem>("_" + number + " " + files[i]);
+            item->setShortcut("Ctrl+" + number);
+            item->onClick = [this, file = files[i]]() { open(file); }; // Removes this item
+            menu->addItem(std::move(item));
+        }
+        menu->addItem(velo::MenuItem::separator());
+        auto clear     = std::make_unique<velo::MenuItem>("_Clear Recent Files");
+        clear->onClick = [this]() {
+            files.clear();
+            rebuild();
+        };
+        menu->addItem(std::move(clear));
+    }
+};
+
+std::vector<std::string> headers(const velo::MenuItem& menu) {
+    std::vector<std::string> out;
+    for (const auto& item : menu.items()) out.push_back(item->isSeparator() ? "-" : item->getText());
+    return out;
+}
+
+} // namespace
+
+TEST_CASE(remove_menu_items_open_recent) {
+    AppFixture f;
+    Window& window = f.app.createWindow(R"(
+        <Window title="Recent" width="400" height="300">
+            <Menu>
+                <MenuItem header="_File">
+                    <MenuItem id="recent" header="Open _Recent">
+                        <MenuItem id="none" header="No recent files" enabled="false" />
+                        <Separator />
+                        <MenuItem header="_Clear Recent Files" />
+                    </MenuItem>
+                </MenuItem>
+            </Menu>
+            <StackPanel />
+        </Window>)");
+    velo::MenuBar& bar = *window.document().menu;
+    RecentFiles recent{window.getById<velo::MenuItem>("recent"), {}, {}};
+    auto run    = [&]() { f.app.processEvents(); };
+    auto ctrl   = [&](SDL_Keycode digit) {
+        tap(window, digit, SDL_KMOD_LCTRL);
+        run();
+    };
+    // Alt+F, R opens File > Open Recent on its first item; then a key there
+    auto inRecent = [&](SDL_Keycode sym) {
+        press(window, SDLK_LALT, SDL_KMOD_LALT);
+        tap(window, 'f', SDL_KMOD_LALT);
+        key(window, SDLK_LALT, false);
+        tap(window, 'r');
+        run();
+        CHECK_EQ(bar.openLevels(), 2);
+        tap(window, sym);
+        run();
+    };
+
+    recent.open("a.txt");
+    recent.open("b.txt");
+    CHECK(window.getById<velo::MenuItem>("none") == nullptr); // Removed, so no longer found
+    CHECK(headers(*recent.menu) == (std::vector<std::string>{"1 b.txt", "2 a.txt", "-", "Clear Recent Files"}));
+
+    // Choosing a file from the submenu moves it to the top, rebuilding the
+    // submenu from that item's own command
+    inRecent('2');
+    CHECK(!bar.isOpen());
+    CHECK(recent.opened.back() == "a.txt");
+    CHECK(headers(*recent.menu) == (std::vector<std::string>{"1 a.txt", "2 b.txt", "-", "Clear Recent Files"}));
+
+    // The new items' shortcuts work, and no removed item's does
+    ctrl('2');
+    CHECK(recent.opened.back() == "b.txt");
+    recent.files.resize(1);
+    recent.rebuild();
+    const size_t opened = recent.opened.size();
+    ctrl('2');
+    CHECK_EQ(recent.opened.size(), opened);
+
+    // Clear Recent Files clears the list, itself included, while the submenu stays usable
+    inRecent(SDLK_END);
+    CHECK_EQ(bar.highlightedItem(1), 2);
+    tap(window, SDLK_RETURN);
+    run();
+    CHECK(headers(*recent.menu) == (std::vector<std::string>{"No recent files", "-", "Clear Recent Files"}));
+    inRecent(SDLK_ESCAPE);
+    CHECK_EQ(bar.openLevels(), 1);
+    CHECK_EQ(bar.highlightedItem(0), 0);
 }

@@ -145,7 +145,10 @@ Items behave as in a menu bar's dropdown:
 
 `onOpening(target)` runs just before the menu opens, and before a shortcut
 activates an item (see below), to enable, check or add items for the target.
-A menu that is still empty afterwards doesn't open.
+A menu that is still empty afterwards doesn't open. Items can also be inserted
+and removed with `insertItem()`, `removeItem()` and `clearItems()`, also while
+the menu is open, as for a menu bar's menus (see
+[Changing items](menus.md#changing-items)); a menu left without items closes.
 Commands run once the closed menu has been repainted, as menu bar commands do,
 and a command disabled before its turn doesn't run. `Window::openContextMenu()`
 returns the open menu, if any; `ContextMenu::isOpen()`, `highlightedItem()`
@@ -185,4 +188,4 @@ does. A widget can offer a menu without one being set by overriding
 
 ## Limitations
 
-- Items can't have submenus or icons.
+- Items can't have icons.

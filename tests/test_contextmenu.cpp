@@ -10,6 +10,7 @@
 #include <check.h>
 #include <sdl_events.h>
 
+#include <functional>
 #include <string>
 
 using namespace sdltest;
@@ -862,4 +863,77 @@ TEST_CASE(submenus_in_a_window) {
     }
     CHECK_EQ(bar->openLevels(), 2);
     CHECK(SDL_GetTicks() - start >= velo::MenuLevels::kHoverDelay - 20);
+}
+
+// --- Changing items: insertItem(), removeItem(), clearItems() ---
+
+TEST_CASE(context_menu_items_change_while_open) {
+    Fixture t;
+    ContextMenu* menu = t.menu("btnMenu");
+    t.rightClickOn(t.center("btn"));
+    CHECK(t.open() == menu);
+    const SDL_Point paste = t.center(t.item("paste")->bounds);
+    mouseMove(t.window, paste.x, paste.y);
+    t.run();
+    CHECK_EQ(menu->highlightedItem(), 3);
+
+    // The highlight follows its item, and the window measures the menu again
+    const int height = menu->openRect()->h;
+    menu->insertItem(0, std::make_unique<MenuItem>("_Undo"));
+    CHECK_EQ(menu->highlightedItem(), 4);
+    t.run();
+    CHECK(t.open() == menu);
+    CHECK_EQ(menu->openRect()->h, height + 28);
+
+    // Removing the highlighted item clears the highlight; the window lets go of it
+    std::unique_ptr<MenuItem> removed = menu->removeItem(4);
+    CHECK(removed->getText() == "Paste");
+    CHECK(removed->parent() == nullptr);
+    CHECK_EQ(menu->highlightedItem(), -1);
+    CHECK(t.item("paste") == nullptr);
+    t.run();
+    CHECK_EQ(menu->openRect()->h, height);
+
+    // A menu left without items closes
+    menu->clearItems();
+    CHECK(!menu->isOpen());
+    t.run();
+    CHECK(t.open() == nullptr);
+    CHECK(t.item("copy") == nullptr);
+    CHECK(menu->removeItem(0) == nullptr);
+    t.rightClickOn(t.center("btn")); // A menu without items doesn't open
+    CHECK(t.open() == nullptr);
+}
+
+TEST_CASE(context_menu_items_a_command_can_rebuild_its_menu) {
+    Fixture t;
+    ContextMenu* menu = t.menu("btnMenu");
+    int rebuilt       = 0;
+    std::function<void()> rebuild;
+    rebuild = [&]() {
+        ++rebuilt;
+        menu->clearItems(); // The item whose command is running, too
+        MenuItem* again = menu->addItem(std::make_unique<MenuItem>("_Again"));
+        again->setShortcut("Ctrl+G");
+        again->onClick = [&]() { rebuild(); };
+    };
+    t.item("print")->onClick = [&]() { rebuild(); };
+    t.rightClickOn(t.center("btn"));
+    t.clickItem("print");
+    CHECK_EQ(rebuilt, 1);
+    CHECK_EQ(menu->items().size(), size_t(1));
+
+    // The removed items' shortcuts are gone, the new item's works
+    SDL_KeyboardEvent ctrlC{};
+    ctrlC.type = SDL_EVENT_KEY_DOWN;
+    ctrlC.key  = 'c';
+    ctrlC.mod  = SDL_KMOD_LCTRL;
+    ctrlC.down = true;
+    CHECK(!menu->activateShortcut(*t.widget("btn"), ctrlC));
+    SDL_KeyboardEvent ctrlG = ctrlC;
+    ctrlG.key               = 'g';
+    CHECK(menu->activateShortcut(*t.widget("btn"), ctrlG));
+    CHECK(menu->runPendingCommands());
+    CHECK_EQ(rebuilt, 2);
+    CHECK_EQ(t.copies, 0);
 }

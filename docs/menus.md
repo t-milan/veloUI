@@ -136,6 +136,57 @@ submenu still works but isn't shown. Without popups at all, submenus are
 drawn inside the window with the dropdown. Context menus, and the dropdown
 menus of icon buttons, take submenus the same way.
 
+## Changing items
+
+```cpp
+// File > Open Recent: newest first, rebuilt whenever a document opens
+void Editor::rebuildRecent() {
+    velo::MenuItem* recent = window.getById<velo::MenuItem>("mnuRecent");
+    recent->clearItems();
+    if (recentFiles.empty()) {
+        auto none = std::make_unique<velo::MenuItem>("No recent files");
+        none->setEnabled(false);
+        recent->addItem(std::move(none));
+    }
+    for (const std::string& file : recentFiles) {
+        velo::MenuItem* item = recent->addItem(std::make_unique<velo::MenuItem>(file));
+        item->onClick = [this, file] { openDocument(file); }; // Calls rebuildRecent()
+    }
+    recent->addItem(velo::MenuItem::separator());
+    velo::MenuItem* clear = recent->addItem(std::make_unique<velo::MenuItem>("_Clear Recent Files"));
+    clear->onClick = [this] { recentFiles.clear(); rebuildRecent(); };
+}
+```
+
+The items of a menu or submenu can change at any time:
+
+- **`addItem(item)`** adds at the end, **`insertItem(index, item)`** before the
+  item at `index` (at the end if `index` is past it).
+- **`removeItem(index)`** takes the item at `index` out, with any items of its
+  own, and returns it, so it can go into another menu; out of range it returns
+  null. **`clearItems()`** removes them all.
+
+A removed item is gone from the menu as if it had never been there: its
+window lets go of it, `getById()` no longer finds it, its shortcut stops
+working, and a command chosen from it that hasn't run yet doesn't run. An
+item may remove itself, and the rest of its menu, from its own `onClick`, as
+the files above do.
+
+The menu is measured again before it next shows. Items can also change while
+the menu is open, e.g. from a timer:
+
+- The highlight stays on its item as items come and go before it. Removing
+  the highlighted item clears the highlight (`Down` highlights one again).
+- Removing an item whose submenu is open closes that submenu.
+- A submenu left without items closes, and its item becomes a command:
+  `hasSubmenu()` turns false until it gets items again. Keep at least one item
+  in a submenu, such as a disabled "No recent files", to keep it a submenu.
+- A top-level menu left without items closes, and doesn't open again until it
+  has some.
+- Removing a group's checked item leaves the group with none checked.
+
+Context menus have the same `insertItem()`, `removeItem()` and `clearItems()`.
+
 ## A widget after the menus
 
 ```xml
@@ -222,7 +273,9 @@ blocks (e.g. a native dialog) never shows over a stale dropdown. Items are
 
 ## Limitations
 
-- Top-level menus must contain items.
+- Top-level menus must contain items in markup; one left without items by
+  code doesn't open.
+- The menu bar's top-level menus can't be removed or reordered.
 - The row holds one widget after the menus, none before them; put several in
   a panel. There is no keyboard path from the menu bar's keyboard mode to it.
 - A dropdown taller than the screen doesn't scroll.

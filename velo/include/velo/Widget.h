@@ -580,6 +580,9 @@ protected:
     // For a widget kept outside children (a menu's items, a tab control's
     // rename box): makes this its parent, so its invalidate() reaches the window
     void adopt(Widget& part) { part.parent_ = this; }
+    // Undoes adopt() for a part leaving the widget: its window lets go of it
+    // as for removeChild(), then it has no parent
+    void disown(Widget& part);
 
     std::vector<std::unique_ptr<Widget>> children;
 

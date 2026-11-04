@@ -326,18 +326,34 @@ struct MenuDropdown {
     }
 };
 
-// Activates the commands queued in pending that are still enabled; true if any ran
-static bool runCommands(std::vector<MenuItem*>& pending) {
-    if (pending.empty()) return false;
+// --- MenuCommands ---
+VELO_NOINLINE bool MenuCommands::runQueued() {
     std::vector<MenuItem*> commands;
-    commands.swap(pending); // Commands may queue more, e.g. by sending key events
+    commands.swap(pending_);       // Commands may queue more, e.g. by sending key events
+    running_.push_back(&commands); // A command may remove a later one: forget() nulls it
     bool ran = false;
     for (MenuItem* item : commands) {
-        if (!item->isEnabled()) continue; // Disabled since it was chosen, e.g. by an earlier command
+        if (!item || !item->isEnabled()) continue; // Removed or disabled since it was chosen, e.g. by an earlier command
         item->activate();
         ran = true;
     }
+    running_.pop_back();
     return ran;
+}
+
+void MenuCommands::forget(const MenuItem& removed) {
+    const auto inside = [&removed](const MenuItem* item) {
+        for (const Widget* widget = item; widget; widget = widget->parent()) {
+            if (widget == &removed) return true;
+        }
+        return false;
+    };
+    pending_.erase(std::remove_if(pending_.begin(), pending_.end(), inside), pending_.end());
+    for (std::vector<MenuItem*>* running : running_) {
+        for (MenuItem*& item : *running) {
+            if (item && inside(item)) item = nullptr;
+        }
+    }
 }
 
 // --- MenuLevels ---
@@ -584,6 +600,34 @@ inline bool MenuLevels::clearDisabledHighlight() {
     return changed;
 }
 
+void MenuLevels::itemsChanged(const Items& items, int index, bool inserted) {
+    // An item index at or after index moves along; the removed item's becomes -1
+    const auto follow = [index, inserted](int& item) {
+        if (item < index) return;
+        if (inserted) {
+            ++item;
+        } else {
+            item = item == index ? -1 : item - 1;
+        }
+    };
+    for (int level = 0; level < count(); ++level) {
+        Level& open = levels_[level];
+        if (open.items != &items) continue; // A list of items shows in one level at most
+        follow(open.highlighted);
+        if (due_ && dueLevel_ == level && dueItem_ >= 0) {
+            follow(dueItem_);
+            if (dueItem_ < 0) due_ = 0; // The item a hover was going to switch to is gone
+        }
+        if (level + 1 < count()) {
+            follow(levels_[level + 1].parent);
+            if (levels_[level + 1].parent < 0) levels_.resize(level + 1); // Its item is gone: its submenu closes
+        }
+        if (items.empty() && level > 0) levels_.resize(level); // Its item has no submenu any more
+        if (due_ && dueLevel_ >= count()) due_ = 0;
+        return;
+    }
+}
+
 void MenuLevels::render(RenderContext& ctx, SDL_Point origin, bool cues, bool shadow, int level) const {
     for (int i = 0; i < count(); ++i) {
         if (level >= 0 && i != level) continue;
@@ -688,10 +732,49 @@ void MenuItem::uncheckGroup() {
 }
 
 MenuItem* MenuItem::addItem(std::unique_ptr<MenuItem> item) {
+    return insertItem(items_.size(), std::move(item));
+}
+
+MenuItem* MenuItem::insertItem(size_t index, std::unique_ptr<MenuItem> item) {
+    index = std::min(index, items_.size());
     adopt(*item);
-    items_.push_back(std::move(item));
+    MenuItem* inserted = items_.insert(items_.begin() + static_cast<std::ptrdiff_t>(index), std::move(item))->get();
+    itemsChanged(*this, items_, static_cast<int>(index), true, nullptr);
     invalidate();
-    return items_.back().get();
+    return inserted;
+}
+
+std::unique_ptr<MenuItem> MenuItem::removeItem(size_t index) {
+    if (index >= items_.size()) return nullptr;
+    MenuItem* item = items_[index].get();
+    disown(*item); // Letting go of it can run callbacks: find it again
+    const auto it = std::find_if(items_.begin(), items_.end(), [item](const auto& i) { return i.get() == item; });
+    if (it == items_.end()) return nullptr;
+    const int at                      = static_cast<int>(it - items_.begin());
+    std::unique_ptr<MenuItem> removed = std::move(*it);
+    items_.erase(it);
+    itemsChanged(*this, items_, at, false, removed.get());
+    invalidate();
+    return removed;
+}
+
+void MenuItem::clearItems() {
+    while (!items_.empty()) removeItem(items_.size() - 1); // From the end: the others keep their places
+}
+
+void MenuItem::itemsChanged(Widget& owner, const MenuItems& items, int index, bool inserted,
+                            const MenuItem* removed) {
+    // The menu bar or context menu the items belong to, through the items around them
+    for (Widget* widget = &owner; widget; widget = widget->parent()) {
+        if (auto* bar = dynamic_cast<MenuBar*>(widget)) {
+            bar->itemsChanged(items, index, inserted, removed);
+            return;
+        }
+        if (auto* context = dynamic_cast<ContextMenu*>(widget)) {
+            context->itemsChanged(items, index, inserted, removed);
+            return;
+        }
+    }
 }
 
 void MenuItem::activate() {
@@ -701,7 +784,9 @@ void MenuItem::activate() {
     } else if (checkable) {
         setChecked(!checked_);
     }
-    if (onClick) onClick();
+    if (!onClick) return;
+    const std::function<void()> callback = onClick; // onClick may remove, and so destroy, the item
+    callback();
 }
 
 // --- MenuBar ---
@@ -768,7 +853,15 @@ bool MenuBar::closeDisabled() {
 }
 
 bool MenuBar::runPendingCommands() {
-    return runCommands(pending_);
+    return commands_.run();
+}
+
+void MenuBar::itemsChanged(const MenuItems& items, int index, bool inserted, const MenuItem* removed) {
+    if (removed) commands_.forget(*removed);
+    if (!isOpen()) return;
+    levels_.itemsChanged(items, index, inserted);
+    if (!canOpen(openIndex_)) closeMenus(); // Left without items
+    invalidate(false);
 }
 
 bool MenuBar::handleEvent(const SDL_Event& e) {
@@ -777,7 +870,7 @@ bool MenuBar::handleEvent(const SDL_Event& e) {
     if (!isVisible()) {
         // Hidden: only item shortcuts work; Alt, F10 and access keys don't bring the bar back
         if (e.type == SDL_EVENT_KEY_DOWN) {
-            if (MenuItem* item = findShortcut(e.key)) pending_.push_back(item);
+            if (MenuItem* item = findShortcut(e.key)) commands_.queue(*item);
         }
         return closed;
     }
@@ -814,7 +907,7 @@ bool MenuBar::handleKeyDown(const SDL_KeyboardEvent& key) {
 
     if (!capturesInput()) {
         if (MenuItem* item = findShortcut(key)) {
-            pending_.push_back(item);
+            commands_.queue(*item);
             return false;
         }
         if (key.repeat) return false;
@@ -972,7 +1065,7 @@ void MenuBar::focusBar(int index) {
 }
 
 void MenuBar::choose(MenuItem& item) {
-    pending_.push_back(&item);
+    commands_.queue(item);
     closeMenus();
 }
 
@@ -1103,10 +1196,42 @@ void MenuBar::renderLevel(RenderContext& ctx, int level, SDL_Point origin) {
 
 // --- ContextMenu ---
 MenuItem* ContextMenu::addItem(std::unique_ptr<MenuItem> item) {
+    return insertItem(items_.size(), std::move(item));
+}
+
+MenuItem* ContextMenu::insertItem(size_t index, std::unique_ptr<MenuItem> item) {
+    index = std::min(index, items_.size());
     adopt(*item);
-    items_.push_back(std::move(item));
-    invalidate(false); // Measured when it opens
-    return items_.back().get();
+    MenuItem* inserted = items_.insert(items_.begin() + static_cast<std::ptrdiff_t>(index), std::move(item))->get();
+    itemsChanged(items_, static_cast<int>(index), true, nullptr);
+    invalidate(isOpen()); // Measured when it opens; while open, laid out again
+    return inserted;
+}
+
+std::unique_ptr<MenuItem> ContextMenu::removeItem(size_t index) {
+    if (index >= items_.size()) return nullptr;
+    MenuItem* item = items_[index].get();
+    disown(*item); // Letting go of it can run callbacks: find it again
+    const auto it = std::find_if(items_.begin(), items_.end(), [item](const auto& i) { return i.get() == item; });
+    if (it == items_.end()) return nullptr;
+    const int at                      = static_cast<int>(it - items_.begin());
+    std::unique_ptr<MenuItem> removed = std::move(*it);
+    items_.erase(it);
+    itemsChanged(items_, at, false, removed.get());
+    invalidate(isOpen());
+    return removed;
+}
+
+void ContextMenu::clearItems() {
+    while (!items_.empty()) removeItem(items_.size() - 1);
+}
+
+void ContextMenu::itemsChanged(const MenuItems& items, int index, bool inserted, const MenuItem* removed) {
+    if (removed) commands_.forget(*removed);
+    if (!isOpen()) return;
+    levels_.itemsChanged(items, index, inserted);
+    if (items_.empty()) close(); // Left without items
+    invalidate(false);
 }
 
 bool ContextMenu::open(Widget& target, const SDL_Rect& anchor, const SDL_Rect& area, const LayoutContext& ctx,
@@ -1168,7 +1293,7 @@ bool ContextMenu::closeDisabled() {
 }
 
 bool ContextMenu::runPendingCommands() {
-    return runCommands(pending_);
+    return commands_.run();
 }
 
 bool ContextMenu::activateShortcut(Widget& target, const SDL_KeyboardEvent& key) {
@@ -1179,7 +1304,7 @@ bool ContextMenu::activateShortcut(Widget& target, const SDL_KeyboardEvent& key)
     if (onOpening) onOpening(target);
     if (isEnabled()) {
         if (MenuItem* item = MenuDropdown::findShortcut(items_, key)) {
-            pending_.push_back(item);
+            commands_.queue(*item);
             return true;
         }
     }
@@ -1188,7 +1313,7 @@ bool ContextMenu::activateShortcut(Widget& target, const SDL_KeyboardEvent& key)
 }
 
 void ContextMenu::choose(MenuItem& item) {
-    pending_.push_back(&item);
+    commands_.queue(item);
     close();
 }
 

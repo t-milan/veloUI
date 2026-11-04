@@ -49,6 +49,9 @@ Shortcut parseShortcut(std::string_view text);
 // mark. Activating an unchecked one checks it before onClick runs; activating
 // the checked one changes nothing and doesn't call onClick. Code may leave a
 // group with none checked.
+//
+// The items can change at any time, also while their menu is open: see
+// insertItem() and removeItem().
 class MenuItem : public Widget {
 public:
     std::function<void()> onClick;
@@ -77,8 +80,25 @@ public:
 
     bool isSeparator() const { return separator_; }
 
-    // The commands of a top-level menu, or of a submenu
+    // The commands of a top-level menu, or of a submenu. addItem() adds at
+    // the end, insertItem() before the item at index (at the end past it).
+    // removeItem() takes the item at index out, with its own items, and
+    // returns it; null if index is out of range. Its window lets go of it as
+    // for Widget::removeChild(), getById() no longer finds it, its shortcut
+    // stops working, and a command chosen from it that hasn't run yet
+    // doesn't run. An item may remove itself from its onClick.
+    //
+    // The menu is measured again before it next shows. While it is open, the
+    // highlight stays on its item; removing the highlighted item clears it,
+    // and removing an item whose submenu is open closes that submenu. A
+    // submenu left without items closes and its item becomes a command
+    // (hasSubmenu() turns false); a top-level menu or context menu left
+    // without items closes. Removing a group's checked item leaves the group
+    // with none checked.
     MenuItem* addItem(std::unique_ptr<MenuItem> item);
+    MenuItem* insertItem(size_t index, std::unique_ptr<MenuItem> item);
+    std::unique_ptr<MenuItem> removeItem(size_t index);
+    void clearItems(); // Removes every item, as removeItem() does
     const std::vector<std::unique_ptr<MenuItem>>& items() const { return items_; }
     bool hasSubmenu() const { return !items_.empty(); } // Inside a menu: opens its items as a submenu
 
@@ -94,6 +114,11 @@ private:
 
     bool selectable() const { return isEnabled() && !separator_; }
     void uncheckGroup(); // The others of its group in its menu
+    // owner's items changed (owner is an item or a context menu): tells the
+    // menu bar or context menu owner belongs to, as MenuLevels::itemsChanged()
+    // describes
+    static void itemsChanged(Widget& owner, const std::vector<std::unique_ptr<MenuItem>>& items, int index,
+                             bool inserted, const MenuItem* removed);
 
     bool checked_ = false;
     std::string text_;
@@ -185,6 +210,12 @@ public:
     // highlight of an item disabled since; true if anything changed
     bool clearDisabledHighlight();
 
+    // An item was inserted into items at index, or (inserted false) the one
+    // at index was removed: an open level of items keeps its highlight on
+    // its item, a removed item's open submenu closes, and so does a submenu
+    // left without items. The owner closes level 0 if that is left empty.
+    void itemsChanged(const Items& items, int index, bool inserted);
+
     // Draws one level, or with level -1 every level, with origin, in window
     // coordinates, at the target's top-left; cues underlines access keys,
     // shadow adds a drawn shadow
@@ -219,6 +250,24 @@ private:
     Uint64 due_       = 0; // A hover's pending switchTo(dueLevel_, dueItem_), at this time
     int dueLevel_     = 0;
     int dueItem_      = -1;
+};
+
+// --- MenuCommands: the commands chosen from a menu bar or context menu, run later ---
+// Part of MenuBar and ContextMenu, not meant for use on its own.
+class MenuCommands {
+public:
+    void queue(MenuItem& item) { pending_.push_back(&item); }
+    // Activates the queued items that are still enabled; true if any ran
+    bool run() { return !pending_.empty() && runQueued(); }
+    // removed is leaving its menu: it and the items inside it don't run, also
+    // when a run is in progress
+    void forget(const MenuItem& removed);
+
+private:
+    bool runQueued();
+
+    std::vector<MenuItem*> pending_;
+    std::vector<std::vector<MenuItem*>*> running_; // Runs in progress; a command may start another
 };
 
 // --- MenuBar: a row of top-level menus with dropdowns drawn over the content ---
@@ -354,6 +403,10 @@ protected:
     SDL_Point measureContent(const LayoutContext& ctx, SDL_Point available) override;
 
 private:
+    friend class MenuItem; // Tells it when items change (itemsChanged())
+
+    void itemsChanged(const std::vector<std::unique_ptr<MenuItem>>& items, int index, bool inserted,
+                      const MenuItem* removed);
     bool handleKeyDown(const SDL_KeyboardEvent& key);
     bool handleKeyUp(const SDL_KeyboardEvent& key);
     bool handleMouseMotion(int x, int y);
@@ -371,7 +424,7 @@ private:
     void placeDropdowns(); // Positions every dropdown and its items for the bar and area
 
     std::vector<std::unique_ptr<MenuItem>> menus_;
-    std::vector<MenuItem*> pending_;
+    MenuCommands commands_;
     int openIndex_      = -1;
     int hotIndex_       = -1;
     MenuLevels levels_; // The open dropdown
@@ -411,7 +464,13 @@ public:
     // added here count: a menu that is still empty afterwards doesn't open.
     std::function<void(Widget& target)> onOpening;
 
-    MenuItem* addItem(std::unique_ptr<MenuItem> item); // A command, MenuItem::separator() or an item with a submenu
+    // A command, MenuItem::separator() or an item with a submenu. The items
+    // can change while the menu is open, as MenuItem::insertItem() and
+    // removeItem() describe; a menu left without items closes.
+    MenuItem* addItem(std::unique_ptr<MenuItem> item);
+    MenuItem* insertItem(size_t index, std::unique_ptr<MenuItem> item);
+    std::unique_ptr<MenuItem> removeItem(size_t index);
+    void clearItems();
     const std::vector<std::unique_ptr<MenuItem>>& items() const { return items_; }
 
     // The widget the menu opened for: the innermost widget under the pointer
@@ -483,13 +542,16 @@ protected:
     SDL_Point measureContent(const LayoutContext& ctx, SDL_Point available) override; // The open menu's size
 
 private:
-    friend class Window; // Retargets the menu when its target leaves the tree
+    friend class Window;   // Retargets the menu when its target leaves the tree
+    friend class MenuItem; // Tells it when items change (itemsChanged())
 
+    void itemsChanged(const std::vector<std::unique_ptr<MenuItem>>& items, int index, bool inserted,
+                      const MenuItem* removed);
     void place(); // box_ for anchor_ and area_, and the items in it
     void choose(MenuItem& item);
 
     std::vector<std::unique_ptr<MenuItem>> items_;
-    std::vector<MenuItem*> pending_;
+    MenuCommands commands_;
     Widget* target_    = nullptr;
     bool keyboardCues_ = false;
     MenuLevels levels_; // The open menu

@@ -701,6 +701,12 @@ std::unique_ptr<Widget> Widget::removeChild(Widget& child) {
     return removed;
 }
 
+void Widget::disown(Widget& part) {
+    if (part.parent_ != this) return;
+    if (detail::TreeHost* window = host()) window->removing(part); // While it is still in the tree
+    part.parent_ = nullptr;
+}
+
 detail::TreeHost* Widget::host() const {
     const Widget* root = this;
     while (root->parent_) root = root->parent_;
