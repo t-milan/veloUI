@@ -1,6 +1,7 @@
 // Layout showcase: Grid, horizontal StackPanel, alignment, margins, tabs that
 // can be dragged and renamed (double-click), a ScrollViewer (the system
-// summary scrolls in a small window) and wrapped text (the About tab, which
+// summary, whose slider sets how smoothly it and the device tree scroll, or
+// turns that off) and wrapped text (the About tab, which
 // wraps again as the window is resized), plus a menu bar, message boxes, keyboard
 // focus (Tab, and Enter for the default button), Windows 11 style tabs (untick
 // View > Folder Tabs) and compact ones (View > Compact Tabs), a dialog with a
@@ -15,6 +16,8 @@
 #include <velo/Grid.h>
 #include <velo/Menu.h>
 #include <velo/MessageBox.h>
+#include <velo/ScrollViewer.h>
+#include <velo/Slider.h>
 #include <velo/TabControl.h>
 #include <velo/TextBox.h>
 #include <velo/ToggleButton.h>
@@ -54,30 +57,56 @@ int main(int argc, char* argv[]) try {
             <Grid rows="*,auto,auto" padding="16" spacing="12">
                 <TabControl id="tabs" allowreorder="true" allowrename="true">
                     <TabItem header="System Summary" tooltip="The parts of this PC">
-                        <ScrollViewer margin="0,12,0,0">
-                            <ContextMenu>
-                                <MenuItem id="mnuCopySummary" header="_Copy Summary" />
-                            </ContextMenu>
-                            <Grid id="gridSummary" columns="auto,*" rows="auto,auto,auto,auto,auto,auto,auto,auto"
-                                  columnspacing="24" rowspacing="6" margin="0,0,8,0">
-                                <Label text="Processor" color="secondary" />
-                                <Label text="Core 2 Duo E8400" column="1" halign="right" />
-                                <Label text="Memory" color="secondary" row="1" />
-                                <Label text="4 GB DDR2" row="1" column="1" halign="right" />
-                                <Label text="Graphics" color="secondary" row="2" />
-                                <Label text="GeForce 9600 GT" row="2" column="1" halign="right" />
-                                <Label text="Storage" color="secondary" row="3" />
-                                <Label text="250 GB SATA" row="3" column="1" halign="right" />
-                                <Label text="Display" color="secondary" row="4" />
-                                <Label text="1680 x 1050" row="4" column="1" halign="right" />
-                                <Label text="Network" color="secondary" row="5" />
-                                <Label text="Gigabit Ethernet" row="5" column="1" halign="right" />
-                                <Label text="Audio" color="secondary" row="6" />
-                                <Label text="Realtek HD Audio" row="6" column="1" halign="right" />
-                                <Label text="System" color="secondary" row="7" />
-                                <Label text="Windows XP SP3" row="7" column="1" halign="right" />
-                            </Grid>
-                        </ScrollViewer>
+                        <Grid rows="auto,*" rowspacing="8" margin="0,12,0,0">
+                            <StackPanel orientation="horizontal" padding="0" spacing="12">
+                                <Label text="Scroll smoothness" color="secondary" valign="center" />
+                                <Slider id="sldSmooth" width="160" height="24" valign="center" minimum="0" maximum="600"
+                                        step="10" pagestep="50" value="120" tickfrequency="100"
+                                        tooltip="About how long a wheel notch takes to glide; all the way left jumps" />
+                                <Label id="lblSmooth" text="120 ms a notch" valign="center" />
+                            </StackPanel>
+                            <ScrollViewer id="svSummary" row="1" smoothscroll="true">
+                                <ContextMenu>
+                                    <MenuItem id="mnuCopySummary" header="_Copy Summary" />
+                                </ContextMenu>
+                                <Grid id="gridSummary" columns="auto,*"
+                                      rows="auto,auto,auto,auto,auto,auto,auto,auto,auto,auto,auto,auto,auto,auto,auto,auto"
+                                      columnspacing="24" rowspacing="6" margin="0,0,8,0">
+                                    <Label text="Processor" color="secondary" />
+                                    <Label text="Core 2 Duo E8400" column="1" halign="right" />
+                                    <Label text="Memory" color="secondary" row="1" />
+                                    <Label text="4 GB DDR2" row="1" column="1" halign="right" />
+                                    <Label text="Graphics" color="secondary" row="2" />
+                                    <Label text="GeForce 9600 GT" row="2" column="1" halign="right" />
+                                    <Label text="Storage" color="secondary" row="3" />
+                                    <Label text="250 GB SATA" row="3" column="1" halign="right" />
+                                    <Label text="Display" color="secondary" row="4" />
+                                    <Label text="1680 x 1050" row="4" column="1" halign="right" />
+                                    <Label text="Network" color="secondary" row="5" />
+                                    <Label text="Gigabit Ethernet" row="5" column="1" halign="right" />
+                                    <Label text="Audio" color="secondary" row="6" />
+                                    <Label text="Realtek HD Audio" row="6" column="1" halign="right" />
+                                    <Label text="System" color="secondary" row="7" />
+                                    <Label text="Windows XP SP3" row="7" column="1" halign="right" />
+                                    <Label text="Motherboard" color="secondary" row="8" />
+                                    <Label text="ASUS P5Q" row="8" column="1" halign="right" />
+                                    <Label text="BIOS" color="secondary" row="9" />
+                                    <Label text="AMI 2101" row="9" column="1" halign="right" />
+                                    <Label text="Optical drive" color="secondary" row="10" />
+                                    <Label text="DVD-RW SATA" row="10" column="1" halign="right" />
+                                    <Label text="Power supply" color="secondary" row="11" />
+                                    <Label text="450 W" row="11" column="1" halign="right" />
+                                    <Label text="Keyboard" color="secondary" row="12" />
+                                    <Label text="PS/2 Keyboard" row="12" column="1" halign="right" />
+                                    <Label text="Mouse" color="secondary" row="13" />
+                                    <Label text="USB Optical Mouse" row="13" column="1" halign="right" />
+                                    <Label text="Monitor" color="secondary" row="14" />
+                                    <Label text="22 inch LCD" row="14" column="1" halign="right" />
+                                    <Label text="Printer" color="secondary" row="15" />
+                                    <Label text="LaserJet 1020" row="15" column="1" halign="right" />
+                                </Grid>
+                            </ScrollViewer>
+                        </Grid>
                     </TabItem>
                     <TabItem header="Notes" tooltip="A place for a note">
                         <StackPanel padding="0" spacing="8" margin="0,12,0,0">
@@ -87,7 +116,7 @@ int main(int argc, char* argv[]) try {
                         </StackPanel>
                     </TabItem>
                     <TabItem header="Devices" tooltip="The devices of this PC, as a tree">
-                        <ScrollViewer margin="0,12,0,0">
+                        <ScrollViewer id="svDevices" margin="0,12,0,0" smoothscroll="true">
                             <TreeView id="treeDevices">
                                 <ContextMenu>
                                     <MenuItem id="mnuCompactTree" header="_Compact" checkable="true" />
@@ -191,6 +220,24 @@ int main(int argc, char* argv[]) try {
         moveRight->onClick = [move]() { move(1); };
         tab->setContextMenu(std::move(menu));
     }
+
+    // The summary's slider sets how smoothly the summary and the device tree
+    // scroll: about how long a wheel notch takes to glide, or 0 to jump
+    auto* smoothness  = window.getById<velo::Slider>("sldSmooth");
+    auto* smoothLabel = window.getById<velo::Label>("lblSmooth");
+    auto* summaryView = window.getById<velo::ScrollViewer>("svSummary");
+    auto* devicesView = window.getById<velo::ScrollViewer>("svDevices");
+    smoothness->onValueChanged = [&app, smoothness, smoothLabel, summaryView, devicesView]() {
+        const int ms = static_cast<int>(smoothness->value());
+        for (velo::ScrollViewer* view : {summaryView, devicesView}) {
+            view->setSmoothScrolling(ms > 0);
+            if (ms > 0) view->setSmoothScrollTime(ms);
+        }
+        std::string text = ms > 0 ? std::to_string(summaryView->smoothScrollTime()) + " ms a notch" : "Off: jumps";
+        if (ms > 0 && !app.animations()) text += " (animations are off in Windows)";
+        smoothLabel->setText(text);
+    };
+    smoothness->onValueChanged(); // The label, and the system's animation setting
 
     // The device tree reports the selection and double-clicks (or Enter) on the
     // status line, and finds the USB devices when they are first expanded
