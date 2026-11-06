@@ -1,5 +1,7 @@
 // Fullscreen windows (Window::setFullscreen()) and a hidden menu bar
-// (MenuBar::setVisible(false)), which keeps no row but keeps its shortcuts.
+// (MenuBar::setVisible(false)), which keeps no row but keeps its shortcuts;
+// hidden menus (MenuBar::setMenusVisible(false)), which keep the row for the
+// tab strip after them.
 // Runs SDL's offscreen "dummy" video driver.
 #include <velo/Application.h>
 #include <velo/TabControl.h>
@@ -209,6 +211,76 @@ TEST_CASE(hiding_the_menu_bar_closes_its_menu_and_moves_the_focus_off_its_row) {
     menu.setVisible(false);
     f.app.processEvents();
     CHECK(window.focusedWidget() != strip);
+}
+
+TEST_CASE(hidden_menus_keep_the_row_for_the_widget_after_them) {
+    AppFixture f;
+    Window& window = f.app.createWindow(kMarkup);
+    MenuBar& menu  = *window.document().menu;
+    auto* tabs     = window.getById<velo::TabControl>("tabs");
+    auto* strip    = window.getById<velo::TabStrip>("strip");
+    int opened     = 0;
+    window.getById<velo::MenuItem>("mnuOpen")->onClick = [&] { ++opened; };
+    const int stripX = strip->bounds.x;
+    const int row    = TitleBar::kHeight;
+
+    // An open menu closes; the row and the strip stay, the strip where the headers were
+    tap(window, SDLK_F, SDL_KMOD_LALT);
+    f.app.processEvents();
+    CHECK(menu.isOpen());
+    menu.setMenusVisible(false);
+    f.app.processEvents();
+    CHECK(!menu.isOpen());
+    CHECK(!menu.capturesInput());
+    CHECK_EQ(tabs->bounds.y, row + MenuBar::kHeight);
+    CHECK(strip->isVisible());
+    CHECK_EQ(strip->bounds.x, menu.bounds.x + 4); // After the padding before the first header
+    CHECK(strip->bounds.x < stripX);
+
+    // Item shortcuts work; Alt, F10 and access keys don't bring the menus back
+    tap(window, SDLK_O, SDL_KMOD_LCTRL);
+    f.app.processEvents();
+    CHECK_EQ(opened, 1);
+    tap(window, SDLK_LALT);
+    f.app.processEvents();
+    CHECK(!menu.capturesInput());
+    tap(window, SDLK_F10);
+    f.app.processEvents();
+    CHECK(!menu.capturesInput());
+    tap(window, SDLK_F, SDL_KMOD_LALT);
+    f.app.processEvents();
+    CHECK(!menu.isOpen());
+
+    // The strip takes clicks, also where the headers were, and the first tab stop
+    const SDL_Rect second = tabs->tabRect(1);
+    click(window, second.x + second.w / 2, second.y + second.h / 2);
+    f.app.processEvents();
+    CHECK_EQ(tabs->selectedIndex(), 1);
+    CHECK(window.focusedWidget() == strip);
+    click(window, 20, row + 10);
+    f.app.processEvents();
+    CHECK(!menu.isOpen());
+    CHECK_EQ(tabs->selectedIndex(), 0);
+    window.setFocus(nullptr);
+    CHECK(window.moveFocus());
+    CHECK(window.focusedWidget() == strip);
+
+    // Keyboard mode on the bar ends too
+    menu.setMenusVisible(true);
+    f.app.processEvents();
+    tap(window, SDLK_F10);
+    f.app.processEvents();
+    CHECK(menu.capturesInput());
+    menu.setMenusVisible(false);
+    CHECK(!menu.capturesInput());
+
+    // Shown again, the row is as it was
+    menu.setMenusVisible(true);
+    f.app.processEvents();
+    CHECK_EQ(strip->bounds.x, stripX);
+    tap(window, SDLK_F, SDL_KMOD_LALT);
+    f.app.processEvents();
+    CHECK(menu.isOpen());
 }
 
 TEST_CASE(markup_can_hide_the_menu_bar) {

@@ -806,6 +806,13 @@ std::unique_ptr<Widget> MenuBar::setTrailing(std::unique_ptr<Widget> widget) {
     return old;
 }
 
+void MenuBar::setMenusVisible(bool visible) {
+    if (visible == menusVisible_) return;
+    menusVisible_ = visible;
+    if (!visible) close();
+    invalidate();
+}
+
 SDL_Rect MenuBar::trailingSlot() const {
     const int x = menus_.empty() ? bounds.x + px(kBarPadding) : menus_.back()->bounds.x + menus_.back()->bounds.w;
     const int h = bounds.h - (bottomLine_ ? std::min(px(1), bounds.h) : 0); // Above the line
@@ -831,7 +838,7 @@ void MenuBar::closeMenus() {
 }
 
 bool MenuBar::closeDisabled() {
-    if (!isEnabled() || !isVisible()) {
+    if (!isEnabled() || !isVisible() || !menusVisible_) {
         if (!capturesInput() && hotIndex_ < 0 && !altHeld_ && !keyboardCues_) return false;
         close();
         return true;
@@ -867,8 +874,8 @@ void MenuBar::itemsChanged(const MenuItems& items, int index, bool inserted, con
 bool MenuBar::handleEvent(const SDL_Event& e) {
     const bool closed = closeDisabled(); // Code may have disabled or hidden something since the last event
     if (!isEnabled()) return closed;
-    if (!isVisible()) {
-        // Hidden: only item shortcuts work; Alt, F10 and access keys don't bring the bar back
+    if (!isVisible() || !menusVisible_) {
+        // Hidden, or just its menus: only item shortcuts work; Alt, F10 and access keys don't bring them back
         if (e.type == SDL_EVENT_KEY_DOWN) {
             if (MenuItem* item = findShortcut(e.key)) commands_.queue(*item);
         }
@@ -1105,6 +1112,7 @@ SDL_Point MenuBar::measureContent(const LayoutContext& ctx, SDL_Point available)
     TTF_Font* font = ctx.chromeFont();
     int barWidth   = px(kBarPadding);
     for (auto& menu : menus_) {
+        if (!menusVisible_) break; // No headers; showing them again measures them
         MenuDropdown::measureLabel(ctx, *menu, font);
         barWidth += menu->textSize_.x + px(kHeaderPadding) * 2;
         const SDL_Point size = MenuDropdown::measure(ctx, menu->items_, scale());
@@ -1123,7 +1131,7 @@ void MenuBar::layout(const SDL_Rect& rect) {
     bounds = rect;
     int x  = rect.x + px(kBarPadding);
     for (auto& menu : menus_) {
-        const int w  = menu->textSize_.x + px(kHeaderPadding) * 2;
+        const int w  = menusVisible_ ? menu->textSize_.x + px(kHeaderPadding) * 2 : 0; // Hidden: empty
         menu->bounds = {x, rect.y, w, rect.h};
         x += w;
     }
@@ -1163,7 +1171,7 @@ void MenuBar::render(RenderContext& ctx) {
 
     if (theme.menuBarBg.a > 0) fillRect(ctx.renderer, bounds, theme.menuBarBg);
 
-    for (size_t i = 0; i < menus_.size(); ++i) {
+    for (size_t i = 0; menusVisible_ && i < menus_.size(); ++i) {
         MenuItem& menu      = *menus_[i];
         const SDL_Rect& box = menu.bounds;
         if (static_cast<int>(i) == hotIndex_) {

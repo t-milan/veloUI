@@ -262,6 +262,34 @@ work, as do the context menu shortcuts that come before them; Alt, F10 and
 access keys don't bring the bar back, and its headers take no clicks.
 Showing it again puts the row back as it was.
 
+### Hiding just the menus
+
+```xml
+<Menu id="menu" bottomline="true" menusvisible="false"> ... <TabStrip for="documents" /></Menu>
+```
+
+```cpp
+// Distraction-free: the tabs stay in the row, the menus go
+window.document().menu->setMenusVisible(!on);
+```
+
+`menusvisible="false"` (`MenuBar::setMenusVisible(false)`) hides the
+top-level menus but keeps the row. Their headers take no room and aren't
+drawn, so the widget after them starts where it would in a bar without menus
+(after the 4 px padding, with its own margins). The [bottom
+line](#a-line-under-the-row) stays, and a folder `TabStrip` still sits on it
+and opens onto it. The widget keeps the mouse, the focus, its tab stops,
+tooltips and context menus. Hiding the menus closes an open one and ends
+keyboard mode; from then on they work as in a hidden bar: item shortcuts
+still work, while Alt, F10, access keys and clicks don't open them.
+`menusVisible()` tells whether they show (`true` by default), and showing
+them again puts the row back as it was.
+
+The row stays 28 px tall even when the widget takes no room, e.g. a
+`TabStrip` whose tab control hides its strip with one tab
+(`strip="multiple"`). To drop the row then, hide the bar while
+`TabControl::isStripShown()` is false.
+
 [Context menus](context-menus.md) hold the same `MenuItem`s and `Separator`s
 and behave like a dropdown, but open from a right-click or Shift+F10. Their
 shortcuts work too, for the focused widget, and come before the menu bar's.

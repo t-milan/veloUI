@@ -292,6 +292,9 @@ private:
 //  - Hiding the bar (setVisible(false)) closes its menu too, and Window gives
 //    it no row (its trailing widget is hidden with it). Item shortcuts still
 //    work; Alt, F10, access keys and clicks don't bring it back.
+//  - Hiding just the menus (setMenusVisible(false)) keeps the row, its
+//    trailing widget and its bottom line; the menus then work as in a hidden
+//    bar.
 // Activated items are queued and run by runPendingCommands(), which Window calls
 // after repainting, so a command that blocks (e.g. a modal dialog) never shows
 // above a stale dropdown.
@@ -331,6 +334,14 @@ public:
     std::unique_ptr<Widget> setTrailing(std::unique_ptr<Widget> widget);
     Widget* trailing() const { return children.empty() ? nullptr : children.front().get(); }
     SDL_Rect trailingSlot() const; // Its slot in the row, in window coordinates, from the last layout
+
+    // Whether the top-level menus show in the row; true by default. Hidden,
+    // their headers take no room and aren't drawn, so the trailing widget
+    // starts where it would with no menus. The bottom line stays. Any open
+    // menu closes and the bar leaves keyboard mode; only item shortcuts work,
+    // as in a hidden bar.
+    bool menusVisible() const { return menusVisible_; }
+    void setMenusVisible(bool visible);
 
     // A line along the bottom of the row; off by default
     bool hasBottomLine() const { return bottomLine_; }
@@ -435,6 +446,7 @@ private:
     SDL_Rect dropdownArea_ = {0, 0, 0, 0};
     bool hasDropdownArea_  = false; // Otherwise dropdowns stay within the bar's width
     bool bottomLine_       = false;
+    bool menusVisible_     = true;
 };
 
 // --- ContextMenu: a menu that opens over a widget, from a right-click or the keyboard ---

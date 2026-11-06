@@ -3,7 +3,8 @@
 // (TabStrip): markup, layout, then in windows (on SDL's offscreen video driver)
 // the strip in the menu row selecting, focusing, renaming, closing, dragging,
 // tooltips and context menus, and the menu keeping the input while open; the
-// menu bar's bottom line, and folder tabs opening onto it.
+// menu bar's bottom line, and folder tabs opening onto it; hidden menus giving
+// the row to the widget after them.
 #include <velo/Application.h>
 #include <velo/Document.h>
 #include <velo/Menu.h>
@@ -602,8 +603,48 @@ TEST_CASE(menu_bottom_line_has_a_gap_under_the_selected_folder_tab) {
     CHECK(sameColor(pixelColor(surface, middle, line), theme.inputBg));
     CHECK(sameColor(pixelColor(surface, 20, line), SDL_Color{0, 0, 0, 0}));
 
+    // With the menus hidden, the tabs move into their room and still open onto the line
+    bar.setBottomLine(true);
+    bar.setMenusVisible(false);
+    draw();
+    const SDL_Rect moved = tabs.tabRect(1);
+    CHECK_EQ(str(moved), std::string("76,0 40x27"));
+    CHECK(sameColor(pixelColor(surface, moved.x + moved.w / 2, line), theme.inputBg));
+    CHECK(sameColor(pixelColor(surface, 2, line), theme.menuBarLine));  // Before the tabs
+    CHECK(sameColor(pixelColor(surface, 40, line), theme.menuBarLine)); // Under another tab
+
     SDL_DestroyRenderer(renderer);
     SDL_DestroySurface(surface);
+}
+
+TEST_CASE(menu_hidden_menus_give_the_row_to_the_trailing_widget) {
+    auto doc = velo::UIFactory::loadFromMarkup(R"(
+        <Window>
+            <Menu bottomline="true" menusvisible="false">
+                <MenuItem header="_File" />
+                <Label id="after" text="Status" />
+            </Menu>
+            <StackPanel />
+        </Window>)");
+    MenuBar& bar = *doc.menu;
+    CHECK(!bar.menusVisible());
+    CHECK_EQ(bar.measure(fakeText()).x, 4 + 6 * 8); // The padding and the widget
+    velo::layoutTree(bar, {0, 32, 440, MenuBar::kHeight}, fakeText());
+    CHECK_EQ(str(bar.trailingSlot()), std::string("4,32 436x27")); // Where it starts without menus
+    CHECK_EQ(str(bar.trailing()->bounds), std::string("4,32 436x27"));
+    CHECK_EQ(bar.menus()[0]->bounds.w, 0);
+    CHECK_EQ(str(bar.bottomLineRect()), std::string("0,59 440x1")); // The line stays
+
+    // Shown again, the row is as it was
+    bar.setMenusVisible(true);
+    velo::layoutTree(bar, {0, 32, 440, MenuBar::kHeight}, fakeText());
+    CHECK_EQ(str(bar.menus()[0]->bounds), std::string("4,32 52x28"));
+    CHECK_EQ(str(bar.trailingSlot()), std::string("56,32 384x27"));
+    CHECK_EQ(bar.measure(fakeText()).x, 56 + 6 * 8);
+
+    CHECK(MenuBar().menusVisible()); // Shown by default
+    CHECK(loadError(R"(<Window><Menu menusvisible="no" /><StackPanel /></Window>)").find("'true' or 'false'") !=
+          std::string::npos);
 }
 
 TEST_CASE(tab_strip_keeps_its_tab_controls_max_tab_width) {
