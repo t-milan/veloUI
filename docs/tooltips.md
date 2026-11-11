@@ -54,6 +54,16 @@ Changing a tooltip's text while it is up updates it in place; clearing it
 hides it. `Window::toolTipWidget()` and `toolTipRect()` tell which tooltip is
 up and where.
 
+A widget's parts can have tooltips of their own, as the cells of a
+[list view](list-view.md#context-menus-and-tooltips) do. A custom widget
+gets them by calling `setPartToolTips(true)` and overriding
+`toolTipAt(x, y, part)`, which returns the text at a point (empty for none)
+and a number that tells that part from the widget's others; the window then
+treats each part as it treats a widget, hiding the tooltip when the pointer
+leaves the part and showing the next part's after the delay. A part that is
+a widget of its own, such as a tab, is found with `contextTargetAt()`
+instead (see [Context menus](context-menus.md)).
+
 Finding the tooltip under the pointer is a hit test through the widget tree,
 done once per batch of mouse events, not per event: about 80 ns for a widget
 nine containers deep. While the pointer rests, the event loop sleeps until
@@ -62,7 +72,5 @@ the next tooltip is due, so tooltips cost nothing at idle.
 ## Limitations
 
 - No tooltips on menu items, the title bar's buttons or combo box items.
-- A tooltip can't be shown from code, or for a part of a custom widget other
-  than a widget of its own (see `contextTargetAt()` in
-  [Context menus](context-menus.md)).
+- A tooltip can't be shown from code.
 - Text only: no rich text or images.

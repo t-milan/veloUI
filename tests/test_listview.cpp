@@ -1,0 +1,1220 @@
+// ListView: the set of selected rows, markup and its errors, columns and the
+// header (resizing, fitting, hiding, clicks), selecting with the mouse and
+// the keys, type-ahead, scrolling, a million rows and more, then in windows:
+// asking only for the rows in view, context menus and tooltips.
+#include <velo/Application.h>
+#include <velo/Document.h>
+#include <velo/ListView.h>
+#include <velo/Menu.h>
+
+#include <check.h>
+#include <sdl_events.h>
+
+#include <algorithm>
+#include <functional>
+#include <set>
+#include <string>
+#include <vector>
+
+using velo::ListView;
+using velo::ListViewColumn;
+using velo::RowRange;
+using velo::RowSelection;
+using velo::Window;
+using namespace sdltest;
+
+namespace {
+
+constexpr int kCharWidth = 8; // Fake metrics: every byte is 8 px wide, 16 px tall
+constexpr int kRow       = ListView::kRegular.rowHeight;
+constexpr int kHeader    = ListView::kRegular.headerHeight;
+constexpr Uint64 kMs     = 1000000; // Key timestamps are in nanoseconds
+
+std::string ranges(const std::vector<RowRange>& list) {
+    std::string out;
+    for (const RowRange& r : list) {
+        if (!out.empty()) out += ",";
+        out += std::to_string(r.first);
+        if (r.last != r.first) out += "-" + std::to_string(r.last);
+    }
+    return out.empty() ? "(none)" : out;
+}
+
+// Name (200), Size (80, right-aligned), Type (100), with `count` rows named
+// "Item <row>", laid out at (10, 100), 400 wide, the header and ten rows tall
+struct ListFixture {
+    ListView list;
+    float scale = 1.0f;
+    std::function<std::string(size_t)> name = [](size_t row) { return "Item " + std::to_string(row); };
+    std::string text;         // What cellText returned last
+    std::vector<size_t> asked; // The rows cellText was called for
+    int selections = 0;
+    std::vector<std::string> log; // Invoked rows, header clicks, resized columns
+
+    explicit ListFixture(size_t count = 100, float atScale = 1.0f) : scale(atScale) {
+        list.addColumn("Name", 200);
+        list.addColumn("Size", 80).setAlignment(ListViewColumn::Alignment::Right);
+        list.addColumn("Type", 100);
+        list.cellText = [this](size_t row, int column) -> std::string_view {
+            asked.push_back(row);
+            text = column == 0 ? name(row) : column == 1 ? std::to_string(row) + " KB" : std::string("File");
+            return text;
+        };
+        list.onSelectionChanged = [this] { ++selections; };
+        list.onItemInvoked      = [this](size_t row) { log.push_back("!" + std::to_string(row)); };
+        list.onHeaderClicked    = [this](int column) { log.push_back("header " + std::to_string(column)); };
+        list.onColumnResized    = [this](int column, int width) {
+            log.push_back("resized " + std::to_string(column) + " to " + std::to_string(width));
+        };
+        list.setItemCount(count);
+        layOut();
+    }
+
+    ~ListFixture() { SDL_SetModState(SDL_KMOD_NONE); }
+
+    void layOut(int width = 400, int height = kHeader + 10 * kRow) {
+        velo::LayoutContext ctx;
+        ctx.measureText = [](const std::string& s) { return SDL_Point{static_cast<int>(s.size()) * kCharWidth, 16}; };
+        ctx.scale       = scale;
+        list.measure(ctx);
+        list.arrange({10, 100, static_cast<int>(width * scale), static_cast<int>(height * scale)});
+    }
+
+    bool key(SDL_Keycode code, SDL_Keymod mod = SDL_KMOD_NONE, Uint64 at = 0) {
+        SDL_KeyboardEvent e{};
+        e.type      = SDL_EVENT_KEY_DOWN;
+        e.timestamp = at ? at : ++clock * 5000 * kMs; // Far apart unless a test says when
+        e.key       = code;
+        e.mod       = mod;
+        e.down      = true;
+        return list.handleKey(e);
+    }
+    Uint64 clock = 0;
+
+    bool button(Uint32 type, int x, int y, Uint8 which = SDL_BUTTON_LEFT, int clicks = 1) {
+        SDL_Event e{};
+        e.type          = type;
+        e.button.button = which;
+        e.button.down   = type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+        e.button.clicks = static_cast<Uint8>(clicks);
+        e.button.x      = static_cast<float>(x);
+        e.button.y      = static_cast<float>(y);
+        return list.handleEvent(e);
+    }
+    bool press(int x, int y, int clicks = 1) { return button(SDL_EVENT_MOUSE_BUTTON_DOWN, x, y, SDL_BUTTON_LEFT, clicks); }
+    bool release(int x, int y) { return button(SDL_EVENT_MOUSE_BUTTON_UP, x, y); }
+    bool move(int x, int y) {
+        SDL_Event e{};
+        e.type     = SDL_EVENT_MOUSE_MOTION;
+        e.motion.x = static_cast<float>(x);
+        e.motion.y = static_cast<float>(y);
+        return list.handleEvent(e);
+    }
+    void wheel(float notches, float sideways = 0.0f) {
+        SDL_Event e{};
+        e.type          = SDL_EVENT_MOUSE_WHEEL;
+        e.wheel.x       = sideways;
+        e.wheel.y       = notches;
+        e.wheel.mouse_x = 100.0f;
+        e.wheel.mouse_y = 200.0f;
+        list.handleEvent(e);
+    }
+
+    // The middle of a row that is in view
+    SDL_Point at(size_t row) const {
+        const SDL_Rect r = list.rowRect(row);
+        return {list.viewport().x + 50, r.y + r.h / 2};
+    }
+    // A click on a row, with Ctrl and/or Shift held
+    void click(size_t row, SDL_Keymod mod = SDL_KMOD_NONE, int clicks = 1) {
+        SDL_SetModState(mod);
+        const SDL_Point p = at(row);
+        press(p.x, p.y, clicks);
+        release(p.x, p.y);
+        SDL_SetModState(SDL_KMOD_NONE);
+    }
+    void rightPress(int x, int y) { button(SDL_EVENT_MOUSE_BUTTON_DOWN, x, y, SDL_BUTTON_RIGHT); }
+
+    std::string selected() const { return ranges(list.selectedRanges()); }
+    std::string focused() const { return list.focusedRow() ? std::to_string(*list.focusedRow()) : "(none)"; }
+    std::string visible() const { return list.visibleRows() ? ranges({*list.visibleRows()}) : "(none)"; }
+    std::string logged() {
+        std::string out;
+        for (const auto& entry : log) out += (out.empty() ? "" : "; ") + entry;
+        log.clear();
+        return out;
+    }
+};
+
+} // namespace
+
+// --- The set of selected rows ---
+
+TEST_CASE(row_selection_keeps_ranges) {
+    RowSelection s;
+    CHECK(s.empty());
+    CHECK(s.add({5, 9}));
+    CHECK(s.add({20, 20}));
+    CHECK(!s.add({6, 8})); // In it already
+    CHECK_EQ(ranges(s.ranges()), std::string("5-9,20"));
+    CHECK_EQ(s.count(), size_t{6});
+    CHECK(s.contains(5) && s.contains(9) && s.contains(20));
+    CHECK(!s.contains(4) && !s.contains(10) && !s.contains(21));
+
+    // Ranges that touch or overlap become one
+    CHECK(s.add({10, 12}));
+    CHECK_EQ(ranges(s.ranges()), std::string("5-12,20"));
+    CHECK(s.add({0, 3}));
+    CHECK(s.add({4, 4}));
+    CHECK_EQ(ranges(s.ranges()), std::string("0-12,20"));
+    CHECK(s.add({11, 30}));
+    CHECK_EQ(ranges(s.ranges()), std::string("0-30"));
+    CHECK_EQ(s.count(), size_t{31});
+
+    // Removing splits and trims
+    CHECK(s.remove({10, 14}));
+    CHECK_EQ(ranges(s.ranges()), std::string("0-9,15-30"));
+    CHECK(s.remove({0, 0}));
+    CHECK(s.remove({28, 40}));
+    CHECK(!s.remove({10, 14}));
+    CHECK_EQ(ranges(s.ranges()), std::string("1-9,15-27"));
+    CHECK_EQ(s.count(), size_t{22});
+    CHECK(s.remove({5, 20}));
+    CHECK_EQ(ranges(s.ranges()), std::string("1-4,21-27"));
+    CHECK(s.toggle(4));
+    CHECK(s.toggle(10));
+    CHECK_EQ(ranges(s.ranges()), std::string("1-3,10,21-27"));
+    CHECK_EQ(s.count(), size_t{11});
+
+    CHECK(s.clampTo(23));
+    CHECK_EQ(ranges(s.ranges()), std::string("1-3,10,21-22"));
+    CHECK(!s.clampTo(23));
+    CHECK(s.set({7, 8}));
+    CHECK(!s.set({7, 8}));
+    CHECK_EQ(s.count(), size_t{2});
+    CHECK(s.clear());
+    CHECK(!s.clear());
+    CHECK_EQ(s.count(), size_t{0});
+}
+
+TEST_CASE(row_selection_of_a_million_alternate_rows_stays_exact) {
+    RowSelection s;
+    s.set({0, 999999});
+    for (size_t row = 1; row < 2000; row += 2) s.toggle(row);
+    CHECK_EQ(s.count(), size_t{999000});
+    CHECK_EQ(s.ranges().size(), size_t{1001}); // 0, 2... 1998, and 2000 on
+    CHECK(s.contains(0) && !s.contains(1) && s.contains(1998) && !s.contains(1999) && s.contains(2000));
+    s.add({0, 5000});
+    CHECK_EQ(s.ranges().size(), size_t{1});
+    CHECK_EQ(s.count(), size_t{1000000});
+}
+
+// --- Markup ---
+
+TEST_CASE(list_view_is_built_from_markup) {
+    velo::UIDocument doc = velo::UIFactory::loadFromMarkup(R"(
+        <Window title="T">
+            <ListView id="files" compact="true" singleselect="true" scrollstep="60" smoothscroll="true" tooltip="Files">
+                <ListViewColumn header="Name" width="320" minwidth="80" />
+                <ListViewColumn header="Date modified" />
+                <ListViewColumn header="Size" width="90" align="right" resizable="false" visible="false" />
+                <ContextMenu><MenuItem header="_Open" /></ContextMenu>
+            </ListView>
+        </Window>)");
+    auto* list = doc.getById<ListView>("files");
+    CHECK(list != nullptr);
+    if (!list) return;
+    CHECK(list->isCompact());
+    CHECK(list->isSingleSelect());
+    CHECK_EQ(list->scrollStep(), 60);
+    CHECK(list->smoothScrolling());
+    CHECK(list->contextMenu() != nullptr);
+    CHECK_EQ(list->toolTip(), std::string("Files"));
+    CHECK(list->getChildren().empty()); // Columns aren't widgets
+    CHECK_EQ(list->columnCount(), 3);
+    CHECK_EQ(list->column(0)->header(), std::string("Name"));
+    CHECK_EQ(list->column(0)->width(), 320);
+    CHECK_EQ(list->column(0)->minWidth(), 80);
+    CHECK(list->column(0)->isResizable() && list->column(0)->isVisible());
+    CHECK(list->column(0)->alignment() == ListViewColumn::Alignment::Left);
+    CHECK_EQ(list->column(1)->width(), ListViewColumn::kDefaultWidth);
+    CHECK(list->column(2)->alignment() == ListViewColumn::Alignment::Right);
+    CHECK(!list->column(2)->isResizable() && !list->column(2)->isVisible());
+    CHECK(list->column(3) == nullptr);
+    CHECK_EQ(list->itemCount(), size_t{0});
+    CHECK(list->horizontalScrollBar() == velo::ScrollViewer::ScrollBar::Auto);
+}
+
+TEST_CASE(list_view_markup_errors) {
+    auto error = [](const char* markup) {
+        try {
+            velo::UIFactory::loadFromMarkup(markup);
+        } catch (const velo::MarkupError& e) {
+            return std::string(e.what());
+        }
+        return std::string();
+    };
+    CHECK(error(R"(<Window><ListView><Label text="x" /></ListView></Window>)").find("can contain only <ListViewColumn>s") !=
+          std::string::npos);
+    CHECK(error(R"(<Window><ListViewColumn header="x" /></Window>)").find("must be inside a <ListView>") != std::string::npos);
+    CHECK(error(R"(<Window><ListView><ListViewColumn header="x" align="top" /></ListView></Window>)").find("'left', 'center' or 'right'") !=
+          std::string::npos);
+    CHECK(error(R"(<Window><ListView><ListViewColumn header="x" width="0" /></ListView></Window>)").find("invalid width") !=
+          std::string::npos);
+    CHECK(error(R"(<Window><ListView><ListViewColumn text="x" /></ListView></Window>)").find("unknown attribute 'text'") !=
+          std::string::npos);
+    CHECK(error(R"(<Window><ListView rows="3" /></Window>)").find("unknown attribute 'rows'") != std::string::npos);
+}
+
+// --- Layout, columns and the header ---
+
+TEST_CASE(list_view_lays_out_its_header_and_rows) {
+    ListFixture t;
+    CHECK_EQ(t.list.desiredSize().x, 380); // Its columns
+    CHECK_EQ(t.list.desiredSize().y, kHeader + ListView::kDefaultRows * kRow);
+    // 100 rows don't fit: a vertical bar beside the rows, below the header
+    CHECK_EQ(t.list.viewport().y, 100 + kHeader);
+    CHECK_EQ(t.list.viewport().h, 10 * kRow);
+    CHECK_EQ(t.list.viewport().w, 400 - ListView::kBarSize);
+    CHECK_EQ(t.list.extent().y, 100 * kRow);
+    CHECK_EQ(t.list.extent().x, 400 - ListView::kBarSize); // The columns fit: no bar across
+    CHECK_EQ(t.visible(), std::string("0-9"));
+
+    const SDL_Rect name = t.list.headerRect(0), size = t.list.headerRect(1);
+    CHECK(name.x == 10 && name.y == 100 && name.w == 200 && name.h == kHeader);
+    CHECK(size.x == 210 && size.w == 80);
+    const SDL_Rect row = t.list.rowRect(3);
+    CHECK(row.x == 10 && row.y == 100 + kHeader + 3 * kRow && row.h == kRow);
+    const SDL_Rect cell = t.list.cellRect(3, 2);
+    CHECK(cell.x == 290 && cell.y == row.y && cell.w == 100 && cell.h == kRow);
+    CHECK_EQ(t.list.rowRect(10).h, 0); // Out of view
+    CHECK(t.list.rowAt(50, row.y + 5) == std::optional<size_t>(3));
+    CHECK(!t.list.rowAt(50, 100 + 5)); // The header
+
+    // Few rows: no bar, and nothing below them
+    t.list.setItemCount(4);
+    CHECK_EQ(t.list.viewport().w, 400);
+    CHECK_EQ(t.visible(), std::string("0-3"));
+    CHECK(!t.list.rowAt(50, 100 + kHeader + 4 * kRow + 5));
+    t.list.setItemCount(0);
+    CHECK_EQ(t.visible(), std::string("(none)"));
+
+    // Compact rows and header
+    t.list.setItemCount(100);
+    t.list.setCompact(true);
+    t.layOut();
+    CHECK_EQ(t.list.viewport().y, 100 + ListView::kCompact.headerHeight);
+    CHECK_EQ(t.list.rowRect(1).h, ListView::kCompact.rowHeight);
+    CHECK_EQ(t.list.extent().y, 100 * ListView::kCompact.rowHeight);
+}
+
+TEST_CASE(list_view_setting_the_count_asks_for_nothing) {
+    ListFixture t(0);
+    t.asked.clear();
+    t.list.setItemCount(1000000);
+    t.list.refresh();
+    t.list.refreshRows(0, 999999);
+    t.list.selectAll();
+    t.list.scrollToRow(500000);
+    t.list.setFocusedRow(999999);
+    CHECK(t.asked.empty());
+    CHECK_EQ(t.list.selectedCount(), size_t{1000000});
+    CHECK_EQ(t.list.selectedRanges().size(), size_t{1});
+}
+
+TEST_CASE(list_view_columns_resize_by_dragging_their_border) {
+    ListFixture t;
+    const int border = 10 + 200, y = 100 + kHeader / 2;
+    t.move(border + 2, y);
+    t.press(border + 2, y);
+    t.move(border + 42, y);
+    CHECK_EQ(t.list.column(0)->width(), 240);
+    CHECK_EQ(t.list.headerRect(1).x, 250); // The columns after it move
+    CHECK(t.log.empty());                  // Reported when the drag ends
+    t.move(border - 500, y);
+    CHECK_EQ(t.list.column(0)->width(), ListViewColumn::kDefaultMinWidth);
+    t.move(border + 62, y);
+    t.release(border + 62, y);
+    CHECK_EQ(t.list.column(0)->width(), 260);
+    CHECK_EQ(t.logged(), std::string("resized 0 to 260"));
+    t.move(border + 100, y); // The drag is over
+    CHECK_EQ(t.list.column(0)->width(), 260);
+
+    // A press and release without moving reports nothing, nor does it click the header
+    t.press(270 + 80 - 1, y);
+    t.release(270 + 80 - 1, y);
+    CHECK(t.log.empty());
+
+    // A column wider than the view: a bar across, and the header scrolls with the rows
+    t.list.column(0)->setWidth(500);
+    CHECK_EQ(t.list.extent().x, 680);
+    CHECK_EQ(t.list.viewport().h, 10 * kRow - ListView::kBarSize);
+    t.list.scrollTo(100, 0);
+    CHECK_EQ(t.list.headerRect(0).x, -90);
+    CHECK_EQ(t.list.headerRect(0).y, 100);
+    CHECK_EQ(t.list.rowRect(0).x, -90);
+
+    // A column that isn't resizable keeps its width; from code it still changes
+    t.list.scrollTo(0, 0);
+    t.list.column(0)->setWidth(200);
+    t.list.column(0)->setResizable(false);
+    t.press(border, y);
+    t.move(border + 40, y);
+    t.release(border + 40, y);
+    CHECK_EQ(t.list.column(0)->width(), 200);
+    t.list.column(0)->setMinWidth(220);
+    CHECK_EQ(t.list.column(0)->width(), 220);
+    t.list.column(0)->setWidth(10);
+    CHECK_EQ(t.list.column(0)->width(), 220);
+    t.logged();
+}
+
+TEST_CASE(list_view_double_click_on_a_border_fits_the_column) {
+    ListFixture t;
+    t.name = [](size_t row) { return row == 7 ? std::string("A much longer name than the others") : "Item"; };
+    t.list.refresh();
+    const int y = 100 + kHeader / 2;
+    t.press(210, y, 1);
+    t.release(210, y);
+    t.press(210, y, 2);
+    t.release(210, y);
+    // 34 characters and the padding either side
+    CHECK_EQ(t.list.column(0)->width(), 34 * kCharWidth + 2 * ListView::kRegular.cellPadding);
+    CHECK_EQ(t.logged(), std::string("resized 0 to 296"));
+
+    // Only the rows in view count: row 7 has scrolled out. The header still fits.
+    t.list.scrollToRow(30);
+    t.list.scrollToRow(40);
+    t.list.autoSizeColumn(0);
+    const int header = 4 * kCharWidth + 6 + ListView::kRegular.sortArrow; // "Name" and room for the arrow
+    CHECK_EQ(t.list.column(0)->width(), std::max(4 * kCharWidth, header) + 2 * ListView::kRegular.cellPadding);
+    CHECK(t.log.empty()); // From code: no callback
+
+    // With icons, the first column holds one before its text
+    t.list.rowIcon = [](size_t) -> const velo::Image* { return nullptr; };
+    t.list.scrollToRow(0);
+    t.list.autoSizeColumn(0);
+    CHECK_EQ(t.list.column(0)->width(),
+             34 * kCharWidth + 2 * ListView::kRegular.cellPadding + ListView::kIconSize + ListView::kRegular.iconGap);
+}
+
+TEST_CASE(list_view_header_clicks_and_sort_arrow) {
+    ListFixture t;
+    const int y = 100 + kHeader / 2;
+    t.press(250, y);
+    t.release(250, y);
+    CHECK_EQ(t.logged(), std::string("header 1"));
+    t.press(250, y);
+    t.release(50, y); // Released over another header: no click
+    t.press(250, y);
+    t.release(250, y + 100); // Or over the rows
+    CHECK(t.log.empty());
+    CHECK_EQ(t.selected(), std::string("(none)"));
+    CHECK_EQ(t.selections, 0);
+
+    CHECK_EQ(t.list.sortColumn(), -1);
+    t.list.setSortIndicator(1, false);
+    CHECK_EQ(t.list.sortColumn(), 1);
+    CHECK(!t.list.sortAscending());
+    t.list.setSortIndicator(7, true); // No such column
+    CHECK_EQ(t.list.sortColumn(), -1);
+
+    // Columns come and go; the arrow stays with its column
+    t.list.setSortIndicator(2, true);
+    t.list.insertColumn(0, "Icon", 40);
+    CHECK_EQ(t.list.sortColumn(), 3);
+    CHECK_EQ(t.list.headerRect(1).x, 50);
+    t.list.removeColumn(0);
+    CHECK_EQ(t.list.sortColumn(), 2);
+    t.list.removeColumn(2);
+    CHECK_EQ(t.list.sortColumn(), -1);
+    CHECK_EQ(t.list.columnCount(), 2);
+    CHECK_EQ(t.list.desiredSize().x, 380); // Until the next layout
+    t.layOut();
+    CHECK_EQ(t.list.desiredSize().x, 280);
+
+    // A hidden column takes no room and keeps its index
+    t.list.column(0)->setVisible(false);
+    CHECK_EQ(t.list.headerRect(0).w, 0);
+    CHECK_EQ(t.list.headerRect(1).x, 10);
+    t.press(50, y);
+    t.release(50, y);
+    CHECK_EQ(t.logged(), std::string("header 1"));
+    t.list.clearColumns();
+    CHECK_EQ(t.list.columnCount(), 0);
+    t.press(50, y);
+    t.release(50, y);
+    CHECK(t.log.empty());
+}
+
+// --- Selecting with the mouse ---
+
+TEST_CASE(list_view_mouse_selects_like_explorer) {
+    ListFixture t;
+    CHECK_EQ(t.selected(), std::string("(none)"));
+    CHECK_EQ(t.focused(), std::string("(none)"));
+    t.click(2);
+    CHECK_EQ(t.selected(), std::string("2"));
+    CHECK_EQ(t.focused(), std::string("2"));
+    CHECK_EQ(t.selections, 1);
+    t.click(2); // Selected already
+    CHECK_EQ(t.selections, 1);
+
+    t.click(5, SDL_KMOD_LCTRL); // Toggles
+    CHECK_EQ(t.selected(), std::string("2,5"));
+    t.click(2, SDL_KMOD_LCTRL);
+    CHECK_EQ(t.selected(), std::string("5"));
+    CHECK_EQ(t.focused(), std::string("2"));
+    CHECK_EQ(t.selections, 3);
+
+    t.click(4);
+    t.click(7, SDL_KMOD_LSHIFT); // From the anchor
+    CHECK_EQ(t.selected(), std::string("4-7"));
+    CHECK_EQ(t.focused(), std::string("7"));
+    t.click(1, SDL_KMOD_LSHIFT); // The anchor stays
+    CHECK_EQ(t.selected(), std::string("1-4"));
+    t.click(9, SDL_KMOD_LCTRL);
+    t.click(7, static_cast<SDL_Keymod>(SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT)); // Adds from the new anchor
+    CHECK_EQ(t.selected(), std::string("1-4,7-9"));
+    CHECK_EQ(t.list.selectedCount(), size_t{7});
+    CHECK(t.list.isSelected(8) && !t.list.isSelected(5));
+
+    // A press on a selected row keeps the selection until the release
+    t.selections      = 0;
+    const SDL_Point p = t.at(3);
+    t.press(p.x, p.y);
+    CHECK_EQ(t.selected(), std::string("1-4,7-9"));
+    CHECK_EQ(t.focused(), std::string("3"));
+    CHECK_EQ(t.selections, 0);
+    t.release(p.x, p.y);
+    CHECK_EQ(t.selected(), std::string("3"));
+    CHECK_EQ(t.selections, 1);
+
+    // Released elsewhere (a drag): it stays
+    t.click(5, SDL_KMOD_LSHIFT);
+    t.press(p.x, p.y);
+    t.release(p.x, p.y + 3 * kRow);
+    CHECK_EQ(t.selected(), std::string("3-5"));
+
+    // Double-click
+    t.click(6);
+    t.click(6, SDL_KMOD_NONE, 2);
+    CHECK_EQ(t.logged(), std::string("!6"));
+    t.click(7, SDL_KMOD_NONE, 2); // The second press of a double-click landed on another row
+    CHECK(t.log.empty());
+
+    // Other buttons and presses outside do nothing
+    t.button(SDL_EVENT_MOUSE_BUTTON_DOWN, p.x, p.y, SDL_BUTTON_MIDDLE);
+    t.press(p.x, 5);
+    CHECK_EQ(t.selected(), std::string("7"));
+}
+
+TEST_CASE(list_view_press_below_the_rows_clears_the_selection) {
+    ListFixture t(4);
+    t.click(1);
+    t.click(2, SDL_KMOD_LCTRL);
+    const int below = 100 + kHeader + 6 * kRow;
+    SDL_SetModState(SDL_KMOD_LCTRL); // Not with Ctrl or Shift held
+    t.press(50, below);
+    SDL_SetModState(SDL_KMOD_NONE);
+    CHECK_EQ(t.selected(), std::string("1-2"));
+    t.selections = 0;
+    t.press(50, below);
+    t.release(50, below);
+    CHECK_EQ(t.selected(), std::string("(none)"));
+    CHECK_EQ(t.focused(), std::string("2")); // The focused row stays
+    CHECK_EQ(t.selections, 1);
+    t.press(50, below);
+    CHECK_EQ(t.selections, 1);
+}
+
+TEST_CASE(list_view_right_press_selects_for_the_context_menu) {
+    ListFixture t(6);
+    t.click(1);
+    t.click(3, SDL_KMOD_LSHIFT);
+    t.selections = 0;
+
+    SDL_Point p = t.at(2); // A selected row: the selection stays
+    t.rightPress(p.x, p.y);
+    CHECK_EQ(t.selected(), std::string("1-3"));
+    CHECK(t.list.contextRow() == std::optional<size_t>(2));
+    CHECK_EQ(t.focused(), std::string("2"));
+    CHECK_EQ(t.selections, 0);
+
+    p = t.at(5); // Another row: only it
+    t.rightPress(p.x, p.y);
+    CHECK_EQ(t.selected(), std::string("5"));
+    CHECK(t.list.contextRow() == std::optional<size_t>(5));
+    CHECK_EQ(t.selections, 1);
+
+    t.rightPress(50, 100 + kHeader + 8 * kRow); // Below the rows: none
+    CHECK_EQ(t.selected(), std::string("(none)"));
+    CHECK(!t.list.contextRow());
+    CHECK_EQ(t.selections, 2);
+
+    // A key makes it the focused row's again, for Shift+F10 and shortcuts
+    t.key(SDLK_F5);
+    CHECK(t.list.contextRow() == std::optional<size_t>(5));
+}
+
+// --- Selecting with the keys ---
+
+TEST_CASE(list_view_keys_move_the_focused_row_and_select_it) {
+    ListFixture t;
+    CHECK(t.key(SDLK_DOWN)); // Nothing focused yet: the first row
+    CHECK_EQ(t.selected(), std::string("0"));
+    t.key(SDLK_DOWN);
+    t.key(SDLK_DOWN);
+    CHECK_EQ(t.selected(), std::string("2"));
+    CHECK_EQ(t.focused(), std::string("2"));
+    t.key(SDLK_UP);
+    CHECK_EQ(t.selected(), std::string("1"));
+    t.key(SDLK_PAGEDOWN); // Ten rows in view: a page is nine
+    CHECK_EQ(t.selected(), std::string("10"));
+    CHECK_EQ(t.visible(), std::string("1-10")); // Scrolled into view
+    t.key(SDLK_PAGEUP);
+    CHECK_EQ(t.selected(), std::string("1"));
+    t.key(SDLK_END);
+    CHECK_EQ(t.selected(), std::string("99"));
+    CHECK_EQ(t.visible(), std::string("90-99"));
+    CHECK(t.key(SDLK_DOWN)); // At the end: used all the same
+    t.key(SDLK_PAGEDOWN);
+    CHECK_EQ(t.selected(), std::string("99"));
+    t.key(SDLK_HOME);
+    CHECK_EQ(t.selected(), std::string("0"));
+    CHECK_EQ(t.visible(), std::string("0-9"));
+    t.key(SDLK_UP);
+    t.key(SDLK_PAGEUP);
+    CHECK_EQ(t.selected(), std::string("0"));
+    CHECK_EQ(t.selections, 8);
+
+    // Shift selects from the anchor
+    t.key(SDLK_DOWN);
+    t.key(SDLK_DOWN);
+    t.key(SDLK_DOWN, SDL_KMOD_LSHIFT);
+    t.key(SDLK_DOWN, SDL_KMOD_LSHIFT);
+    CHECK_EQ(t.selected(), std::string("2-4"));
+    t.key(SDLK_UP, SDL_KMOD_LSHIFT);
+    CHECK_EQ(t.selected(), std::string("2-3"));
+    t.key(SDLK_HOME, SDL_KMOD_LSHIFT);
+    CHECK_EQ(t.selected(), std::string("0-2"));
+    t.key(SDLK_END, SDL_KMOD_LSHIFT);
+    CHECK_EQ(t.selected(), std::string("2-99"));
+    CHECK_EQ(t.focused(), std::string("99"));
+
+    // Ctrl moves the focused row only; Ctrl+Space toggles it, Space selects it
+    t.key(SDLK_HOME);
+    t.selections = 0;
+    t.key(SDLK_DOWN, SDL_KMOD_LCTRL);
+    t.key(SDLK_DOWN, SDL_KMOD_LCTRL);
+    CHECK_EQ(t.selected(), std::string("0"));
+    CHECK_EQ(t.focused(), std::string("2"));
+    CHECK_EQ(t.selections, 0);
+    t.key(SDLK_SPACE, SDL_KMOD_LCTRL);
+    CHECK_EQ(t.selected(), std::string("0,2"));
+    t.key(SDLK_SPACE, SDL_KMOD_LCTRL);
+    CHECK_EQ(t.selected(), std::string("0"));
+    t.key(SDLK_DOWN, SDL_KMOD_LCTRL);
+    t.key(SDLK_SPACE);
+    CHECK_EQ(t.selected(), std::string("3"));
+    t.key(SDLK_END, SDL_KMOD_LCTRL);
+    CHECK_EQ(t.focused(), std::string("99"));
+    CHECK_EQ(t.visible(), std::string("90-99"));
+    t.key(SDLK_UP, SDL_KMOD_LSHIFT); // From the anchor, where Space left it
+    CHECK_EQ(t.selected(), std::string("3-98"));
+
+    // Ctrl+A
+    t.selections = 0;
+    CHECK(t.key(SDLK_A, SDL_KMOD_LCTRL));
+    CHECK_EQ(t.selected(), std::string("0-99"));
+    t.key(SDLK_A, SDL_KMOD_LCTRL);
+    CHECK_EQ(t.selections, 1);
+
+    // Enter invokes the focused row; keys with Alt are left alone
+    CHECK(t.key(SDLK_RETURN));
+    CHECK_EQ(t.logged(), std::string("!98"));
+    CHECK(!t.key(SDLK_DOWN, SDL_KMOD_LALT));
+    t.list.onItemInvoked = nullptr;
+    CHECK(!t.key(SDLK_RETURN)); // Left for the default button
+
+    ListFixture empty(0);
+    CHECK(!empty.key(SDLK_DOWN));
+    CHECK(!empty.key(SDLK_A, SDL_KMOD_LCTRL));
+}
+
+TEST_CASE(list_view_selection_over_a_million_rows_is_a_single_range) {
+    ListFixture t(1000000);
+    t.asked.clear();
+    t.key(SDLK_DOWN);
+    t.key(SDLK_END, SDL_KMOD_LSHIFT);
+    CHECK_EQ(t.selected(), std::string("0-999999"));
+    CHECK_EQ(t.list.selectedCount(), size_t{1000000});
+    CHECK_EQ(t.visible(), std::string("999990-999999"));
+    t.key(SDLK_HOME);
+    t.key(SDLK_A, SDL_KMOD_LCTRL);
+    CHECK_EQ(t.list.selectedRanges().size(), size_t{1});
+    t.click(4, SDL_KMOD_LCTRL);
+    CHECK_EQ(t.selected(), std::string("0-3,5-999999"));
+    CHECK(t.asked.empty()); // Selecting asks for no texts
+}
+
+TEST_CASE(list_view_single_select_keeps_one_row) {
+    ListFixture t;
+    t.list.selectRange(2, 5);
+    t.list.setSingleSelect(true);
+    CHECK_EQ(t.selected(), std::string("2"));
+    t.click(4);
+    t.click(7, SDL_KMOD_LSHIFT);
+    CHECK_EQ(t.selected(), std::string("7"));
+    t.click(9, SDL_KMOD_LCTRL);
+    CHECK_EQ(t.selected(), std::string("9"));
+    t.click(9, SDL_KMOD_LCTRL);
+    CHECK_EQ(t.selected(), std::string("(none)"));
+    t.click(3);
+    t.key(SDLK_DOWN, SDL_KMOD_LSHIFT);
+    CHECK_EQ(t.selected(), std::string("4"));
+    CHECK(!t.key(SDLK_A, SDL_KMOD_LCTRL));
+    CHECK_EQ(t.selected(), std::string("4"));
+    t.list.selectAll();
+    CHECK_EQ(t.selected(), std::string("0"));
+    t.list.setSelection({{5, 8}, {20, 30}});
+    CHECK_EQ(t.selected(), std::string("5"));
+}
+
+TEST_CASE(list_view_selection_from_code_runs_no_callbacks) {
+    ListFixture t;
+    t.list.selectRow(40);
+    CHECK_EQ(t.selected(), std::string("40"));
+    CHECK_EQ(t.focused(), std::string("40"));
+    CHECK_EQ(t.visible(), std::string("31-40")); // Scrolled to
+    t.list.selectRange(50, 45);
+    CHECK_EQ(t.selected(), std::string("45-50"));
+    t.list.selectRange(10, 12, true);
+    t.list.selectRange(98, 500, true); // Cut off at the last row
+    t.list.selectRange(200, 300, true);
+    CHECK_EQ(t.selected(), std::string("10-12,45-50,98-99"));
+    t.list.setSelection({{90, 95}, {3, 1}, {99, 2000}, {4, 4}});
+    CHECK_EQ(t.selected(), std::string("1-4,90-95,99"));
+    t.list.setFocusedRow(12);
+    CHECK_EQ(t.focused(), std::string("12"));
+    t.list.setFocusedRow(100);
+    CHECK_EQ(t.focused(), std::string("(none)"));
+    t.list.selectAll();
+    CHECK_EQ(t.list.selectedCount(), size_t{100});
+    t.list.clearSelection();
+    t.list.selectRow(100); // No such row
+    CHECK_EQ(t.selected(), std::string("(none)"));
+    CHECK_EQ(t.selections, 0);
+}
+
+TEST_CASE(list_view_changed_data_clears_the_selection) {
+    ListFixture t;
+    t.list.scrollToRow(60);
+    t.list.selectRange(55, 58);
+    t.list.setFocusedRow(57);
+    const int offset = t.list.offset().y;
+
+    t.list.refreshRows(0, 99); // Rows changed: the selection stays
+    CHECK_EQ(t.selected(), std::string("55-58"));
+
+    t.list.refresh();
+    CHECK_EQ(t.selected(), std::string("(none)"));
+    CHECK_EQ(t.focused(), std::string("57"));
+    CHECK_EQ(t.list.offset().y, offset); // Where it was
+
+    t.list.selectRange(55, 58);
+    t.list.setItemCount(200);
+    CHECK_EQ(t.selected(), std::string("(none)"));
+    CHECK_EQ(t.list.offset().y, offset);
+    CHECK_EQ(t.list.extent().y, 200 * kRow);
+
+    // Fewer rows than the scroll position: the last page, and no focused row past the end
+    int scrolls        = 0;
+    t.list.onScrolled = [&] { ++scrolls; };
+    t.list.setItemCount(30);
+    CHECK_EQ(t.visible(), std::string("20-29"));
+    CHECK_EQ(t.focused(), std::string("(none)"));
+    CHECK_EQ(scrolls, 1);
+    CHECK_EQ(t.selections, 0);
+}
+
+// --- Type-ahead ---
+
+TEST_CASE(list_view_typing_selects_the_next_row_starting_with_it) {
+    ListFixture t(8);
+    const std::vector<std::string> names = {"Alpha", "apple", "Banana", "beta", "Cherry", "alps", "Bob 2", "bob's"};
+    t.name = [&](size_t row) { return names[row]; };
+
+    CHECK(t.key(SDLK_B));
+    CHECK_EQ(t.selected(), std::string("2"));
+    CHECK_EQ(t.selections, 1);
+    t.key(SDLK_B); // Long after: the next one
+    CHECK_EQ(t.selected(), std::string("3"));
+    t.key(SDLK_A); // Wraps around, whatever the case
+    CHECK_EQ(t.selected(), std::string("5"));
+    t.key(SDLK_A);
+    CHECK_EQ(t.selected(), std::string("0"));
+    CHECK(t.key(SDLK_Z)); // Nothing starts with it: used, and nothing changes
+    CHECK_EQ(t.selected(), std::string("0"));
+    CHECK(!t.key(SDLK_B, SDL_KMOD_LCTRL)); // Not with Ctrl
+    CHECK(!t.key(SDLK_F2));
+
+    // Characters typed within a second add up
+    Uint64 now = 100000 * kMs;
+    t.key(SDLK_A, SDL_KMOD_NONE, now);
+    CHECK_EQ(t.selected(), std::string("1"));
+    t.key(SDLK_L, SDL_KMOD_NONE, now += 300 * kMs);
+    CHECK_EQ(t.selected(), std::string("5")); // "al": Alps, the next from here
+    t.key(SDLK_P, SDL_KMOD_NONE, now += 900 * kMs);
+    t.key(SDLK_H, SDL_KMOD_NONE, now += 900 * kMs);
+    CHECK_EQ(t.selected(), std::string("0")); // "alph"
+    t.key(SDLK_B, SDL_KMOD_NONE, now += 1100 * kMs); // Too late: starts again
+    CHECK_EQ(t.selected(), std::string("2"));
+
+    // The same letter again goes on to the next row, as there is no "bb"
+    t.key(SDLK_B, SDL_KMOD_NONE, now += 200 * kMs);
+    CHECK_EQ(t.selected(), std::string("3"));
+    t.key(SDLK_B, SDL_KMOD_NONE, now += 200 * kMs);
+    CHECK_EQ(t.selected(), std::string("6"));
+
+    // A space or other character in a name being typed
+    now += 5000 * kMs;
+    t.key(SDLK_B, SDL_KMOD_NONE, now);
+    t.key(SDLK_O, SDL_KMOD_NONE, now += 100 * kMs);
+    t.key(SDLK_B, SDL_KMOD_NONE, now += 100 * kMs);
+    CHECK_EQ(t.selected(), std::string("7")); // "bob", from Bob's on
+    t.key(SDLK_SPACE, SDL_KMOD_NONE, now += 100 * kMs);
+    CHECK_EQ(t.selected(), std::string("6")); // "bob "
+    t.key(SDLK_HOME);
+    t.key(SDLK_B, SDL_KMOD_NONE, now += 5000 * kMs);
+    t.key(SDLK_O, SDL_KMOD_NONE, now += 100 * kMs);
+    t.key(SDLK_B, SDL_KMOD_NONE, now += 100 * kMs);
+    t.key(SDLK_APOSTROPHE, SDL_KMOD_NONE, now += 100 * kMs);
+    CHECK_EQ(t.selected(), std::string("7"));
+
+    // With the first column hidden, the first one that shows is searched
+    t.list.column(0)->setVisible(false);
+    t.key(SDLK_5, SDL_KMOD_NONE, now += 5000 * kMs); // "5 KB"
+    CHECK_EQ(t.selected(), std::string("5"));
+}
+
+TEST_CASE(list_view_type_ahead_asks_the_app_when_it_can) {
+    ListFixture t(1000000);
+    std::vector<std::string> searches;
+    t.list.onFindPrefix = [&](std::string_view text, size_t start) -> std::optional<size_t> {
+        searches.push_back(std::string(text) + "@" + std::to_string(start));
+        if (text == "q") return std::nullopt;
+        if (text == "x") return 5000000; // No such row: ignored
+        return 700000 + text.size();
+    };
+    t.asked.clear();
+    Uint64 now = 100000 * kMs;
+    t.key(SDLK_I, SDL_KMOD_NONE, now);
+    CHECK_EQ(t.selected(), std::string("700001"));
+    CHECK_EQ(t.visible(), std::string("699992-700001"));
+    t.key(SDLK_T, SDL_KMOD_NONE, now += 100 * kMs);
+    CHECK_EQ(t.selected(), std::string("700002"));
+    t.key(SDLK_Q, SDL_KMOD_NONE, now += 5000 * kMs);
+    t.key(SDLK_X, SDL_KMOD_NONE, now += 5000 * kMs);
+    CHECK_EQ(t.selected(), std::string("700002"));
+    t.list.setFocusedRow(999999);
+    t.key(SDLK_I, SDL_KMOD_NONE, now += 5000 * kMs); // After the last row: from the first
+    CHECK_EQ(searches.size(), size_t{5});
+    CHECK_EQ(searches[0], std::string("i@0"));
+    CHECK_EQ(searches[1], std::string("it@700001"));
+    CHECK_EQ(searches[2], std::string("q@700003"));
+    CHECK_EQ(searches[4], std::string("i@0"));
+    CHECK(t.asked.empty()); // No texts read
+}
+
+// --- Scrolling ---
+
+TEST_CASE(list_view_scrolls_itself) {
+    ListFixture t;
+    t.wheel(-1.0f); // A notch: 48 px
+    CHECK_EQ(t.list.offset().y, velo::ScrollViewer::kDefaultStep);
+    CHECK_EQ(t.visible(), std::string("1-11")); // Rows 1 and 11 in part
+    CHECK_EQ(t.list.headerRect(0).y, 100);      // The header stays
+    CHECK_EQ(t.list.rowRect(2).y, 100 + kHeader + 2 * kRow - 48);
+    CHECK(t.list.rowAt(50, 100 + kHeader + 1) == std::optional<size_t>(1));
+    t.list.setScrollStep(kRow);
+    t.wheel(-2.0f);
+    CHECK_EQ(t.list.offset().y, 48 + 2 * kRow);
+    t.wheel(100.0f);
+    CHECK_EQ(t.list.offset().y, 0);
+
+    // scrollToRow() moves as little as it takes
+    t.list.scrollToRow(5);
+    CHECK_EQ(t.list.offset().y, 0);
+    t.list.scrollToRow(10);
+    CHECK_EQ(t.list.offset().y, kRow);
+    t.list.scrollToRow(99);
+    CHECK_EQ(t.visible(), std::string("90-99"));
+    t.list.scrollToRow(50);
+    CHECK_EQ(t.visible(), std::string("50-59"));
+    t.list.scrollToRow(1000); // No such row
+    CHECK_EQ(t.visible(), std::string("50-59"));
+
+    // The hovered row follows the content under a pointer that stays put
+    t.list.scrollTo(0, 0);
+    t.move(50, 100 + kHeader + kRow / 2);
+    CHECK(!t.move(51, 100 + kHeader + kRow / 2)); // The same row: nothing to repaint
+    CHECK(t.move(51, 100 + kHeader + kRow + 1));
+
+    // Left and Right scroll sideways when the columns don't fit
+    CHECK(!t.key(SDLK_RIGHT));
+    t.list.column(0)->setWidth(600);
+    CHECK(t.key(SDLK_RIGHT));
+    CHECK_EQ(t.list.offset().x, t.list.scrollStep());
+    CHECK(t.key(SDLK_LEFT));
+    CHECK_EQ(t.list.offset().x, 0);
+}
+
+TEST_CASE(list_view_scrolls_to_a_row_asked_for_before_its_layout) {
+    ListView list;
+    list.addColumn("Name");
+    list.setItemCount(1000);
+    list.scrollToRow(500);
+    velo::LayoutContext ctx;
+    ctx.measureText = [](const std::string& s) { return SDL_Point{static_cast<int>(s.size()) * kCharWidth, 16}; };
+    list.measure(ctx);
+    list.arrange({0, 0, 300, kHeader + 10 * kRow});
+    CHECK(list.visibleRows() && list.visibleRows()->last == 500);
+}
+
+TEST_CASE(list_view_holds_millions_of_rows_at_300_percent) {
+    ListFixture t(5000000, 3.0f);
+    const int row = 3 * kRow;
+    CHECK_EQ(t.list.rowRect(0).h, row);
+    CHECK_EQ(t.list.extent().y, 480000000); // 5,000,000 rows of 96 px
+    t.list.scrollToRow(4999999);
+    CHECK_EQ(t.list.offset().y, 480000000 - 10 * row);
+    CHECK_EQ(t.visible(), std::string("4999990-4999999"));
+    const SDL_Rect last = t.list.rowRect(4999999);
+    CHECK_EQ(last.y + last.h, t.list.viewport().y + t.list.viewport().h);
+    t.click(4999995);
+    CHECK_EQ(t.selected(), std::string("4999995"));
+    t.key(SDLK_HOME, SDL_KMOD_LSHIFT);
+    CHECK_EQ(t.list.selectedCount(), size_t{4999996});
+    CHECK_EQ(t.visible(), std::string("0-9"));
+    t.list.scrollToRow(2500000);
+    CHECK_EQ(t.visible(), std::string("2499991-2500000"));
+    t.wheel(-1.0f); // 48 logical pixels: a row and a half
+    CHECK_EQ(t.visible(), std::string("2499992-2500002"));
+    CHECK(t.list.rowAt(50, t.list.viewport().y + 1) == std::optional<size_t>(2499992));
+
+    // The most it takes still fits 32-bit pixels at this scale
+    t.list.setItemCount(ListView::kMaxItemCount + 5);
+    CHECK_EQ(t.list.itemCount(), ListView::kMaxItemCount);
+    CHECK_EQ(t.list.extent().y, 960000000);
+    t.list.scrollTo(0, INT_MAX);
+    CHECK(t.list.visibleRows() && t.list.visibleRows()->last == ListView::kMaxItemCount - 1);
+    CHECK(t.list.rowAt(50, t.list.viewport().y + t.list.viewport().h - 1) ==
+          std::optional<size_t>(ListView::kMaxItemCount - 1));
+}
+
+// --- In a window: what is asked for, drawing, context menus and tooltips ---
+
+namespace {
+
+constexpr const char* kWindow = R"(
+    <Window title="Files" width="500" height="400">
+        <ListView id="list">
+            <ListViewColumn header="Name" width="120" />
+            <ListViewColumn header="Size" width="90" align="right" />
+            <ListViewColumn header="Type" width="140" />
+            <ContextMenu id="menu">
+                <MenuItem id="open" header="_Open" shortcut="F7" />
+            </ContextMenu>
+        </ListView>
+    </Window>)";
+
+struct WindowFixture {
+    AppFixture f;
+    Window& window;
+    ListView& list;
+    std::string text;
+    std::vector<size_t> asked;      // Rows asked for their texts
+    std::vector<size_t> askedIcons; // And for their icons and styles
+    std::vector<size_t> askedStyles;
+
+    explicit WindowFixture(size_t count) : window(create(f)), list(*window.getById<ListView>("list")) {
+        list.cellText = [this](size_t row, int column) -> std::string_view {
+            asked.push_back(row);
+            text = column == 0 ? "A file with quite a long name " + std::to_string(row) : column == 1 ? "1 KB" : "File";
+            return text;
+        };
+        list.rowIcon = [this](size_t row) -> const velo::Image* {
+            askedIcons.push_back(row);
+            return nullptr;
+        };
+        list.rowStyle = [this](size_t row) {
+            askedStyles.push_back(row);
+            ListView::RowStyle style;
+            style.dimmed = row % 2 == 1;
+            return style;
+        };
+        list.setItemCount(count);
+        run();
+    }
+
+    static Window& create(AppFixture& f) {
+        f.app.setToolTipTimes({0, 0, 0}); // Tooltips show at once
+        return f.app.createWindow(kWindow);
+    }
+
+    void run() { f.app.processEvents(); }
+    SDL_Point at(size_t row, int column = 0) const {
+        const SDL_Rect cell = list.cellRect(row, column);
+        return {cell.x + cell.w / 2, cell.y + cell.h / 2};
+    }
+    // True if every row in rows is in view, and all rows in view were asked for
+    bool onlyInView(const std::vector<size_t>& rows) const {
+        const auto visible = list.visibleRows();
+        if (!visible) return rows.empty();
+        const std::set<size_t> distinct(rows.begin(), rows.end());
+        return !distinct.empty() && *distinct.begin() >= visible->first && *distinct.rbegin() <= visible->last &&
+               distinct.size() == visible->count();
+    }
+};
+
+} // namespace
+
+TEST_CASE(list_view_asks_only_for_the_rows_in_view) {
+    WindowFixture t(1000000);
+    CHECK(t.list.visibleRows().has_value());
+    const size_t inView = t.list.visibleRows()->count();
+    CHECK(inView >= 8 && inView <= 16);
+    CHECK(t.onlyInView(t.asked));
+    CHECK(t.onlyInView(t.askedIcons));
+    CHECK(t.onlyInView(t.askedStyles));
+    CHECK_EQ(t.asked.size(), inView * 3); // Once per cell
+    CHECK_EQ(t.askedIcons.size(), inView);
+
+    // A repaint with nothing changed asks for nothing
+    t.asked.clear();
+    t.askedIcons.clear();
+    t.askedStyles.clear();
+    t.window.markDirty();
+    t.run();
+    t.list.selectAll();
+    t.run();
+    CHECK(t.asked.empty() && t.askedIcons.empty() && t.askedStyles.empty());
+
+    // Far away: only the rows there
+    t.list.scrollToRow(600000);
+    t.run();
+    CHECK(t.onlyInView(t.asked));
+    CHECK_EQ(t.asked.size(), t.list.visibleRows()->count() * 3);
+
+    // A row down: only the row that came into view
+    t.asked.clear();
+    t.list.scrollBy(0, ListView::kRegular.rowHeight);
+    t.run();
+    CHECK_EQ(t.asked.size(), size_t{3});
+    CHECK(!t.asked.empty() && t.asked.front() == t.list.visibleRows()->last);
+
+    // Changed rows: those in view are asked for again, the others never
+    t.asked.clear();
+    t.list.refreshRows(0, 500000);
+    t.list.refreshRows(700000, 999999);
+    t.run();
+    CHECK(t.asked.empty());
+    const size_t first = t.list.visibleRows()->first;
+    t.list.refreshRows(first + 1, first + 2);
+    t.run();
+    CHECK_EQ(t.asked.size(), size_t{6});
+    CHECK(std::all_of(t.asked.begin(), t.asked.end(), [&](size_t row) { return row == first + 1 || row == first + 2; }));
+
+    // Everything changed, or another count: what is in view, once
+    t.asked.clear();
+    t.list.refresh();
+    t.run();
+    CHECK(t.onlyInView(t.asked));
+    CHECK_EQ(t.asked.size(), t.list.visibleRows()->count() * 3);
+    t.asked.clear();
+    t.list.setItemCount(2000000);
+    t.run();
+    CHECK(t.onlyInView(t.asked));
+    CHECK_EQ(t.asked.size(), t.list.visibleRows()->count() * 3);
+
+    // A narrower column asks for its own cells again, to cut them short
+    t.asked.clear();
+    t.list.column(2)->setWidth(60);
+    t.run();
+    CHECK_EQ(t.asked.size(), t.list.visibleRows()->count());
+}
+
+TEST_CASE(list_view_scrolls_smoothly_millions_of_pixels_down) {
+    AppFixture f;
+    f.app.setAnimations(true);
+    Window& window = f.app.createWindow(kWindow);
+    auto& list     = *window.getById<ListView>("list");
+    list.setItemCount(5000000);
+    f.app.processEvents();
+    list.setSmoothScrolling(true);
+    list.scrollTo(0, 150000000);
+    const int from = list.offset().y;
+
+    // A glide of one notch passes through pixels a float couldn't tell apart there
+    SDL_Event notch{};
+    notch.type           = SDL_EVENT_MOUSE_WHEEL;
+    notch.wheel.windowID = idOf(window);
+    notch.wheel.y        = -1.0f;
+    notch.wheel.mouse_x  = static_cast<float>(list.viewport().x + 50);
+    notch.wheel.mouse_y  = static_cast<float>(list.viewport().y + 50);
+    push(notch);
+    f.app.processEvents();
+    std::set<int> seen = {list.offset().y};
+    for (int frames = 0; list.nextTick() && frames < 100; ++frames) {
+        list.tick(list.nextTick());
+        seen.insert(list.offset().y);
+    }
+    CHECK_EQ(list.offset().y, from + 48);
+    CHECK(seen.size() >= 6);
+    CHECK(std::any_of(seen.begin(), seen.end(), [&](int y) { return (y - from) % 8 != 0; }));
+}
+
+TEST_CASE(list_view_clicks_and_keys_in_a_window) {
+    WindowFixture t(100);
+    int selections            = 0;
+    t.list.onSelectionChanged = [&] { ++selections; };
+    SDL_Point p               = t.at(2);
+    click(t.window, p.x, p.y);
+    t.run();
+    CHECK(t.window.focusedWidget() == &t.list);
+    CHECK_EQ(ranges(t.list.selectedRanges()), std::string("2"));
+    tap(t.window, SDLK_DOWN);
+    tap(t.window, SDLK_DOWN, SDL_KMOD_LSHIFT);
+    t.run();
+    CHECK_EQ(ranges(t.list.selectedRanges()), std::string("3-4"));
+    CHECK_EQ(selections, 3);
+    CHECK(t.window.focusVisible() == false); // A click focused it
+
+    // The wheel scrolls it; a disabled list view takes no input
+    SDL_Event e{};
+    e.type            = SDL_EVENT_MOUSE_WHEEL;
+    e.wheel.windowID  = idOf(t.window);
+    e.wheel.y         = -1.0f;
+    e.wheel.mouse_x   = static_cast<float>(p.x);
+    e.wheel.mouse_y   = static_cast<float>(p.y);
+    push(e);
+    t.run();
+    CHECK_EQ(t.list.offset().y, 48);
+    t.list.setEnabled(false);
+    click(t.window, p.x, p.y);
+    t.run();
+    CHECK_EQ(ranges(t.list.selectedRanges()), std::string("3-4"));
+}
+
+TEST_CASE(list_view_context_menu_knows_its_row) {
+    WindowFixture t(5);
+    auto* menu = t.window.getById<velo::ContextMenu>("menu");
+    std::vector<std::string> opened;
+    menu->onOpening = [&](velo::Widget& target) {
+        CHECK(&target == &t.list);
+        opened.push_back(t.list.contextRow() ? std::to_string(*t.list.contextRow()) : "none");
+    };
+    int commands = 0;
+    t.window.getById<velo::MenuItem>("open")->onClick = [&] { ++commands; };
+
+    SDL_Point p = t.at(3);
+    rightClick(t.window, p.x, p.y);
+    t.run();
+    CHECK(menu->isOpen());
+    CHECK(t.window.focusedWidget() == &t.list);
+    CHECK_EQ(ranges(t.list.selectedRanges()), std::string("3"));
+    tap(t.window, SDLK_ESCAPE);
+    t.run();
+    CHECK(!menu->isOpen());
+
+    // Below the rows: the same menu, for no row
+    const SDL_Rect view = t.list.viewport();
+    rightClick(t.window, view.x + 40, view.y + view.h - 10);
+    t.run();
+    CHECK(menu->isOpen());
+    CHECK_EQ(ranges(t.list.selectedRanges()), std::string("(none)"));
+    tap(t.window, SDLK_ESCAPE);
+    t.run();
+
+    // The Menu key: for the focused row, below it
+    t.list.selectRow(1);
+    tap(t.window, SDLK_APPLICATION);
+    t.run();
+    CHECK(menu->isOpen());
+    if (const SDL_Rect* rect = menu->openRect()) CHECK_EQ(rect->y, t.list.rowRect(1).y + t.list.rowRect(1).h);
+    tap(t.window, SDLK_ESCAPE);
+    t.run();
+
+    // A shortcut of the menu: for the focused row too
+    rightClick(t.window, p.x, p.y);
+    t.run();
+    tap(t.window, SDLK_ESCAPE);
+    t.run();
+    t.list.setFocusedRow(4);
+    tap(t.window, SDLK_F7);
+    t.run();
+    CHECK_EQ(commands, 1);
+    CHECK_EQ(opened.size(), size_t{5});
+    if (opened.size() == 5) {
+        CHECK_EQ(opened[0], std::string("3"));
+        CHECK_EQ(opened[1], std::string("none"));
+        CHECK_EQ(opened[2], std::string("1"));
+        CHECK_EQ(opened[4], std::string("4"));
+    }
+}
+
+TEST_CASE(list_view_cut_cells_show_their_text_as_a_tooltip) {
+    WindowFixture t(20);
+    // The names don't fit their column; "File" fits its own
+    SDL_Point p = t.at(2, 0);
+    Uint64 part = 0, other = 0;
+    CHECK_EQ(t.list.toolTipAt(p.x, p.y, part), std::string("A file with quite a long name 2"));
+    CHECK(part != 0);
+    CHECK_EQ(t.list.toolTipAt(p.x + 3, p.y + 3, other), std::string("A file with quite a long name 2"));
+    CHECK_EQ(other, part); // The same cell
+    SDL_Point fits = t.at(2, 2);
+    CHECK(t.list.toolTipAt(fits.x, fits.y, other).empty());
+    CHECK_EQ(other, Uint64{0});
+
+    mouseMove(t.window, p.x, p.y);
+    t.run();
+    CHECK(t.window.toolTipWidget() == &t.list);
+    const SDL_Rect shown = t.window.toolTipRect() ? *t.window.toolTipRect() : SDL_Rect{0, 0, 0, 0};
+
+    // On to the next row's name: another tooltip, at the pointer's new place
+    SDL_Point next = t.at(3, 0);
+    mouseMove(t.window, next.x, next.y);
+    t.run();
+    CHECK(t.window.toolTipWidget() == &t.list);
+    CHECK(t.window.toolTipRect() && t.window.toolTipRect()->y == shown.y + ListView::kRegular.rowHeight);
+    CHECK_EQ(t.list.toolTipAt(next.x, next.y, other), std::string("A file with quite a long name 3"));
+    CHECK(other != part && other != 0);
+
+    // A cell that fits has none
+    mouseMove(t.window, fits.x, fits.y);
+    t.run();
+    CHECK(t.window.toolTipWidget() == nullptr);
+
+    // A row's own tooltip, over any of its cells; rows without one go on as before
+    t.list.rowToolTip = [](size_t row) -> std::string_view { return row == 2 ? "Second row" : ""; };
+    t.list.refresh();
+    t.run();
+    CHECK_EQ(t.list.toolTipAt(fits.x, fits.y, part), std::string("Second row"));
+    CHECK_EQ(t.list.toolTipAt(p.x, p.y, other), std::string("Second row"));
+    CHECK_EQ(other, part);
+    CHECK_EQ(t.list.toolTipAt(next.x, next.y, other), std::string("A file with quite a long name 3"));
+    mouseMove(t.window, fits.x, fits.y + 1);
+    t.run();
+    CHECK(t.window.toolTipWidget() == &t.list);
+
+    // Wide enough for the names: no tooltips left, but the list view's own
+    t.list.rowToolTip = nullptr;
+    t.list.column(0)->setWidth(400);
+    t.run();
+    next = t.at(3, 0);
+    CHECK(t.list.toolTipAt(next.x, next.y, other).empty());
+    t.list.setToolTip("Files");
+    CHECK_EQ(t.list.toolTipAt(next.x, next.y, other), std::string("Files"));
+    CHECK_EQ(other, Uint64{0});
+}

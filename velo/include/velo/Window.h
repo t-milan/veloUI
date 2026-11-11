@@ -328,7 +328,8 @@ private:
     void closeContextMenu();
 
     // Tooltips
-    Widget* toolTipAt(int x, int y) const; // Whose tooltip shows at x, y; null if none
+    Widget* toolTipAt(int x, int y, Uint64& part) const; // Whose tooltip shows at x, y, and for which part of it (Widget::toolTipAt()); null if none
+    const std::string& toolTipText() const; // tipWidget_'s, for the part under the pointer
     bool toolTipsAllowed() const;
     void pointerInput(const SDL_Event& event); // Follows the pointer and buttons for tooltips
     void updateToolTip(Uint64 now);            // From tick(): shows, moves on or hides
@@ -401,6 +402,7 @@ private:
     // Tooltips: the widget under the pointer whose tooltip is up, or due at tipDue_
     std::unique_ptr<detail::ToolTip> toolTip_;
     Widget* tipWidget_    = nullptr;
+    Uint64 tipPart_       = 0;        // The part of tipWidget_ it is for (Widget::toolTipAt())
     SDL_Point tipPointer_ = {-1, -1}; // Last pointer position, in window coordinates
     bool tipMoved_        = false;    // The pointer moved since the last updateToolTip()
     bool tipBlocked_      = false;    // No more for tipWidget_ (after a click, a key or the duration)

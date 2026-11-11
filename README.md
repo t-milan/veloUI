@@ -87,6 +87,12 @@ without a window.
   their children when first expanded, and per-item tooltips and context
   menus, in regular or compact rows; only the rows in view are drawn. See
   [Tree views](docs/tree-view.md).
+- **List views.** A details view like Explorer's, `ListView`, for any number
+  of rows: the app says how many there are and supplies the texts and icons
+  of the rows in view, so a million rows cost what forty do. Resizable
+  columns with sort arrows, Explorer's multiple selection with the mouse and
+  keys, type-ahead, and tooltips for texts that are cut short. See
+  [List views](docs/list-view.md).
 
 ## Project layout
 
@@ -262,7 +268,7 @@ The [docs](docs/README.md) cover each part of the library in depth:
 - Widgets: [Disabled widgets](docs/disabled-widgets.md),
   [Tooltips](docs/tooltips.md), [Text styles](docs/text-styles.md), [Text boxes](docs/text-boxes.md),
   [Check boxes, radio buttons and combo boxes](docs/choices.md),
-  [Tabs](docs/tabs.md), [Tree views](docs/tree-view.md) and
+  [Tabs](docs/tabs.md), [Tree views](docs/tree-view.md), [List views](docs/list-view.md) and
   [Icon buttons, images and sliders](docs/toolbars.md)
 - [Themes](docs/themes.md), [High DPI](docs/high-dpi.md) and
   [Window chrome](docs/window-chrome.md)
@@ -271,7 +277,7 @@ The [docs](docs/README.md) cover each part of the library in depth:
 ## Current limitations
 
 - Widgets: `StackPanel`, `Grid`, `ScrollViewer`, `Label`, `Button`, `TextBox`,
-  `CheckBox`, `RadioButton`, `ComboBox`, `TabControl`, `TabStrip`, `TreeView`,
+  `CheckBox`, `RadioButton`, `ComboBox`, `TabControl`, `TabStrip`, `TreeView`, `ListView`,
   `IconButton` and `Slider`. Only labels wrap their text.
 - One font family, with text sizes and weights limited to five label styles.
 - Only Windows has been tested: the build, custom chrome (on Windows 11) and

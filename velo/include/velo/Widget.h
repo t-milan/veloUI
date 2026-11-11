@@ -90,6 +90,7 @@ enum class Glyph {
     ChevronDown, // Combo box arrow
     Cross,       // Close button, corner to corner
     ChevronRight, // Tree view's collapsed item
+    ChevronUp,   // List view's ascending sort arrow
 };
 void drawGlyph(SDL_Renderer* renderer, Glyph glyph, const SDL_Rect& rect, SDL_Color color);
 
@@ -374,6 +375,18 @@ public:
     const std::string& toolTip() const { return toolTip_; }
     void setToolTip(std::string text) { toolTip_ = std::move(text); }
 
+    // For a widget whose parts have tooltips of their own, such as a list
+    // view's cells, once it has called setPartToolTips(): the tooltip at x, y
+    // (window coordinates, inside the widget), empty for none, and in part a
+    // number that tells that part from the widget's others. The window treats
+    // the parts like widgets: a tooltip goes when the pointer leaves its
+    // part, and the next part's shows after the usual delay. The reference
+    // must stay valid until the next call.
+    virtual const std::string& toolTipAt(int /*x*/, int /*y*/, Uint64& part) {
+        part = 0;
+        return toolTip_;
+    }
+
     // Opened by a right-click on the widget, or with Shift+F10 or the Menu key
     // while it has focus; null for none. Replaces (and destroys) the menu it
     // had. A text box has a standard menu (Cut, Copy, Paste...) until it is
@@ -542,6 +555,9 @@ protected:
     // setContextMenu(), such as a text box's Cut, Copy and Paste; null for none
     virtual ContextMenu* standardContextMenu() { return nullptr; }
 
+    // Makes the window ask toolTipAt() rather than toolTip()
+    void setPartToolTips(bool on) { partToolTips_ = on; }
+
     // From handleKey(): asks the window to focus another of its widgets, as the
     // arrow keys move between radio buttons. Focus rings then show.
     void passFocus(Widget& to) { focusRequest_ = &to; }
@@ -618,6 +634,7 @@ private:
     bool enabled_         = true;  // Its own setting; isEnabled() also asks the widgets around it
     bool visible_         = true;  // Its own setting; isVisible() also asks the widgets around it
     bool ticking_         = false; // In its window's list of widgets to tick (startTicking())
+    bool partToolTips_    = false; // Its tooltips come from toolTipAt()
     Widget* parent_       = nullptr;
     Widget* focusRequest_ = nullptr; // Set by passFocus(), taken by the window
     Widget* pressedChild_ = nullptr; // The child a held press went to; null for none

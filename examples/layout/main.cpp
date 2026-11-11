@@ -10,10 +10,14 @@
 // buttons and tabs; right-clicking a tab offers to rename or move it, the system
 // summary to copy it, and the note's text box has its standard Cut/Copy/Paste menu.
 // The Devices tab holds a tree view whose USB devices load when first expanded;
-// right-clicking it offers its compact rows.
+// right-clicking it offers its compact rows. The Files tab holds a list view
+// of 100,000 rows that are made up as they scroll into view: click a header
+// to sort, drag a header's border to resize its column, type to find a name.
 #include <velo/Application.h>
 #include <velo/ComboBox.h>
 #include <velo/Grid.h>
+#include <velo/Image.h>
+#include <velo/ListView.h>
 #include <velo/Menu.h>
 #include <velo/MessageBox.h>
 #include <velo/ScrollViewer.h>
@@ -27,10 +31,14 @@
 #include <SDL3/SDL_main.h> // Entry point: WinMain on Windows
 #include <SDL3/SDL_messagebox.h>
 
+#include <algorithm>
+#include <cstdio>
 #include <exception>
 #include <memory>
+#include <numeric>
 #include <string>
 #include <string_view>
+#include <vector>
 
 int main(int argc, char* argv[]) try {
     constexpr std::string_view kMarkup = R"xaml(
@@ -139,6 +147,20 @@ int main(int argc, char* argv[]) try {
                                 </TreeViewItem>
                             </TreeView>
                         </ScrollViewer>
+                    </TabItem>
+                    <TabItem header="Files" tooltip="A list view of 100,000 rows">
+                        <ListView id="lstFiles" compact="true" margin="0,12,0,0" smoothscroll="true">
+                            <ListViewColumn header="Name" width="190" minwidth="80" />
+                            <ListViewColumn header="Date modified" width="120" />
+                            <ListViewColumn header="Type" width="110" />
+                            <ListViewColumn header="Size" width="80" align="right" />
+                            <ContextMenu>
+                                <MenuItem id="mnuOpenFile" header="_Open" />
+                                <MenuItem id="mnuSelectAllFiles" header="Select _All" shortcut="Ctrl+A" />
+                                <Separator />
+                                <MenuItem id="mnuCompactFiles" header="_Compact" checked="true" />
+                            </ContextMenu>
+                        </ListView>
                     </TabItem>
                     <TabItem header="About">
                         <ScrollViewer margin="0,12,0,0">
@@ -253,6 +275,89 @@ int main(int argc, char* argv[]) try {
     // Its context menu switches it to smaller rows in the caption font and back
     auto* compactTree    = window.getById<velo::MenuItem>("mnuCompactTree");
     compactTree->onClick = [devices, compactTree]() { devices->setCompact(compactTree->isChecked()); };
+
+    // The file list holds no rows: it asks for the texts of the rows in view,
+    // which are made up from the row's number. Sorting orders the numbers.
+    constexpr size_t kFiles = 100000;
+    struct Files {
+        std::vector<Uint32> order; // The file shown in each row
+        int sortColumn = 0;
+        bool ascending = true;
+        char text[48]  = "";
+
+        static Uint32 mix(Uint32 n) { return (n * 2654435761u) ^ (n >> 7); } // Looks random, stays the same
+        static const char* type(Uint32 file) {
+            static const char* const kTypes[] = {"Text document", "PNG image", "PDF document", "Spreadsheet"};
+            return kTypes[mix(file) % 4];
+        }
+        static Uint32 size(Uint32 file) { return 1 + mix(file + 17) % 250000; } // KB
+        static Uint32 day(Uint32 file) { return mix(file + 3) % 3650; }          // Days since 2015-01-01
+        std::string_view cell(size_t row, int column) {
+            static const char* const kExtensions[] = {"txt", "png", "pdf", "xlsx"};
+            const Uint32 file = order[row];
+            switch (column) {
+            case 0:  std::snprintf(text, sizeof text, "File %06u.%s", static_cast<unsigned>(file + 1), kExtensions[mix(file) % 4]); break;
+            case 1: {
+                const Uint32 d = day(file);
+                std::snprintf(text, sizeof text, "%04u-%02u-%02u", 2015 + d / 365, 1 + d % 365 / 31, 1 + d % 365 % 31 % 28);
+                break;
+            }
+            case 2:  return type(file);
+            default: std::snprintf(text, sizeof text, "%u KB", static_cast<unsigned>(size(file))); break;
+            }
+            return text;
+        }
+        void sort() {
+            std::iota(order.begin(), order.end(), 0u);
+            auto key = [this](Uint32 file) -> Uint32 {
+                return sortColumn == 1 ? day(file) : sortColumn == 2 ? mix(file) % 4 : sortColumn == 3 ? size(file) : file;
+            };
+            if (sortColumn != 0) std::stable_sort(order.begin(), order.end(), [&](Uint32 a, Uint32 b) { return key(a) < key(b); });
+            if (!ascending) std::reverse(order.begin(), order.end());
+        }
+    } fileModel;
+    fileModel.order.resize(kFiles);
+    fileModel.sort();
+    const std::shared_ptr<velo::Image> fileIcon = velo::Image::fromSvg(
+        R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M3.5 1.5h6l3 3v10h-9z" fill="#fff" stroke="#7a7a7a"/><path d="M9.5 1.5v3h3" fill="none" stroke="#7a7a7a"/></svg>)");
+    auto* files     = window.getById<velo::ListView>("lstFiles");
+    files->cellText = [&fileModel](size_t row, int column) { return fileModel.cell(row, column); };
+    files->rowIcon  = [fileIcon](size_t) -> const velo::Image* { return fileIcon.get(); };
+    files->rowStyle = [&fileModel](size_t row) {
+        velo::ListView::RowStyle style;
+        style.dimmed = fileModel.order[row] % 23 == 22; // A "hidden" file now and then
+        return style;
+    };
+    files->setItemCount(kFiles);
+    files->setSortIndicator(0, true);
+    files->onHeaderClicked = [&fileModel, files](int column) {
+        fileModel.ascending  = column == fileModel.sortColumn ? !fileModel.ascending : true;
+        fileModel.sortColumn = column;
+        fileModel.sort();
+        files->setSortIndicator(column, fileModel.ascending);
+        files->refresh();
+    };
+    files->onSelectionChanged = [&, files]() {
+        const size_t count = files->selectedCount();
+        status->setText(count == 1 ? "Selected " + std::string(fileModel.cell(files->selectedRanges()[0].first, 0))
+                                   : "Selected " + std::to_string(count) + " files");
+    };
+    files->onItemInvoked   = [&](size_t row) { status->setText("Opened " + std::string(fileModel.cell(row, 0))); };
+    files->onColumnResized = [&, files](int column, int width) {
+        status->setText(files->column(column)->header() + " is " + std::to_string(width) + " px wide");
+    };
+    // Its context menu is for the row under the pointer, or for none below the rows
+    auto* openFile = window.getById<velo::MenuItem>("mnuOpenFile");
+    files->contextMenu()->onOpening = [files, openFile](velo::Widget&) { openFile->setEnabled(files->contextRow().has_value()); };
+    openFile->onClick = [&, files]() {
+        if (files->contextRow()) status->setText("Opened " + std::string(fileModel.cell(*files->contextRow(), 0)));
+    };
+    window.getById<velo::MenuItem>("mnuSelectAllFiles")->onClick = [&, files]() {
+        files->selectAll();
+        status->setText("Selected " + std::to_string(files->selectedCount()) + " files");
+    };
+    auto* compactFiles    = window.getById<velo::MenuItem>("mnuCompactFiles");
+    compactFiles->onClick = [files, compactFiles]() { files->setCompact(compactFiles->isChecked()); };
 
     // The system summary's context menu copies it, a line per row of its grid
     window.getById<velo::MenuItem>("mnuCopySummary")->onClick = [&]() {

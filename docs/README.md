@@ -29,6 +29,9 @@ Start with the [README](../README.md) for building VeloUI and a first program.
 - [Tabs](tabs.md): `TabControl`, reordering, renaming and closing tabs
 - [Tree views](tree-view.md): `TreeView`, expanding, selecting, clicks,
   items loaded on demand, bold, italic and colored items
+- [List views](list-view.md): `ListView`, a details view of any number of
+  rows that the app supplies as they come into view; columns, sorting
+  arrows, multiple selection, type-ahead
 - [Icon buttons, images and sliders](toolbars.md): toolbar buttons with PNG,
   BMP or SVG icons, button groups and `Slider`
 - [Themes](themes.md): the built-in themes and making your own
@@ -52,6 +55,8 @@ velo/include/velo/
   Icon.h                 WindowIcon: a window's icon at every size; the built-in app icon
   IconButton.h           flat toolbar button showing an image; checkable, grouped, dropdown menu
   Image.h                images from PNG, BMP and SVG files, SVG text or surfaces, drawn at any size
+  ListView.h             ListView and ListViewColumn: rows of cells under column headers, supplied by
+                         the app for the rows in view; RowSelection and RowRange
   Markup.h               XAML-lite parser
   Menu.h                 MenuBar, MenuItem, ContextMenu and keyboard Shortcut parsing
   MessageBox.h           showMessageBox(): modal message box with buttons

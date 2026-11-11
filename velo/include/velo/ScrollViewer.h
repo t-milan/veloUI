@@ -180,8 +180,31 @@ public:
 protected:
     SDL_Point measureContent(const LayoutContext& ctx, SDL_Point available) override;
 
+    // For a scroll viewer that draws what it scrolls itself rather than
+    // holding it as a child, as ListView draws its rows:
+    //
+    // The size of what it scrolls, in window pixels, asked for at every
+    // layout. The default is its content's desired size.
+    virtual SDL_Point contentSize() const;
+
+    // Window pixels at its top that don't scroll, such as a list view's
+    // header: the viewport and the vertical bar start below them
+    virtual int topInset() const { return 0; }
+
+    // offset() changed, however it did; called before onScrolled
+    virtual void offsetChanged() {}
+
+    // Draws the scroll bars, the last part of render()
+    void renderBars(RenderContext& ctx);
+
+    // Whether x, y is on a scroll bar, and whether a bar's thumb is being
+    // dragged: mouse input a subclass leaves to ScrollViewer::handleEvent()
+    bool overBar(int x, int y) const { return barAt(x, y) != Part::None; }
+    bool draggingBar() const { return dragging_ != Part::None; }
+
 private:
     enum class Part { None, Vertical, Horizontal }; // A scroll bar
+    struct Position { double x, y; };               // Exact also millions of pixels along
 
     bool scrolls(ScrollBar bar) const { return bar != ScrollBar::Disabled; }
     SDL_Point clamped(int x, int y) const; // To the content, once laid out
@@ -221,7 +244,7 @@ private:
     bool smooth_        = false;
     int smoothTime_     = kDefaultSmoothScrollTime; // Milliseconds a notch glides
     SDL_Point target_   = {0, 0};  // Where it glides to; offset_ while it doesn't
-    SDL_FPoint glide_   = {0, 0};  // Where the glide is, in fractions of a pixel
+    Position glide_     = {0, 0};  // Where the glide is, in fractions of a pixel
     bool gliding_       = false;
     bool firstFrame_    = false;   // The glide's first frame is still to come: it is due at once
     Uint64 lastFrame_   = 0;       // When the glide started or last moved (SDL_GetTicks())

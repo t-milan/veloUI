@@ -97,25 +97,23 @@ SDL_Point ScrollViewer::measureContent(const LayoutContext& ctx, SDL_Point avail
 }
 
 void ScrollViewer::layout(const SDL_Rect& rect) {
-    bounds          = rect;
-    SDL_Point wants = {0, 0};
-    for (const auto& child : children) {
-        wants.x = std::max(wants.x, child->desiredSize().x);
-        wants.y = std::max(wants.y, child->desiredSize().y);
-    }
+    bounds                = rect;
+    const SDL_Point wants = contentSize();
 
     const int barSize      = px(kBarSize);
-    std::tie(barV_, barH_) = barsFor(wants, {rect.w, rect.h});
+    const int top          = std::min(topInset(), rect.h);
+    std::tie(barV_, barH_) = barsFor(wants, {rect.w, rect.h - top});
 
-    viewport_ = {rect.x, rect.y, std::max(rect.w - (barV_ ? barSize : 0), 0),
-                 std::max(rect.h - (barH_ ? barSize : 0), 0)};
+    viewport_ = {rect.x, rect.y + top, std::max(rect.w - (barV_ ? barSize : 0), 0),
+                 std::max(rect.h - top - (barH_ ? barSize : 0), 0)};
 
     // At another scale, the same content is scrolled the same part of the way
     const SDL_Point before = offset_;
     if (scale() != offsetScale_) {
         const float ratio = scale() / offsetScale_;
-        auto rescale      = [ratio](SDL_Point p) {
-            return SDL_Point{static_cast<int>(SDL_lroundf(p.x * ratio)), static_cast<int>(SDL_lroundf(p.y * ratio))};
+        auto rescale      = [ratio](SDL_Point p) { // In doubles: a long list is millions of pixels tall
+            return SDL_Point{static_cast<int>(std::lround(static_cast<double>(p.x) * ratio)),
+                             static_cast<int>(std::lround(static_cast<double>(p.y) * ratio))};
         };
         offset_      = rescale(offset_);
         target_      = rescale(target_);
@@ -129,7 +127,7 @@ void ScrollViewer::layout(const SDL_Rect& rect) {
     const SDL_Point most = maxOffset();
     offset_   = {std::clamp(offset_.x, 0, most.x), std::clamp(offset_.y, 0, most.y)};
     target_   = {std::clamp(target_.x, 0, most.x), std::clamp(target_.y, 0, most.y)};
-    glide_    = {std::clamp(glide_.x, 0.0f, static_cast<float>(most.x)), std::clamp(glide_.y, 0.0f, static_cast<float>(most.y))};
+    glide_    = {std::clamp(glide_.x, 0.0, static_cast<double>(most.x)), std::clamp(glide_.y, 0.0, static_cast<double>(most.y))};
     laidOut_  = true;
     if (gliding_) startTicking(); // Gliding when it left a tree and came into this one
     arrangeContent();
@@ -145,7 +143,17 @@ void ScrollViewer::setVerticalBarRange(std::optional<BarRange> range) {
     invalidate(layout);
 }
 
+SDL_Point ScrollViewer::contentSize() const {
+    SDL_Point wants = {0, 0};
+    for (const auto& child : children) {
+        wants.x = std::max(wants.x, child->desiredSize().x);
+        wants.y = std::max(wants.y, child->desiredSize().y);
+    }
+    return wants;
+}
+
 void ScrollViewer::scrolled() {
+    offsetChanged();
     if (!onScrolled) return;
     notify([this] {
         if (onScrolled) onScrolled(); // May have been cleared since
@@ -177,7 +185,7 @@ bool ScrollViewer::scrollTo(int x, int y, Scroll how) {
     stopGliding();
     if (to.x == offset_.x && to.y == offset_.y) return false;
     offset_ = target_ = to;
-    glide_            = {static_cast<float>(to.x), static_cast<float>(to.y)};
+    glide_            = {static_cast<double>(to.x), static_cast<double>(to.y)};
     if (laidOut_) arrangeContent();
     invalidate(false); // Moves the content without measuring it
     scrolled();
@@ -214,7 +222,7 @@ bool ScrollViewer::glideTo(SDL_Point to) {
     if (!gliding_) {
         gliding_    = true;
         firstFrame_ = true;
-        glide_      = {static_cast<float>(offset_.x), static_cast<float>(offset_.y)};
+        glide_      = {static_cast<double>(offset_.x), static_cast<double>(offset_.y)};
         frameTime_  = frameTime(window()->sdlWindow());
         lastFrame_  = SDL_GetTicks();
     }
@@ -225,7 +233,7 @@ bool ScrollViewer::glideTo(SDL_Point to) {
 void ScrollViewer::stopGliding() {
     gliding_ = false;
     target_  = offset_;
-    glide_   = {static_cast<float>(offset_.x), static_cast<float>(offset_.y)};
+    glide_   = {static_cast<double>(offset_.x), static_cast<double>(offset_.y)};
 }
 
 Uint64 ScrollViewer::nextTick() const {
@@ -238,15 +246,15 @@ bool ScrollViewer::tick(Uint64 now) {
     if (!gliding_ || now < nextTick()) return false;
     const Uint64 elapsed = firstFrame_ ? frameTime_ : now - lastFrame_; // The first as if a frame had passed
     const float tau      = static_cast<float>(smoothTime_) / kNotchSettles;
-    const float keep     = std::exp(-static_cast<float>(elapsed) / tau);
+    const double keep    = std::exp(-static_cast<float>(elapsed) / tau);
     firstFrame_          = false;
     lastFrame_           = now;
     glide_               = {target_.x + (glide_.x - target_.x) * keep, target_.y + (glide_.y - target_.y) * keep};
-    if (std::fabs(glide_.x - target_.x) < 0.5f && std::fabs(glide_.y - target_.y) < 0.5f) {
-        glide_   = {static_cast<float>(target_.x), static_cast<float>(target_.y)};
+    if (std::fabs(glide_.x - target_.x) < 0.5 && std::fabs(glide_.y - target_.y) < 0.5) {
+        glide_   = {static_cast<double>(target_.x), static_cast<double>(target_.y)};
         gliding_ = false; // There
     }
-    const SDL_Point at = {static_cast<int>(SDL_lroundf(glide_.x)), static_cast<int>(SDL_lroundf(glide_.y))};
+    const SDL_Point at = {static_cast<int>(std::lround(glide_.x)), static_cast<int>(std::lround(glide_.y))};
     if (at.x == offset_.x && at.y == offset_.y) return false;
     offset_ = at;
     // On a page that isn't shown (a tab control's), the content keeps its empty
@@ -424,7 +432,7 @@ bool ScrollViewer::wheel(const SDL_Event& event) {
 // --- Scroll bars ---
 
 SDL_Rect ScrollViewer::barRect(Part part) const {
-    if (part == Part::Vertical && barV_) return {viewport_.x + viewport_.w, bounds.y, px(kBarSize), viewport_.h};
+    if (part == Part::Vertical && barV_) return {viewport_.x + viewport_.w, viewport_.y, px(kBarSize), viewport_.h};
     if (part == Part::Horizontal && barH_) return {bounds.x, viewport_.y + viewport_.h, viewport_.w, px(kBarSize)};
     return {0, 0, 0, 0};
 }
@@ -537,7 +545,10 @@ void ScrollViewer::render(RenderContext& ctx) {
         ClipScope clip(ctx.renderer, viewport_);
         if (!clip.empty()) Widget::render(ctx);
     }
+    renderBars(ctx);
+}
 
+void ScrollViewer::renderBars(RenderContext& ctx) {
     // Windows 11 style: a thin thumb that thickens, over a shaded track, while
     // the pointer is over the bar
     for (const Part part : {Part::Vertical, Part::Horizontal}) {

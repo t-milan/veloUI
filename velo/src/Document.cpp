@@ -6,6 +6,7 @@
 #include "velo/GridSplitter.h"
 #include "velo/IconButton.h"
 #include "velo/Image.h"
+#include "velo/ListView.h"
 #include "velo/ScrollViewer.h"
 #include "velo/Slider.h"
 #include "velo/TabControl.h"
@@ -355,7 +356,8 @@ std::optional<CustomElement> customElement(const std::string& tag) {
 constexpr std::string_view kBuiltInElements[] = {
     "Window", "Menu", "MenuItem", "Separator", "ContextMenu", "DropdownMenu", "StackPanel", "Grid", "GridSplitter",
     "Border", "ScrollViewer", "Label", "Button", "IconButton", "Slider", "TextBox", "CheckBox", "RadioButton",
-    "ComboBox", "Item", "TabControl", "TabItem", "TabStrip", "TreeView", "TreeViewItem",
+    "ComboBox", "Item", "TabControl", "TabItem", "TabStrip", "TreeView", "TreeViewItem", "ListView",
+    "ListViewColumn",
 };
 
 void checkNoChildren(const MarkupNode& node) {
@@ -792,6 +794,44 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
         registerId(*tree, node, doc);
         addContextMenu(*tree, node, doc);
         return tree;
+    } else if (node.tag == "ListView") {
+        // Its children are its columns, not widgets
+        checkAttributes(node, {"compact", "singleselect", "vscroll", "hscroll", "scrollstep", "smoothscroll",
+                               "smoothscrolltime"});
+        auto list = std::make_unique<ListView>();
+        list->setCompact(attrs.flag("compact", false));
+        list->setSingleSelect(attrs.flag("singleselect", false));
+        list->setVerticalScrollBar(scrollBar(attrs, "vscroll", list->verticalScrollBar()));
+        list->setHorizontalScrollBar(scrollBar(attrs, "hscroll", list->horizontalScrollBar()));
+        list->setScrollStep(attrs.number("scrollstep", ScrollViewer::kDefaultStep, ScrollViewer::kMinStep, ScrollViewer::kMaxStep));
+        list->setSmoothScrolling(attrs.flag("smoothscroll", false));
+        list->setSmoothScrollTime(attrs.number("smoothscrolltime", ScrollViewer::kDefaultSmoothScrollTime,
+                                               ScrollViewer::kMinSmoothScrollTime, ScrollViewer::kMaxSmoothScrollTime));
+        for (const auto& child : node.children) {
+            if (isContextMenu(child)) continue;
+            if (child.tag != "ListViewColumn") {
+                fail(child, "<ListView> can contain only <ListViewColumn>s and a <ContextMenu>, found " + element(child));
+            }
+            checkAttributes(child, {"header", "width", "minwidth", "align", "resizable", "visible"}, false);
+            checkNoChildren(child);
+            const Attributes columnAttrs(child);
+            using Alignment        = ListViewColumn::Alignment;
+            ListViewColumn& column = list->addColumn(columnAttrs.text("header"));
+            column.setMinWidth(columnAttrs.number("minwidth", ListViewColumn::kDefaultMinWidth, 1));
+            column.setWidth(columnAttrs.number("width", std::max(ListViewColumn::kDefaultWidth, column.minWidth()), 1));
+            column.setAlignment(columnAttrs.keyword("align", Alignment::Left,
+                                                    {{"left", Alignment::Left}, {"center", Alignment::Center},
+                                                     {"centre", Alignment::Center}, {"right", Alignment::Right}},
+                                                    "'left', 'center' or 'right'"));
+            column.setResizable(columnAttrs.flag("resizable", true));
+            column.setVisible(columnAttrs.flag("visible", true));
+        }
+        applyCommonAttributes(*list, node);
+        registerId(*list, node, doc);
+        addContextMenu(*list, node, doc);
+        return list;
+    } else if (node.tag == "ListViewColumn") {
+        fail(node, "<ListViewColumn> must be inside a <ListView>");
     } else if (node.tag == "TabItem") {
         fail(node, "<TabItem> must be inside a <TabControl>");
     } else if (node.tag == "TreeViewItem") {

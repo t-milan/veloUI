@@ -1233,10 +1233,22 @@ const SDL_Rect* Window::toolTipRect() const {
     return toolTip_->shown() ? &toolTip_->rect() : nullptr;
 }
 
-Widget* Window::toolTipAt(int x, int y) const {
+Widget* Window::toolTipAt(int x, int y, Uint64& part) const {
+    part        = 0;
     Widget* hit = contentAt(x, y);
     if (!hit) return nullptr;
-    return contextSource(hit->contextTargetAt(x, y), [](Widget& widget) { return !widget.toolTip().empty(); });
+    return contextSource(hit->contextTargetAt(x, y), [&](Widget& widget) {
+        if (!widget.partToolTips_) return !widget.toolTip_.empty();
+        Uint64 its = 0;
+        if (widget.toolTipAt(x, y, its).empty()) return false;
+        part = its;
+        return true;
+    });
+}
+
+const std::string& Window::toolTipText() const {
+    Uint64 part = 0;
+    return tipWidget_->partToolTips_ ? tipWidget_->toolTipAt(tipPointer_.x, tipPointer_.y, part) : tipWidget_->toolTip_;
 }
 
 bool Window::toolTipsAllowed() const {
@@ -1289,14 +1301,16 @@ void Window::updateToolTip(Uint64 now) {
     const bool allowed                     = toolTipsAllowed();
     if (tipMoved_ || !allowed) {
         tipMoved_  = false;
-        Widget* at = allowed ? toolTipAt(tipPointer_.x, tipPointer_.y) : nullptr;
-        if (at != tipWidget_) {
+        Uint64 part = 0;
+        Widget* at  = allowed ? toolTipAt(tipPointer_.x, tipPointer_.y, part) : nullptr;
+        if (at != tipWidget_ || part != tipPart_) {
             if (toolTip_->shown()) {
                 toolTip_->hide();
                 dirty_       = true;
                 reshowUntil_ = now + times.initialDelay; // The next one follows sooner
             }
             tipWidget_  = at;
+            tipPart_    = part;
             tipBlocked_ = false;
             tipDue_     = now + (now < reshowUntil_ ? times.reshowDelay : times.initialDelay);
         }
@@ -1304,7 +1318,7 @@ void Window::updateToolTip(Uint64 now) {
     if (std::exchange(tipBlock_, false)) tipBlocked_ = true;
     if (!tipWidget_ || tipBlocked_) return;
 
-    const std::string& text = tipWidget_->toolTip();
+    const std::string& text = toolTipText();
     if (!toolTip_->shown()) {
         if (now < tipDue_) return;
         if (text.empty()) { // Taken away since

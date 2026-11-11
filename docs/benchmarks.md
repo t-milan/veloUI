@@ -10,7 +10,9 @@ build/bin/velo_bench --startup       # startup phases only
 `velo_bench` times markup parsing, layout (with fake and real text metrics),
 input dispatch, rendering (Direct3D with and without vsync, and software) and
 the startup phases, including scaling up to 30,000 widgets, and a three-tab
-`TabControl` (building, layout, input, switching tabs, repainting). Run
+`TabControl` (building, layout, input, switching tabs, repainting), and a
+`ListView` of 1,000,000 rows of 4 columns (setting the count, repainting,
+scrolling a row, a page and far away). Run
 `--startup` with different `SDL_RENDER_DRIVER` values to compare renderers.
 
 Reference numbers from a Release build on a modern desktop (Windows 11):
@@ -48,6 +50,22 @@ bar, and present a visible window without vsync.
 especially on old hardware with little memory or slow GPU drivers.
 `hardware` scales better to large or maximized windows, where a software
 repaint takes a few milliseconds.
+
+### List views
+
+A [list view](list-view.md) only works on the rows in view, so its times
+don't grow with the row count. 1,000,000 rows of 4 columns, 800x600 with
+compact rows (about 28 in view), `software` renderer:
+
+| Operation                                 | Time     |
+| ----------------------------------------- | -------- |
+| `setItemCount()`, 100 or 1,000,000 rows   | ~55 ns   |
+| Repaint, nothing changed                  | ~30 µs   |
+| Scroll a row and repaint                  | ~0.2 ms  |
+| Scroll a page, or jump anywhere, and repaint | ~1.5 ms |
+
+A page of new rows is about 110 texts to render, ~13 µs each; dragging the
+thumb through the whole list costs that per frame at most.
 
 ### Smooth scrolling
 

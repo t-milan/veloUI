@@ -83,6 +83,14 @@ ctest --test-dir build --output-on-failure
   - dragging tabs between windows: tearing off, following the pointer,
     dropping on another window's strip, back on its own, Esc, a window's only
     tab moving its window and merging, refusals, drag groups and hidden strips
+  - list views: the set of selected rows as ranges, markup and its errors,
+    the header and rows' layout, resizing, fitting, hiding and removing
+    columns, header clicks, selecting with the mouse and the keys, single
+    selection, changed data, type-ahead with and without `onFindPrefix`,
+    scrolling, 5,000,000 and 10,000,000 rows at 300%; in windows that only
+    the rows in view are asked for (and nothing for an unchanged repaint),
+    a glide 150,000,000 pixels down, the context menu's row and the
+    tooltips of cut cells and rows
   - tree views: markup and its errors, the shown rows and their layout,
     expanding and collapsing from code and by the user, selection, keys,
     mouse, items loaded on expanding, removing items; in windows scrolling

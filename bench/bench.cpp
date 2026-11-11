@@ -9,6 +9,7 @@
 #include <velo/Document.h>
 #include <velo/Grid.h>
 #include <velo/Icon.h>
+#include <velo/ListView.h>
 #include <velo/Markup.h>
 #include <velo/TabControl.h>
 #include <velo/Widgets.h>
@@ -261,6 +262,71 @@ void benchRendering(SDL_Renderer* renderer, TTF_Font* font, TTF_Font* captionFon
         SDL_RenderClear(renderer);
         doc.root->render(ctx);
     }));
+
+    // A details view of 1,000,000 rows of 4 columns, 800x600: about 28 rows in view
+    static char cell[48];
+    velo::ListView list;
+    list.addColumn("Name", 320);
+    list.addColumn("Date modified", 150);
+    list.addColumn("Type", 140);
+    list.addColumn("Size", 90).setAlignment(velo::ListViewColumn::Alignment::Right);
+    list.setCompact(true);
+    list.cellText = [](size_t row, int column) -> std::string_view {
+        switch (column) {
+        case 0:  std::snprintf(cell, sizeof cell, "Holiday photo %07zu.jpg", row); break;
+        case 1:  std::snprintf(cell, sizeof cell, "2026-%02zu-%02zu 12:%02zu", 1 + row % 12, 1 + row % 28, row % 60); break;
+        case 2:  return "JPEG image";
+        default: std::snprintf(cell, sizeof cell, "%zu KB", 100 + row % 9000); break;
+        }
+        return cell;
+    };
+    auto drawList = [&] {
+        SDL_RenderClear(renderer);
+        list.render(ctx);
+    };
+    for (const size_t rows : {size_t{100}, size_t{1000000}}) {
+        list.setItemCount(rows);
+        list.measure(ttf);
+        list.arrange({0, 0, 800, 600});
+        drawList();
+        char name[64];
+        std::snprintf(name, sizeof name, "list view, %zu rows: set the count", rows);
+        size_t count = rows;
+        report(name, measureNs(20000, [&] { list.setItemCount(count ^= 1); }));
+        std::snprintf(name, sizeof name, "list view, %zu rows: set count + repaint", rows);
+        report(name, measureNs(100, [&] {
+            list.setItemCount(count ^= 1);
+            drawList();
+        }));
+    }
+    drawList();
+    report("list view, repaint, nothing changed", measureNs(2000, drawList));
+    report("list view, select all + repaint", measureNs(2000, [&] {
+        list.selectAll();
+        drawList();
+    }));
+    list.clearSelection();
+    const int row = list.rowRect(0).h, page = list.viewport().h;
+    report("list view, scroll a row + repaint", measureNs(500, [&] {
+        list.scrollTo(0, (list.offset().y + row) % (list.maxOffset().y - page));
+        drawList();
+    }));
+    report("list view, scroll a page + repaint", measureNs(200, [&] {
+        list.scrollTo(0, (list.offset().y + page) % (list.maxOffset().y - page));
+        drawList();
+    }));
+    report("list view, drag the thumb (far jump) + repaint", measureNs(200, [&] {
+        list.scrollTo(0, (list.offset().y + 7777777) % (list.maxOffset().y - page));
+        drawList();
+    }));
+    if (!vsync) {
+        report("list view, scroll a page + repaint + present", measureNs(200, [&] {
+            list.scrollTo(0, (list.offset().y + page) % (list.maxOffset().y - page));
+            drawList();
+            SDL_RenderPresent(renderer);
+        }));
+    }
+
     SDL_RenderClear(renderer);
     SDL_RenderPresent(renderer);
 }

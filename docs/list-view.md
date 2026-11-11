@@ -1,0 +1,328 @@
+# List views
+
+```xml
+<ListView id="files" compact="true">
+    <ListViewColumn header="Name" width="320" minwidth="80" />
+    <ListViewColumn header="Date modified" width="150" />
+    <ListViewColumn header="Type" width="140" />
+    <ListViewColumn header="Size" width="90" align="right" />
+    <ContextMenu>
+        <MenuItem id="mnuOpen" header="_Open" />
+    </ContextMenu>
+</ListView>
+```
+
+```cpp
+auto* files = window.getById<velo::ListView>("files");
+files->cellText = [&](size_t row, int column) -> std::string_view { return model.text(row, column); };
+files->rowIcon  = [&](size_t row) -> const velo::Image* { return model.icon(row); };
+files->rowStyle = [&](size_t row) {
+    velo::ListView::RowStyle style;
+    style.dimmed = model[row].hidden; // Greyed out
+    return style;
+};
+files->setItemCount(model.size());
+
+files->onItemInvoked   = [&](size_t row) { open(model[row]); };                // Enter, double-click
+files->onHeaderClicked = [&](int column) {
+    model.sortBy(column);
+    files->setSortIndicator(column, model.ascending());
+    files->refresh(); // Everything shows something else now
+};
+files->onSelectionChanged = [&] { showCount(files->selectedCount()); };
+files->onColumnResized    = [&](int column, int width) { settings.saveWidth(column, width); };
+```
+
+A `ListView` is a details view like Windows 11's Explorer: one row per item,
+a cell under each column's header, a 16 px icon before the first cell's text,
+and a header that stays in place while the rows scroll. Rows are 32 px tall,
+or 20 px in a [compact](#compact) list view. Any number of rows can be
+selected; a selected row is shaded and marked with an accent bar, and the
+row under the pointer is shaded too.
+
+## Rows come from the app
+
+A list view holds no rows. The app says how many there are and the list view
+asks for what the rows in view show, so a folder of a million files opens as
+fast as one of forty: setting the count takes the same few dozen nanoseconds
+either way, and a repaint draws, and asks for, only the rows in view.
+
+| Callback       | Returns                                                     |
+| -------------- | ----------------------------------------------------------- |
+| `cellText(row, column)` | The cell's text, as a `std::string_view`            |
+| `rowIcon(row)` | The row's icon, a `const velo::Image*`; null for none       |
+| `rowStyle(row)` | A `RowStyle`: `dimmed` for greyed out text and a faded icon, as Explorer shows hidden files, and `color` for a text color of the row's own |
+| `rowToolTip(row)` | The row's tooltip; empty for none (see [Tooltips](#context-menus-and-tooltips)) |
+
+All are optional and are only called with `row < itemCount()`; `column` is the
+column's index, hidden columns included. Set them before the first
+`setItemCount()`, and call `refresh()` after replacing one later.
+
+- **`cellText` may point into the app's own data**, or into a buffer it
+  formats into: the list view copies what it draws before it calls again, so
+  the view only has to stay valid until the next call. No string is
+  allocated per cell.
+- **The app owns the icons.** Rows share them: return the same `Image` for
+  every text file. Keep an image alive until the next `refresh()` after
+  `rowIcon` stopped returning it. Icons are drawn in their own colors; once
+  `rowIcon` is set, every row keeps room for one so the texts line up.
+- **A row's `color`** stays the same in every theme, so pick one that reads
+  on light and dark backgrounds. A dimmed row is grey regardless.
+
+The list view remembers what it was told for the rows in view (and about as
+many again that scrolled out lately), with their rendered text, and nothing
+for the rest: memory stays the same while scrolling through a huge list.
+It keeps that until the app says the data changed:
+
+| Call                       | Says                              | Selection |
+| -------------------------- | --------------------------------- | --------- |
+| `setItemCount(count)`      | Everything changed, the count too: another folder | Cleared |
+| `refresh()`                | Everything changed, the count stayed: sorted | Cleared |
+| `refreshRows(first, last)`, `refreshRow(row)` | These rows show something else: a file grew | Stays |
+
+None of them calls back by itself: the rows in view are asked for again at
+the next repaint, rows out of view never. The scroll position stays where it
+was, as far as the rows still reach, so call `scrollTo(0, 0)` when the list
+shows another folder. The focused row stays while there is a row with that
+number. `setItemCount()` and `refresh()` clear the selection because rows are
+known by number only: after a sort, row 5 is another file. To keep a
+selection across a sort, note the selected items first and select their new
+rows afterwards with `setSelection()`.
+
+`setItemCount()` takes up to 10,000,000 rows (`kMaxItemCount`); see
+[Limitations](#limitations).
+
+## Columns and the header
+
+Columns come from markup or from `addColumn(header, width)` and
+`insertColumn(index, header, width)`, which return the `ListViewColumn`:
+
+| Property                    | Markup               | Default |
+| --------------------------- | -------------------- | ------- |
+| `setHeader(text)`           | `header`             | empty   |
+| `setWidth(px)`              | `width`              | 120     |
+| `setMinWidth(px)`           | `minwidth`           | 32      |
+| `setAlignment(Left / Center / Right)` | `align`    | `left`  |
+| `setResizable(bool)`        | `resizable`          | `true`  |
+| `setVisible(bool)`          | `visible`            | `true`  |
+
+- The alignment is that of the cells' texts and of the header's: sizes read
+  best right-aligned.
+- A text that doesn't fit its cell, or its header, is cut short with an
+  ellipsis ("…").
+- **Resizing**: dragging the border at a column's right resizes it, down to
+  its minimum width, and the columns after it move. Double-clicking the
+  border fits the column to its header and the widest of its cells among the
+  rows in view (not the whole list, which would mean asking for every row);
+  `autoSizeColumn(column)` does the same from code. `onColumnResized(column,
+  width)` runs once when a drag ends and after a double-click, with the new
+  width in logical pixels, so the app can save it. `setWidth()` runs no
+  callback.
+- **Clicking a header** calls `onHeaderClicked(column)`. The list view
+  doesn't sort: sort the data, then say which header shows the arrow with
+  `setSortIndicator(column, ascending)` (up for ascending, down for
+  descending; `clearSortIndicator()` for none) and call `refresh()`.
+- **Hiding** a column (`setVisible(false)`) takes its room away and keeps
+  its index, so `cellText` still gets the same column numbers.
+  `removeColumn(index)` and `clearColumns()` take columns out for good; the
+  indexes of the columns after a removed one move down. The icon goes before
+  the first column that shows.
+
+## Size and scrolling
+
+A list view scrolls by itself: it is a `ScrollViewer` that draws its rows
+instead of holding content, with the same bars, wheel step (`scrollstep`,
+48 px a notch), touchpad behavior and
+[smooth scrolling](scrolling.md#smooth-scrolling) (`smoothscroll`,
+`smoothscrolltime`), and `offset()`, `scrollTo()`, `onScrolled` and the rest
+of its interface. The header stays at the top while the rows scroll up and
+down, and scrolls sideways with them; a horizontal bar shows while the
+columns are wider than the view (`hscroll`, `auto` by default here).
+
+It wants the width of its columns and the height of its header and ten rows.
+Give it the room it should fill: a `height`, a `"*"` grid row, or the
+window's content. Don't put it in a `ScrollViewer` to scroll it.
+
+- `scrollToRow(row)` scrolls as little as it takes to show the row; before
+  the first layout it waits for it. Pass `Scroll::Smooth` to glide there.
+- `visibleRows()` gives the first and last row in view, also those partly in
+  view, or `std::nullopt` while there are none.
+- `rowRect(row)`, `cellRect(row, column)`, `headerRect(column)` and
+  `rowAt(x, y)` say where things are, in window coordinates.
+
+## Compact
+
+`compact="true"` (`setCompact(true)`) uses the 13 px caption font and
+tighter sizes, as a compact [tree view](tree-view.md#compact) does:
+
+|                                        | Regular | Compact |
+| -------------------------------------- | ------- | ------- |
+| Row height                             | 32      | 20      |
+| Header height                          | 32      | 24      |
+| Either side of a cell's text           | 12      | 8       |
+| Between the icon and the text          | 8       | 4       |
+| Selected row's accent bar              | 16      | 12      |
+| Sort arrow                             | 10      | 8       |
+
+Icons stay 16 px. `ListView::kRegular` and `kCompact` hold the two sets of
+sizes.
+
+## Selection
+
+Rows are selected as in Explorer. Besides the selected rows there is one
+**focused row**, which the keys move from and which has the focus ring while
+the list view has the focus and focus rings show, and an **anchor**, the row
+Shift selects from: the row last pressed or moved to without Shift.
+
+Mouse:
+
+- A press selects only that row; **Ctrl**+press toggles it; **Shift**+press
+  selects from the anchor to it; **Ctrl+Shift**+press adds those rows to the
+  selection.
+- A press on a row that is already selected keeps the selection until the
+  release, which then selects only that row (unless the pointer left the
+  row), so that a drag can take the whole selection.
+- A press below the last row selects nothing (with Ctrl or Shift held, the
+  selection stays).
+- A double-click calls `onItemInvoked(row)`.
+
+Keys, while the list view has the focus:
+
+- **Up/Down**, **PgUp/PgDn** and **Home/End** move the focused row and
+  select it. With **Shift** they select from the anchor to it; with **Ctrl**
+  they move the focused row and leave the selection alone.
+- **Space** selects the focused row, **Ctrl+Space** toggles it, and
+  **Ctrl+A** selects every row.
+- **Enter** calls `onItemInvoked` for the focused row, if it is set; without
+  a handler, Enter is left for the dialog's default button.
+- **Left/Right** scroll sideways, while the columns are wider than the view.
+- With no focused row yet, Up and Down go to the first row. At either end
+  the keys do nothing, so nothing around the list view scrolls instead.
+
+All of them scroll the focused row into view.
+
+The selected rows are kept as ranges, so Ctrl+A or Shift+End in a list of a
+million rows is one range and takes no time:
+
+```cpp
+for (const velo::RowRange& range : files->selectedRanges()) {       // Ascending
+    for (size_t row = range.first; row <= range.last; ++row) use(model[row]);
+}
+files->selectedCount();        // Rows, not ranges
+files->isSelected(row);
+files->focusedRow();           // std::optional<size_t>
+```
+
+From code: `selectRow(row)` selects only that row, makes it the focused row
+and scrolls to it; `selectRange(first, last)` selects those rows, and with
+`true` as its third argument adds them; `setSelection(ranges)`,
+`selectAll()` and `clearSelection()` do what they say, and
+`setFocusedRow(row)` moves the focused row without selecting. Rows past the
+last are left out. `onSelectionChanged` runs after the user's changes only,
+not after these or after `refresh()` and `setItemCount()`.
+
+`singleselect="true"` (`setSingleSelect(true)`) keeps it to one row: Shift
+and Ctrl+A no longer select more, Ctrl+press still deselects.
+
+### Type-ahead
+
+Typing selects the next row whose first shown column starts with what was
+typed, going on from the first row after the last. Characters typed within a
+second of each other add up ("re", "rep"...), spaces included; after a pause
+the next character starts again from the row after the focused one, so
+pressing a letter repeatedly steps through the rows that start with it.
+
+The list view doesn't have the names, so for a long list give it
+`onFindPrefix`:
+
+```cpp
+files->onFindPrefix = [&](std::string_view text, size_t startRow) -> std::optional<size_t> {
+    return model.findPrefix(text, startRow); // The first match at or after startRow, wrapping; or nullopt
+};
+```
+
+The text is UTF-8, with the letters the keys typed in lowercase; compare the
+way the app sorts. Without `onFindPrefix` the list view asks `cellText` for
+row after row, up to all of them for one key, and compares without regard to
+ASCII case. That is fine for thousands of rows and slow for a million, and
+it is the one case where `cellText` is asked for rows out of view.
+
+## Context menus and tooltips
+
+The list view's [context menu](context-menus.md) is for its rows and its
+background alike. A right press selects first, as in Explorer: on a row that
+isn't selected, only that row; on a selected row, the selection stays; below
+the last row, nothing stays selected. The menu opens on release, and
+`contextRow()` tells which case it is:
+
+```cpp
+files->contextMenu()->onOpening = [&](velo::Widget&) {
+    const std::optional<size_t> row = files->contextRow(); // nullopt: the background
+    openItem->setEnabled(row.has_value());
+};
+```
+
+Shift+F10 and the Menu key open the menu below the focused row, where it is
+in view, and `contextRow()` is then the focused row; so it is for the menu's
+shortcuts. A command that acts on several files uses `selectedRanges()`. A
+right-click focuses the list view, so the keys go on from there.
+
+A cell whose text is cut short shows the whole text as its
+[tooltip](tooltips.md), and so does a header. `rowToolTip` gives a row a
+tooltip of its own instead, over any of its cells; rows it returns nothing
+for go on showing cut texts. Where neither applies, the list view's own
+`tooltip` shows, if it has one. Each cell (or row) is a tooltip target of its
+own: moving on to the next one shows its tooltip after the usual delay.
+
+## Markup
+
+| Element          | Attributes (default)                                     |
+| ---------------- | -------------------------------------------------------- |
+| `ListView`       | `compact` (`false`), `singleselect` (`false`), `vscroll` (`auto`), `hscroll` (`auto`), `scrollstep` (48), `smoothscroll` (`false`), `smoothscrolltime` (120), and the common attributes; contains `ListViewColumn`s and a `ContextMenu` |
+| `ListViewColumn` | `header`, `width` (120), `minwidth` (32), `align` (`left`, `center` or `right`), `resizable` (`true`), `visible` (`true`) |
+
+A `ListViewColumn` takes only the attributes in the table and has no `id`:
+reach it with `ListView::column(index)`. A `ListViewColumn` outside a
+`ListView`, or anything but `ListViewColumn`s and a `ContextMenu` inside one,
+is an error. Rows can't be declared in markup: they come from the callbacks.
+
+## Performance
+
+Measured with `velo_bench` (see [Benchmarks](benchmarks.md)), 1,000,000 rows
+of 4 columns in an 800x600 compact list view, about 28 rows in view:
+
+| Operation                                     | Software | Direct3D |
+| --------------------------------------------- | -------- | -------- |
+| `setItemCount()`, 100 or 1,000,000 rows       | ~55 ns   | ~55 ns   |
+| Repaint, nothing changed                      | ~30 µs   | ~35 µs   |
+| Select all, repaint                           | ~95 µs   | ~125 µs  |
+| Scroll a row, repaint                         | ~0.2 ms  | ~0.12 ms |
+| Scroll a page, or jump anywhere, repaint      | ~1.5 ms  | ~2.2 ms  |
+
+A page of new rows costs about 13 µs per cell, nearly all of it rendering
+the text; rows that stay in view keep theirs. While nothing changes, the
+window sleeps as any other.
+
+## Limitations
+
+- At most 10,000,000 rows (`kMaxItemCount`; `setItemCount()` cuts off the
+  rest), so that the rows' whole height fits 32-bit pixel coordinates at any
+  scale up to 600%: 1,000,000 rows at 300% are 96,000,000 pixels tall.
+- One row height for all rows (regular or compact), and one line of text in
+  one font per cell: no bold or italic rows, no wrapping.
+- An icon per row, before the first column; no icons in other cells, no
+  check boxes, groups or custom-drawn cells, and no other views (icons,
+  tiles) of the same data.
+- Cells can't be edited or renamed in place.
+- No drag and drop of rows, and no dragging a rectangle to select: dragging
+  from a row selects nothing more, and the list doesn't scroll while a
+  button is held past its edge.
+- Columns can't be reordered by dragging their headers, and the header has
+  no context menu of its own: a right-click on it opens the list view's,
+  with `contextRow()` empty, as below the rows.
+- A double-click on a column's border fits it to the rows in view, not to
+  all rows.
+- Type-ahead takes the keys' unshifted ASCII characters: letters, digits and
+  punctuation as on the key caps, but no characters typed with Shift, AltGr
+  or an input method.
+- Rows can't be disabled one by one; `dimmed` only changes how a row looks.

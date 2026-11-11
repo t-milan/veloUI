@@ -35,6 +35,8 @@ one `Menu` (see [Menus](menus.md)), before or after the content.
 | `TabItem`    | `header`, `closable` (`true`); contains the page's content. Can't take `visible`. |
 | `TabStrip`   | `for` (required): the `id` of a `TabControl`, which then shows only its pages while the strip shows its tabs. The control can come later in the markup; each has one strip at most. `openontoline` (`true`: `false` keeps a menu bar's [bottom line](menus.md#a-line-under-the-row) unbroken under the selected folder tab). See [Tab strips](tabs.md#tab-strips). |
 | `TreeView`   | `monochromeicons` (`false`), `compact` (`false`: `true` for 20 px rows in the caption font); contains `TreeViewItem`s. As tall as its shown rows: put it in a `ScrollViewer`. See [Tree views](tree-view.md). |
+| `ListView`   | `compact` (`false`), `singleselect` (`false`), `vscroll` and `hscroll` (`auto`), `scrollstep` (48), `smoothscroll` (`false`), `smoothscrolltime` (120); contains `ListViewColumn`s. Scrolls by itself: wants its columns' width and its header and ten rows. See [List views](list-view.md). |
+| `ListViewColumn` | `header`, `width` (120), `minwidth` (32), `align` (`left`, `center` or `right`), `resizable` (`true`), `visible` (`true`), and none of the common attributes: a column of a `ListView` |
 | `TreeViewItem` | `text`, `icon` (none), `expanded` (`false`), `selected` (`false`), `hasunrealizedchildren` (`false`), `bold` (`false`), `italic` (`false`), `color` (the theme's: `#RRGGBB` fixes one), and only `id`, `enabled` and `tooltip` of the common attributes; contains `TreeViewItem`s |
 | `Menu`       | Menu bar: `id`, `bottomline` (`false`: `true` draws a line along the bottom of the row; see [Menus](menus.md#a-line-under-the-row)), `menusvisible` (`true`: `false` hides the top-level menus but keeps the row for the widget after them; see [Menus](menus.md#hiding-just-the-menus)), `visible` (`true`: `false` hides it, keeping no row but its shortcuts; see [Menus](menus.md#hiding-the-menu-bar)); contains top-level `MenuItem`s, and at most one widget element for the rest of the row (see [Menus](menus.md#a-widget-after-the-menus)) |
 | `MenuItem`   | `header`, `shortcut`, `enabled` (`true`), `checkable` (`false`), `checked` (`false`), `group` (none: items of one menu with the same group are exclusive; see [Menus](menus.md#exclusive-items)); inside a menu, can contain `MenuItem`s and `Separator`s of its own, a submenu (see [Menus](menus.md#submenus)), and then has no `shortcut`, `checkable`, `checked` or `group` |
@@ -43,7 +45,7 @@ one `Menu` (see [Menus](menus.md)), before or after the content.
 | `DropdownMenu` | `id`; contains `MenuItem`s and `Separator`s. Goes inside an `IconButton`, at most one, which then opens it instead of clicking (see [Dropdown menus](toolbars.md#dropdown-menus)) |
 
 Every widget element (all but `Window`, `Menu`, `MenuItem`, `Separator`,
-`Item`, `ContextMenu`, `DropdownMenu` and `TreeViewItem`) also accepts:
+`Item`, `ContextMenu`, `DropdownMenu`, `TreeViewItem` and `ListViewColumn`) also accepts:
 
 | Attribute            | Meaning                                                |
 | -------------------- | ------------------------------------------------------ |
@@ -154,7 +156,7 @@ Mistakes in markup are errors: `UIFactory::loadFromMarkup()`, and so
 markup (an unclosed or mismatched tag, an unquoted value), an unknown element
 or attribute, an attribute value that doesn't parse or is out of range, an
 element in the wrong place (a `TabItem` outside a `TabControl`, a
-`TreeViewItem` outside a `TreeView`, children of a
+`TreeViewItem` outside a `TreeView`, a `ListViewColumn` outside a `ListView`, children of a
 `Button` other than a `ContextMenu`, two `ContextMenu`s in one element, a
 `DropdownMenu` outside an `IconButton`, two
 widget elements in a `Menu`) or an `id` used twice, an icon that doesn't load,

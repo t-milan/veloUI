@@ -18,6 +18,7 @@ add_executable(velo_tests
     test_image.cpp
     test_invalidate.cpp
     test_layout.cpp
+    test_listview.cpp
     test_markup.cpp
     test_menu.cpp
     test_moving.cpp

@@ -181,7 +181,7 @@ widget that is a widget of its own (a tab control returns the `TabItem` of the
 tab at x, y), `contextCoversChildren()` returning false keeps the widget's
 menu and tooltip off its children (a `TabItem`'s page, a `TreeViewItem`'s
 items), `contextAnchor()` is where the keyboard opens the menu (a tab
-control's selected tab, a tree view's selected row), and
+control's selected tab, a tree view's selected row, a list view's focused row), and
 `takesFocusOnRightClick()` makes a right-click focus the widget, as a text box
 does. A widget can offer a menu without one being set by overriding
 `standardContextMenu()`.

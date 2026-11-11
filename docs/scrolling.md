@@ -246,8 +246,9 @@ show(0);
 - Dragging a selection or a pressed button past the edge doesn't scroll.
 - A scroll viewer doesn't take focus itself.
 - The content is measured whole, so very long lists cost layout time for
-  every item (repaints only draw what is in view). Content that lays out only
-  what is in view can drive the bar with
+  every item (repaints only draw what is in view). For rows of text, a
+  [`ListView`](list-view.md) scrolls any number of them by itself; other
+  content that lays out only what is in view can drive the bar with
   [a range of its own](#a-bar-of-the-apps-own).
 - Only the vertical bar can show a range of the app's own, and the wheel and
   keys don't move it without a subclass.
