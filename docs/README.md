@@ -31,7 +31,7 @@ Start with the [README](../README.md) for building VeloUI and a first program.
   items loaded on demand, bold, italic and colored items
 - [List views](list-view.md): `ListView`, a details view of any number of
   rows that the app supplies as they come into view; columns, sorting
-  arrows, multiple selection, type-ahead
+  arrows, multiple selection, type-ahead, editing a cell in place
 - [Icon buttons, images and sliders](toolbars.md): toolbar buttons with PNG,
   BMP or SVG icons, button groups and `Slider`
 - [Themes](themes.md): the built-in themes and making your own
@@ -72,7 +72,8 @@ velo/include/velo/
   Widget.h               Widget base class, two-pass layout and margins, scaling (scaled(), px()),
                          tooltips and context menus (setToolTip(), setContextMenu()),
                          addChild() and removeChild(), setEnabled() and setVisible(),
-                         notify() for callbacks during layout,
+                         notify() for callbacks during layout, notifyLater() for
+                         those raised while the window moves the focus,
                          TextStyle and the contexts' fontFor() (also italic), ellipsize(),
                          focus/text input/tick/popup hooks, drawing helpers (incl. rounded
                          rectangles, glyphs and ClipScope),

@@ -46,6 +46,13 @@ A `TextBox` edits one line of UTF-8 text and behaves like a native edit box:
 - `setCaptionFont(true)` uses the smaller caption font (13 px, the title
   bar's and menus') rather than the body font, as a compact tab control's
   rename box does.
+- `setTextStyle(style)` uses the font of a [text style](text-styles.md)
+  instead, and `setPaddingX(px)` sets the room between the box's sides and
+  its text (8 px by default). A list view's
+  [edit box](list-view.md#editing-a-cell-in-place) uses both to put its text
+  exactly where the cell's was. `lineHeight()` is the height of its line of
+  text, and `isMenuOpen()` and `closeMenu()` are for a widget that owns the
+  box.
 
 While a text box is focused, its window turns on SDL text input, so typed
 characters (including those from input methods) arrive as text rather than

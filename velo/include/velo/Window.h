@@ -253,11 +253,13 @@ private:
     // detail::TreeHost: what its widgets tell the window
     void invalidated(bool layout) override;
     void notify(Widget& widget, std::function<void()> callback) override;
+    void notifyLater(Widget& widget, std::function<void()> callback) override;
     void removing(Widget& subtree) override;
     Window* hostWindow() override { return this; }
     void startTicking(Widget& widget) override;
     void stopTicking(Widget& widget) override;
     void runNotifications(); // Those raised during layout
+    void runLater();         // Those kept until the input at hand was dealt with
 
     // A null placement opens a dialog centered on its parent, a top-level
     // window centered on the primary display
@@ -382,6 +384,7 @@ private:
     // leave the tree
     using Notifications = std::vector<std::pair<Widget*, std::function<void()>>>;
     Notifications notifications_;
+    Notifications later_; // Widget::notifyLater(): run after the event at hand, or before the next repaint
     std::vector<Notifications*> runningNotifications_;
 
     // Widgets that asked to be ticked (Widget::startTicking()), such as a

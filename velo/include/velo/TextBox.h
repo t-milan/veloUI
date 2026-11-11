@@ -54,6 +54,26 @@ public:
     bool usesCaptionFont() const { return captionFont_; }
     void setCaptionFont(bool caption) { setField(captionFont_, caption); }
 
+    // The font of a text style instead (see TextStyle), whatever
+    // setCaptionFont() says: a list view's edit box uses its cells' font, so
+    // the text stays where it was when the box appears
+    bool usesTextStyle() const { return styled_; }
+    TextStyle textStyle() const { return style_; }
+    void setTextStyle(TextStyle style);
+
+    // Between the box's sides and its text, in logical pixels (at least 1);
+    // kPaddingX by default
+    int paddingX() const { return paddingX_; }
+    void setPaddingX(int padding) { setField(paddingX_, std::max(padding, 1), false); }
+
+    // The height of a line of text in its font, in window pixels, from the
+    // last measure: its text is drawn that tall, centered in the box
+    int lineHeight() const { return lineHeight_; }
+
+    // Whether its context menu is open: the standard one, or the one it was given
+    bool isMenuOpen() const;
+    void closeMenu();
+
     std::function<void()> onTextChanged; // After the user changed the text (not after setText)
 
     explicit TextBox(std::string txt = "");
@@ -150,6 +170,9 @@ private:
 
     std::string placeholder_;
     bool captionFont_ = false;
+    bool styled_      = false; // style_ says which font, not captionFont_
+    TextStyle style_  = TextStyle::Body;
+    int paddingX_     = kPaddingX;
     std::unique_ptr<ContextMenu> standardMenu_;
     CachedText textCache_, placeholderCache_;
 };

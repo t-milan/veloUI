@@ -1,11 +1,14 @@
 // ListView: the set of selected rows, markup and its errors, columns and the
 // header (resizing, fitting, hiding, clicks), selecting with the mouse and
 // the keys, type-ahead, scrolling, a million rows and more, then in windows:
-// asking only for the rows in view, context menus and tooltips.
+// asking only for the rows in view, context menus and tooltips, and editing
+// a cell in place.
 #include <velo/Application.h>
 #include <velo/Document.h>
 #include <velo/ListView.h>
 #include <velo/Menu.h>
+#include <velo/TextBox.h>
+#include <velo/Widgets.h>
 
 #include <check.h>
 #include <sdl_events.h>
@@ -1217,4 +1220,851 @@ TEST_CASE(list_view_cut_cells_show_their_text_as_a_tooltip) {
     t.list.setToolTip("Files");
     CHECK_EQ(t.list.toolTipAt(next.x, next.y, other), std::string("Files"));
     CHECK_EQ(other, Uint64{0});
+}
+
+// --- Editing a cell in place ---
+
+namespace {
+
+constexpr const char* kEditWindow = R"(
+    <Window title="Files" width="500" height="400">
+        <StackPanel>
+            <Button id="other" text="Other" />
+            <ListView id="list" height="300">
+                <ListViewColumn header="Name" width="120" />
+                <ListViewColumn header="Size" width="90" align="right" />
+                <ListViewColumn header="Type" width="140" />
+                <ContextMenu id="menu">
+                    <MenuItem id="open" header="_Open" shortcut="F7" />
+                </ContextMenu>
+            </ListView>
+        </StackPanel>
+    </Window>)";
+
+// A list of files "report <row>.txt" under a button, with what the edit
+// callbacks were told
+struct EditFixture {
+    AppFixture f;
+    Window& window;
+    ListView& list;
+    velo::Button& other;
+    velo::TextBox& box;
+    std::string text;
+    std::vector<std::string> committed; // "row/column=text"
+    std::vector<std::string> cancelled; // "row/column"
+
+    explicit EditFixture(size_t count = 100)
+        : window(f.app.createWindow(kEditWindow)), list(*window.getById<ListView>("list")),
+          other(*window.getById<velo::Button>("other")), box(list.editBox()) {
+        list.cellText = [this](size_t row, int column) -> std::string_view {
+            text = column == 0 ? "report " + std::to_string(row) + ".txt" : column == 1 ? "1 KB" : "File";
+            return text;
+        };
+        list.onEditCommitted = [this](size_t row, int column, std::string_view newText) {
+            committed.push_back(std::to_string(row) + "/" + std::to_string(column) + "=" + std::string(newText));
+        };
+        list.onEditCancelled = [this](size_t row, int column) {
+            cancelled.push_back(std::to_string(row) + "/" + std::to_string(column));
+        };
+        list.setItemCount(count);
+        run();
+    }
+
+    void run() { f.app.processEvents(); }
+    void type(const char* utf8) {
+        typeText(window, utf8);
+        run();
+    }
+    void hit(SDL_Keycode code, SDL_Keymod mod = SDL_KMOD_NONE) {
+        tap(window, code, mod);
+        run();
+    }
+    void clickAt(int x, int y) {
+        click(window, x, y);
+        run();
+    }
+    SDL_Point at(size_t row, int column = 0) const {
+        const SDL_Rect cell = list.cellRect(row, column);
+        return {cell.x + cell.w / 2, cell.y + cell.h / 2};
+    }
+    std::string commits() {
+        std::string out;
+        for (const auto& entry : committed) out += (out.empty() ? "" : "; ") + entry;
+        committed.clear();
+        return out.empty() ? "(none)" : out;
+    }
+    std::string cancels() {
+        std::string out;
+        for (const auto& entry : cancelled) out += (out.empty() ? "" : "; ") + entry;
+        cancelled.clear();
+        return out.empty() ? "(none)" : out;
+    }
+};
+
+} // namespace
+
+TEST_CASE(list_view_edits_a_cell_and_enter_commits) {
+    EditFixture t;
+    int invoked          = 0;
+    t.list.onItemInvoked = [&](size_t) { ++invoked; };
+    CHECK(!t.list.isEditing());
+    CHECK(!t.list.editingRow().has_value());
+    CHECK_EQ(t.list.editingColumn(), -1);
+
+    CHECK(t.list.beginEdit(2));
+    t.run();
+    CHECK(t.list.isEditing());
+    CHECK(t.list.editingRow() == std::optional<size_t>(2));
+    CHECK_EQ(t.list.editingColumn(), 0); // The first shown column
+    CHECK(t.window.focusedWidget() == &t.list); // It took the focus
+    CHECK(t.box.isFocused());
+    CHECK_EQ(t.box.getText(), std::string("report 2.txt"));
+    CHECK_EQ(t.box.selectionStart(), size_t{0}); // All of it: typing replaces it
+    CHECK_EQ(t.box.selectionEnd(), t.box.getText().size());
+    CHECK(SDL_TextInputActive(t.window.sdlWindow()));
+    CHECK(t.list.nextTick() != 0); // Its caret blinks
+
+    t.type("notes.txt");
+    CHECK_EQ(t.box.getText(), std::string("notes.txt"));
+    CHECK_EQ(t.commits(), std::string("(none)")); // Not yet
+
+    t.hit(SDLK_RETURN);
+    CHECK(!t.list.isEditing());
+    CHECK(!t.box.isFocused());
+    CHECK_EQ(t.commits(), std::string("2/0=notes.txt"));
+    CHECK_EQ(t.cancels(), std::string("(none)"));
+    CHECK(t.window.focusedWidget() == &t.list);
+    CHECK(!SDL_TextInputActive(t.window.sdlWindow()));
+    CHECK_EQ(invoked, 0); // Enter was the box's
+    CHECK_EQ(t.box.bounds.w > 0, true); // Where it last was; it isn't drawn
+
+    // The keypad's Enter too, in another column
+    CHECK(t.list.beginEdit(4, 2));
+    t.type("Folder");
+    t.hit(SDLK_KP_ENTER);
+    CHECK_EQ(t.commits(), std::string("4/2=Folder"));
+}
+
+TEST_CASE(list_view_escape_cancels_an_edit) {
+    EditFixture t;
+    CHECK(t.list.beginEdit(3, 0));
+    t.type("other");
+    t.hit(SDLK_ESCAPE);
+    CHECK(!t.list.isEditing());
+    CHECK_EQ(t.commits(), std::string("(none)"));
+    CHECK_EQ(t.cancels(), std::string("3/0"));
+    CHECK(t.window.focusedWidget() == &t.list);
+
+    // From code: as Esc, and as Enter
+    CHECK(t.list.beginEdit(3));
+    t.type("other");
+    t.list.cancelEdit();
+    CHECK(!t.list.isEditing());
+    CHECK_EQ(t.cancels(), std::string("3/0"));
+    CHECK(t.list.beginEdit(3));
+    t.type("other");
+    t.list.commitEdit();
+    CHECK(!t.list.isEditing());
+    CHECK_EQ(t.commits(), std::string("3/0=other")); // Before it returned
+    t.list.commitEdit(); // Nothing to end
+    t.list.cancelEdit();
+    CHECK_EQ(t.commits(), std::string("(none)"));
+    CHECK_EQ(t.cancels(), std::string("(none)"));
+}
+
+TEST_CASE(list_view_unchanged_text_commits_nothing_and_an_empty_one_does) {
+    EditFixture t;
+    CHECK(t.list.beginEdit(1));
+    t.hit(SDLK_RETURN);
+    CHECK(!t.list.isEditing());
+    CHECK_EQ(t.commits(), std::string("(none)"));
+    CHECK_EQ(t.cancels(), std::string("(none)"));
+
+    // Typed, and back to what it was
+    CHECK(t.list.beginEdit(1));
+    t.type("x");
+    t.hit(SDLK_Z, SDL_KMOD_LCTRL); // Undo
+    CHECK_EQ(t.box.getText(), std::string("report 1.txt"));
+    t.hit(SDLK_RETURN);
+    CHECK_EQ(t.commits(), std::string("(none)"));
+
+    // An empty text is the app's to judge
+    CHECK(t.list.beginEdit(1));
+    t.hit(SDLK_DELETE); // The selection: all of it
+    CHECK_EQ(t.box.getText(), std::string(""));
+    t.hit(SDLK_RETURN);
+    CHECK_EQ(t.commits(), std::string("1/0="));
+}
+
+TEST_CASE(list_view_edit_starts_with_the_text_and_selection_asked_for) {
+    EditFixture t;
+    ListView::EditOptions edit;
+    edit.selection = {0, 8}; // "report 5" of "report 5.txt"
+    CHECK(t.list.beginEdit(5, 0, edit));
+    t.run();
+    CHECK_EQ(t.box.getText(), std::string("report 5.txt"));
+    CHECK_EQ(t.box.selectionStart(), size_t{0});
+    CHECK_EQ(t.box.selectionEnd(), size_t{8});
+    CHECK_EQ(t.box.caret(), size_t{8});
+    t.type("notes");
+    CHECK_EQ(t.box.getText(), std::string("notes.txt"));
+    t.hit(SDLK_RETURN);
+    CHECK_EQ(t.commits(), std::string("5/0=notes.txt"));
+
+    // Another text than the cell shows; a selection past its end is clamped,
+    // and one inside a character moves back to its start
+    edit.text      = "caf\xC3\xA9";
+    edit.selection = {4, 100};
+    CHECK(t.list.beginEdit(5, 0, edit));
+    CHECK_EQ(t.box.getText(), std::string("caf\xC3\xA9"));
+    CHECK_EQ(t.box.selectionStart(), size_t{3});
+    CHECK_EQ(t.box.selectionEnd(), size_t{5});
+    t.hit(SDLK_RETURN); // Unchanged from what it started with, though not what the cell shows
+    CHECK_EQ(t.commits(), std::string("(none)"));
+
+    // Only a caret
+    edit.selection = {3, 3};
+    CHECK(t.list.beginEdit(5, 0, edit));
+    CHECK(!t.box.hasSelection());
+    CHECK_EQ(t.box.caret(), size_t{3});
+    t.type("!");
+    t.hit(SDLK_RETURN);
+    CHECK_EQ(t.commits(), std::string("5/0=caf!\xC3\xA9"));
+
+    // An empty text to start with
+    edit           = {};
+    edit.text      = "";
+    CHECK(t.list.beginEdit(5, 0, edit));
+    CHECK_EQ(t.box.getText(), std::string(""));
+    t.type("new");
+    t.hit(SDLK_RETURN);
+    CHECK_EQ(t.commits(), std::string("5/0=new"));
+}
+
+TEST_CASE(list_view_begin_edit_needs_a_cell_and_the_focus) {
+    EditFixture t(10);
+    CHECK(!t.list.beginEdit(10));    // No such row
+    CHECK(!t.list.beginEdit(0, 3));  // No such column
+    CHECK(!t.list.beginEdit(0, -2));
+    t.list.column(1)->setVisible(false);
+    CHECK(!t.list.beginEdit(0, 1));  // Hidden: no cell to put the box over
+    CHECK(!t.list.isEditing());
+    CHECK(t.window.focusedWidget() != &t.list); // Nor did it take the focus
+
+    // The first shown column, when that isn't column 0
+    t.list.column(0)->setVisible(false);
+    CHECK(t.list.beginEdit(0));
+    CHECK_EQ(t.list.editingColumn(), 2);
+    CHECK_EQ(t.box.getText(), std::string("File"));
+    t.list.cancelEdit();
+    t.list.column(0)->setVisible(true);
+    t.list.column(1)->setVisible(true);
+    t.cancels();
+
+    // A disabled list view can't take the focus; one outside a window neither
+    t.list.setEnabled(false);
+    CHECK(!t.list.beginEdit(0));
+    t.list.setEnabled(true);
+    ListView loose;
+    loose.addColumn("Name");
+    loose.setItemCount(3);
+    CHECK(!loose.beginEdit(0));
+
+    // The focus comes from another widget
+    t.window.setFocus(&t.other);
+    CHECK(t.list.beginEdit(0));
+    CHECK(t.window.focusedWidget() == &t.list);
+    CHECK(t.box.isFocused());
+
+    // The same cell again: the edit stays as it is
+    t.type("typed");
+    CHECK(t.list.beginEdit(0, 0));
+    CHECK_EQ(t.box.getText(), std::string("typed"));
+    CHECK_EQ(t.commits(), std::string("(none)"));
+
+    // Another cell: the first edit is committed
+    CHECK(t.list.beginEdit(1, 0));
+    CHECK(t.list.editingRow() == std::optional<size_t>(1));
+    CHECK_EQ(t.box.getText(), std::string("report 1.txt"));
+    CHECK_EQ(t.commits(), std::string("0/0=typed"));
+    CHECK_EQ(t.cancels(), std::string("(none)"));
+}
+
+TEST_CASE(list_view_focus_leaving_commits_an_edit) {
+    EditFixture t;
+    // The focus moved from code: the app hears once the window is done with it
+    CHECK(t.list.beginEdit(2));
+    t.type("moved");
+    t.window.setFocus(&t.other);
+    CHECK(!t.list.isEditing());
+    t.run();
+    CHECK_EQ(t.commits(), std::string("2/0=moved"));
+    CHECK(t.window.focusedWidget() == &t.other);
+
+    // A click on another widget
+    CHECK(t.list.beginEdit(2));
+    t.type("clicked");
+    clickCenter(t.window, "other");
+    t.run();
+    CHECK(!t.list.isEditing());
+    CHECK_EQ(t.commits(), std::string("2/0=clicked"));
+    CHECK(t.window.focusedWidget() == &t.other);
+
+    // Tab
+    CHECK(t.list.beginEdit(2));
+    t.type("tabbed");
+    t.hit(SDLK_TAB);
+    CHECK(!t.list.isEditing());
+    CHECK_EQ(t.commits(), std::string("2/0=tabbed"));
+    CHECK(t.window.focusedWidget() == &t.other);
+
+    // The window is deactivated
+    CHECK(t.list.beginEdit(2));
+    t.type("away");
+    windowEvent(t.window, SDL_EVENT_WINDOW_FOCUS_LOST);
+    t.run();
+    CHECK(!t.list.isEditing());
+    CHECK_EQ(t.commits(), std::string("2/0=away"));
+    windowEvent(t.window, SDL_EVENT_WINDOW_FOCUS_GAINED);
+    t.run();
+
+    // Unchanged: nothing to tell
+    CHECK(t.list.beginEdit(2));
+    t.window.setFocus(&t.other);
+    t.run();
+    CHECK(!t.list.isEditing());
+    CHECK_EQ(t.commits(), std::string("(none)"));
+    CHECK_EQ(t.cancels(), std::string("(none)"));
+
+    // The rows changed before the app could hear of it: the text is nobody's
+    CHECK(t.list.beginEdit(2));
+    t.type("late");
+    t.window.setFocus(&t.other);
+    t.list.refresh();
+    t.run();
+    CHECK_EQ(t.commits(), std::string("(none)"));
+    CHECK_EQ(t.cancels(), std::string("2/0"));
+}
+
+TEST_CASE(list_view_press_outside_the_edit_box_commits_and_goes_on) {
+    EditFixture t;
+    int selections            = 0;
+    t.list.onSelectionChanged = [&] { ++selections; };
+    t.list.selectRow(2);
+    CHECK(t.list.beginEdit(2));
+    t.type("renamed");
+
+    // In the box: the caret goes there, the edit goes on
+    const SDL_Rect box = t.box.bounds;
+    t.clickAt(box.x + box.w - 3, box.y + box.h / 2);
+    CHECK(t.list.isEditing());
+    CHECK_EQ(t.box.caret(), t.box.getText().size());
+    CHECK(!t.box.hasSelection());
+    t.clickAt(box.x + 1, box.y + box.h / 2);
+    CHECK_EQ(t.box.caret(), size_t{0});
+    CHECK_EQ(selections, 0);
+    CHECK_EQ(ranges(t.list.selectedRanges()), std::string("2"));
+
+    // Dragging in it selects text
+    mouseButton(t.window, SDL_EVENT_MOUSE_BUTTON_DOWN, box.x + 1, box.y + box.h / 2);
+    mouseMove(t.window, box.x + box.w + 200, box.y + box.h + 60); // Past the box: still its drag
+    t.run();
+    CHECK_EQ(t.box.selectionStart(), size_t{0});
+    CHECK_EQ(t.box.selectionEnd(), t.box.getText().size());
+    mouseButton(t.window, SDL_EVENT_MOUSE_BUTTON_UP, box.x + box.w + 200, box.y + box.h + 60);
+    t.run();
+    CHECK(t.list.isEditing());
+    CHECK_EQ(ranges(t.list.selectedRanges()), std::string("2"));
+
+    // The wheel and the scroll bar scroll, the box with its row
+    SDL_Event notch{};
+    notch.type           = SDL_EVENT_MOUSE_WHEEL;
+    notch.wheel.windowID = idOf(t.window);
+    notch.wheel.y        = -1.0f;
+    notch.wheel.mouse_x  = static_cast<float>(box.x + 5); // Over the box
+    notch.wheel.mouse_y  = static_cast<float>(box.y + 5);
+    push(notch);
+    t.run();
+    CHECK(t.list.isEditing());
+    CHECK_EQ(t.list.offset().y, 48);
+    CHECK_EQ(t.box.bounds.y, box.y - 48);
+    const SDL_Rect view = t.list.viewport();
+    t.clickAt(view.x + view.w + 4, view.y + view.h - 10); // The bar's track: a page down
+    CHECK(t.list.isEditing());
+    CHECK(t.list.offset().y > 48);
+    CHECK_EQ(t.box.bounds.w, 0); // Out of view
+    CHECK_EQ(t.commits(), std::string("(none)"));
+    t.list.scrollTo(0, 0);
+    t.run();
+    CHECK_EQ(t.box.bounds.y, box.y);
+
+    // Another row: commits, and selects that row as the press does anyway
+    const SDL_Point p = t.at(5);
+    t.clickAt(p.x, p.y);
+    CHECK(!t.list.isEditing());
+    CHECK_EQ(t.commits(), std::string("2/0=renamed"));
+    CHECK_EQ(ranges(t.list.selectedRanges()), std::string("5"));
+    CHECK_EQ(selections, 1);
+    CHECK(t.window.focusedWidget() == &t.list);
+
+    // A header: commits, and the header is clicked
+    std::string clicked;
+    t.list.onHeaderClicked = [&](int column) { clicked += std::to_string(column); };
+    CHECK(t.list.beginEdit(5));
+    t.type("again");
+    const SDL_Rect header = t.list.headerRect(2);
+    t.clickAt(header.x + header.w / 2, header.y + header.h / 2);
+    CHECK(!t.list.isEditing());
+    CHECK_EQ(t.commits(), std::string("5/0=again"));
+    CHECK_EQ(clicked, std::string("2"));
+
+    // Below the rows of a short list
+    t.list.setItemCount(3);
+    CHECK(t.list.beginEdit(1));
+    t.type("short");
+    t.clickAt(view.x + 40, view.y + view.h - 10);
+    CHECK_EQ(t.commits(), std::string("1/0=short"));
+    CHECK_EQ(ranges(t.list.selectedRanges()), std::string("(none)"));
+}
+
+TEST_CASE(list_view_keys_are_the_edit_boxes_while_editing) {
+    EditFixture t;
+    int selections = 0, invoked = 0, commands = 0;
+    t.list.onSelectionChanged = [&] { ++selections; };
+    t.list.onItemInvoked      = [&](size_t) { ++invoked; };
+    t.window.getById<velo::MenuItem>("open")->onClick = [&] { ++commands; };
+    std::vector<SDL_Keycode> unused;
+    t.window.onKeyDown = [&](const SDL_KeyboardEvent& key) {
+        unused.push_back(key.key);
+        return false;
+    };
+    t.list.selectRow(2);
+    ListView::EditOptions edit;
+    edit.selection = {6, 6};
+    CHECK(t.list.beginEdit(2, 0, edit));
+    t.run();
+
+    // The keys that move the focused row do nothing, and scroll nothing
+    for (SDL_Keycode key : {SDLK_DOWN, SDLK_UP, SDLK_PAGEDOWN, SDLK_PAGEUP}) {
+        t.hit(key);
+        t.hit(key, SDL_KMOD_LSHIFT);
+        t.hit(key, SDL_KMOD_LCTRL);
+    }
+    CHECK(t.list.focusedRow() == std::optional<size_t>(2));
+    CHECK_EQ(ranges(t.list.selectedRanges()), std::string("2"));
+    CHECK_EQ(t.list.offset().y, 0);
+    CHECK_EQ(t.box.caret(), size_t{6});
+    CHECK(unused.empty());
+
+    // Home and End move the caret, with Shift they select text
+    t.hit(SDLK_END);
+    CHECK_EQ(t.box.caret(), t.box.getText().size());
+    t.hit(SDLK_HOME, SDL_KMOD_LSHIFT);
+    CHECK_EQ(t.box.selectedText(), std::string("report 2.txt"));
+    CHECK(t.list.focusedRow() == std::optional<size_t>(2));
+    t.hit(SDLK_LEFT);
+    CHECK(!t.box.hasSelection());
+
+    // Ctrl+A selects the text, not the rows
+    t.hit(SDLK_A, SDL_KMOD_LCTRL);
+    CHECK_EQ(t.box.selectedText(), std::string("report 2.txt"));
+    CHECK_EQ(t.list.selectedCount(), size_t{1});
+
+    // Letters and Space type: no type-ahead, no selecting
+    t.list.setFocusedRow(7);
+    t.hit(SDLK_R);
+    t.hit(SDLK_SPACE);
+    CHECK(unused.empty());
+    t.hit(SDLK_SPACE, SDL_KMOD_LCTRL); // Not the box's, and not the list view's now: left for the app
+    CHECK_EQ(unused.size(), size_t{1});
+    unused.clear();
+    CHECK(t.list.focusedRow() == std::optional<size_t>(7));
+    CHECK_EQ(ranges(t.list.selectedRanges()), std::string("2"));
+    t.type("r ");
+    CHECK_EQ(t.box.getText(), std::string("r "));
+
+    // Del is the box's, and so is a key that types, whatever the menus say
+    t.hit(SDLK_HOME);
+    t.hit(SDLK_DELETE);
+    CHECK_EQ(t.box.getText(), std::string(" "));
+    CHECK_EQ(selections, 0);
+    CHECK(unused.empty());
+    CHECK(t.list.isEditing());
+
+    // Keys the box doesn't use work as usual, and the edit goes on: a
+    // shortcut of the list view's menu, a key for the app
+    t.hit(SDLK_F7);
+    CHECK_EQ(commands, 1);
+    t.hit(SDLK_F5);
+    CHECK_EQ(unused.size(), size_t{1});
+    CHECK(t.list.isEditing());
+
+    t.hit(SDLK_RETURN);
+    CHECK_EQ(invoked, 0);
+    CHECK_EQ(t.commits(), std::string("2/0= "));
+
+    // Afterwards they are the list view's again
+    t.hit(SDLK_DOWN);
+    CHECK(t.list.focusedRow() == std::optional<size_t>(8));
+    t.hit(SDLK_RETURN);
+    CHECK_EQ(invoked, 1);
+}
+
+TEST_CASE(list_view_changed_data_cancels_an_edit) {
+    EditFixture t;
+    CHECK(t.list.beginEdit(2));
+    t.type("typed");
+
+    // These rows show something else: the edit stays, its own row included
+    t.list.refreshRows(0, 50);
+    t.list.refreshRow(2);
+    t.run();
+    CHECK(t.list.isEditing());
+    CHECK_EQ(t.box.getText(), std::string("typed"));
+    CHECK(t.box.isFocused());
+
+    // Everything changed: row 2 may be another file
+    t.list.refresh();
+    CHECK(!t.list.isEditing());
+    CHECK_EQ(t.cancels(), std::string("2/0"));
+    CHECK_EQ(t.commits(), std::string("(none)"));
+    t.run();
+    CHECK_EQ(t.commits(), std::string("(none)"));
+
+    CHECK(t.list.beginEdit(2));
+    t.type("typed");
+    t.list.setItemCount(100);
+    CHECK(!t.list.isEditing());
+    CHECK_EQ(t.cancels(), std::string("2/0"));
+    t.list.setItemCount(50); // Not editing: nothing to cancel
+    t.list.refresh();
+    CHECK_EQ(t.cancels(), std::string("(none)"));
+
+    // The callback may start another edit: the list view is as it will be
+    t.list.onEditCancelled = [&](size_t row, int column) {
+        t.cancelled.push_back(std::to_string(row) + "/" + std::to_string(column));
+        CHECK_EQ(t.list.itemCount(), size_t{20});
+        if (t.cancelled.size() == 1) CHECK(t.list.beginEdit(0));
+    };
+    CHECK(t.list.beginEdit(2));
+    t.list.setItemCount(20);
+    CHECK(t.list.editingRow() == std::optional<size_t>(0));
+    t.list.cancelEdit();
+    CHECK_EQ(t.cancels(), std::string("2/0; 0/0"));
+}
+
+TEST_CASE(list_view_column_changes_follow_or_cancel_an_edit) {
+    EditFixture t;
+    CHECK(t.list.beginEdit(1, 1));
+    t.type("2 KB");
+    const SDL_Rect before = t.box.bounds;
+
+    // Resizing a column before it moves the box
+    t.list.column(0)->setWidth(160);
+    t.run();
+    CHECK(t.list.isEditing());
+    CHECK_EQ(t.box.bounds.x, before.x + 40);
+
+    // Columns added and removed before it: its index moves, the edit stays
+    t.list.insertColumn(0, "New", 50);
+    CHECK_EQ(t.list.editingColumn(), 2);
+    t.run();
+    CHECK_EQ(t.box.bounds.x, before.x + 90);
+    t.list.removeColumn(0);
+    CHECK_EQ(t.list.editingColumn(), 1);
+    t.list.removeColumn(2); // After it
+    t.list.column(0)->setVisible(false);
+    CHECK(t.list.isEditing());
+    CHECK_EQ(t.list.editingColumn(), 1);
+    CHECK_EQ(t.cancels(), std::string("(none)"));
+
+    // Hiding its own column cancels
+    t.list.column(1)->setVisible(false);
+    CHECK(!t.list.isEditing());
+    CHECK_EQ(t.cancels(), std::string("1/1"));
+    t.list.column(1)->setVisible(true);
+
+    // And so does removing it, or all of them
+    CHECK(t.list.beginEdit(1, 1));
+    t.list.removeColumn(1);
+    CHECK(!t.list.isEditing());
+    CHECK_EQ(t.cancels(), std::string("1/1"));
+    t.list.column(0)->setVisible(true);
+    CHECK(t.list.beginEdit(1, 0));
+    t.list.clearColumns();
+    CHECK(!t.list.isEditing());
+    CHECK_EQ(t.cancels(), std::string("1/0"));
+    CHECK_EQ(t.commits(), std::string("(none)"));
+}
+
+TEST_CASE(list_view_edit_can_begin_again_from_its_commit) {
+    EditFixture t;
+    // The app refuses "bad" and lets the user fix it
+    t.list.onEditCommitted = [&](size_t row, int column, std::string_view text) {
+        t.committed.push_back(std::to_string(row) + "/" + std::to_string(column) + "=" + std::string(text));
+        CHECK(t.list.editingRow() != std::optional<size_t>(row)); // That edit is over
+        if (text == "bad") {
+            ListView::EditOptions again;
+            again.text = std::string(text);
+            CHECK(t.list.beginEdit(row, column, again));
+        }
+    };
+    CHECK(t.list.beginEdit(4));
+    t.type("bad");
+    t.hit(SDLK_RETURN);
+    CHECK_EQ(t.commits(), std::string("4/0=bad"));
+    CHECK(t.list.isEditing());
+    CHECK(t.list.editingRow() == std::optional<size_t>(4));
+    CHECK_EQ(t.box.getText(), std::string("bad"));
+    CHECK_EQ(t.box.selectedText(), std::string("bad"));
+    CHECK(t.box.isFocused());
+    CHECK(SDL_TextInputActive(t.window.sdlWindow()));
+
+    // Enter on the refused text, unchanged, gives up: nothing to tell
+    t.hit(SDLK_RETURN);
+    CHECK(!t.list.isEditing());
+    CHECK_EQ(t.commits(), std::string("(none)"));
+
+    // After the focus left: the callback takes it back
+    CHECK(t.list.beginEdit(4));
+    t.type("bad");
+    clickCenter(t.window, "other");
+    t.run();
+    CHECK_EQ(t.commits(), std::string("4/0=bad"));
+    CHECK(t.list.isEditing());
+    CHECK(t.window.focusedWidget() == &t.list);
+    CHECK(t.box.isFocused());
+    t.type("good");
+    t.hit(SDLK_RETURN);
+    CHECK_EQ(t.commits(), std::string("4/0=good"));
+    CHECK(!t.list.isEditing());
+
+    // From beginEdit() for another cell, whose edit gives way to the refused one
+    CHECK(t.list.beginEdit(4));
+    t.type("bad");
+    CHECK(t.list.beginEdit(6));
+    CHECK_EQ(t.commits(), std::string("4/0=bad"));
+    CHECK(t.list.editingRow() == std::optional<size_t>(4));
+    CHECK_EQ(t.box.getText(), std::string("bad"));
+    t.list.cancelEdit();
+
+    // The callback may change the rows
+    t.list.onEditCommitted = [&](size_t, int, std::string_view) { t.list.setItemCount(7); };
+    CHECK(t.list.beginEdit(4));
+    t.type("x");
+    t.hit(SDLK_RETURN);
+    CHECK_EQ(t.list.itemCount(), size_t{7});
+    CHECK(!t.list.isEditing());
+}
+
+TEST_CASE(list_view_edit_box_covers_the_cells_text) {
+    EditFixture t;
+    // With and without icons, regular and compact, at two scales: the box's
+    // text starts where the cell's does, and the box stays in its row
+    t.list.column(0)->setWidth(200); // Room for the name
+    for (const float scale : {1.0f, 1.5f}) {
+        t.f.app.setScaleFactor(scale);
+        t.run();
+        auto px = [scale](int logical) { return velo::scaled(logical, scale); };
+        for (const bool compact : {false, true}) {
+            for (const bool icons : {false, true}) {
+                t.list.setCompact(compact);
+                t.list.rowIcon = icons ? std::function<const velo::Image*(size_t)>([](size_t) { return nullptr; }) : nullptr;
+                t.list.refresh();
+                CHECK(t.list.beginEdit(3));
+                t.run();
+                const ListView::Sizes& size = t.list.sizes();
+                const SDL_Rect cell = t.list.cellRect(3, 0), box = t.box.bounds;
+                const int before    = icons ? px(ListView::kIconSize) + px(size.iconGap) : 0;
+                CHECK_EQ(t.box.paddingX(), size.editPadding);
+                CHECK_EQ(box.x + px(size.editPadding), cell.x + px(size.cellPadding) + before);
+                CHECK(box.x >= cell.x + (icons ? px(size.cellPadding) + px(ListView::kIconSize) : 0)); // Not over the icon
+                CHECK_EQ(box.x + box.w, cell.x + cell.w - px(size.shadeInsetX)); // As wide as the cell's text may be
+                CHECK(box.y >= cell.y && box.y + box.h <= cell.y + cell.h);
+                // Its line of text is where the cell's is
+                const int line = t.box.lineHeight();
+                CHECK(line > 0);
+                CHECK_EQ(box.y + (box.h - line) / 2, cell.y + cell.h / 2 - line / 2);
+                CHECK(box.h >= line + 2); // And inside its border
+                // The cell's font
+                CHECK(t.box.usesTextStyle());
+                CHECK(t.box.textStyle() == (compact ? velo::TextStyle::Caption : velo::TextStyle::Body));
+                t.list.cancelEdit();
+            }
+        }
+    }
+    t.f.app.setScaleFactor(1.0f);
+    t.run();
+
+    // Changing the row size while editing moves the box along
+    t.list.setCompact(false);
+    CHECK(t.list.beginEdit(3));
+    t.run();
+    t.list.setCompact(true);
+    t.run();
+    CHECK(t.list.isEditing());
+    const SDL_Rect cell = t.list.cellRect(3, 0);
+    CHECK(t.box.bounds.y >= cell.y && t.box.bounds.y + t.box.bounds.h <= cell.y + cell.h);
+    CHECK_EQ(t.box.paddingX(), ListView::kCompact.editPadding);
+}
+
+TEST_CASE(list_view_edit_box_grows_with_its_text_inside_the_viewport) {
+    EditFixture t;
+    CHECK(t.list.beginEdit(3));
+    t.run();
+    const SDL_Rect cell = t.list.cellRect(3, 0), view = t.list.viewport();
+    const int inset     = ListView::kRegular.shadeInsetX;
+    const SDL_Rect box  = t.box.bounds;
+    CHECK_EQ(box.x + box.w, cell.x + cell.w - inset);
+
+    // Past the column's right edge, over the next cells
+    t.type("a name that is longer than its column");
+    const SDL_Rect grown = t.box.bounds;
+    CHECK_EQ(grown.x, box.x);
+    CHECK(grown.x + grown.w > cell.x + cell.w);
+    CHECK(grown.x + grown.w < view.x + view.w - inset);
+    CHECK_EQ(t.box.scrollOffset(), 0); // All of it shows
+
+    // But not past the viewport: the text scrolls inside the box instead
+    t.type(", and then goes on and on until it is longer than the whole list view is wide");
+    CHECK_EQ(t.box.bounds.x + t.box.bounds.w, view.x + view.w - inset);
+    CHECK(t.box.scrollOffset() > 0);
+
+    // And it shrinks again, down to its cell
+    t.hit(SDLK_A, SDL_KMOD_LCTRL);
+    t.type("b");
+    CHECK_EQ(t.box.bounds.w, box.w);
+    CHECK_EQ(t.box.scrollOffset(), 0);
+    t.list.cancelEdit();
+
+    // The same from the text it starts with
+    ListView::EditOptions edit;
+    edit.text = "a name that is longer than its column";
+    CHECK(t.list.beginEdit(3, 0, edit));
+    CHECK_EQ(t.box.bounds.w, grown.w);
+}
+
+TEST_CASE(list_view_edit_box_scrolls_and_clips_with_its_row) {
+    EditFixture t;
+    t.list.column(0)->setWidth(700); // Wider than the view: a horizontal bar
+    t.run();
+    CHECK(t.list.beginEdit(3));
+    t.run();
+    const SDL_Rect view = t.list.viewport();
+    const SDL_Rect box  = t.box.bounds;
+    CHECK_EQ(box.x + box.w, view.x + view.w - ListView::kRegular.shadeInsetX); // Its cell reaches past the view
+
+    // Sideways: it moves with the row, and its part in view takes the mouse
+    t.list.scrollTo(100, 0);
+    t.run();
+    CHECK_EQ(t.box.bounds.x, box.x - 100);
+    CHECK(t.box.bounds.x < view.x); // Cut off at the viewport's left
+    CHECK(t.list.contextTargetAt(view.x + 2, box.y + box.h / 2) == &t.box);
+    CHECK(t.list.contextTargetAt(view.x - 2, box.y + box.h / 2) == &t.list);
+
+    // Typing brings its cell back
+    t.type("x");
+    CHECK_EQ(t.list.offset().x, 0);
+    CHECK_EQ(t.box.bounds.x, box.x);
+
+    // Out of view downwards: it has no place, and a key brings the row back
+    t.list.scrollTo(0, 2000);
+    t.run();
+    CHECK(t.list.isEditing());
+    CHECK_EQ(t.box.bounds.w, 0);
+    CHECK(t.list.contextTargetAt(box.x + 5, box.y + 5) == &t.list);
+    t.hit(SDLK_LEFT);
+    CHECK(t.list.isEditing());
+    CHECK(t.list.visibleRows() && t.list.visibleRows()->first <= 3);
+    CHECK(t.box.bounds.w > 0);
+    const SDL_Rect cell = t.list.cellRect(3, 0);
+    CHECK(t.box.bounds.y >= cell.y && t.box.bounds.y + t.box.bounds.h <= cell.y + cell.h);
+
+    // Under the header it takes no mouse: the header does
+    t.list.scrollTo(0, 3 * kRow + kRow / 2); // Half of row 3 is under the header
+    t.run();
+    CHECK(t.box.bounds.w > 0);
+    CHECK(t.box.bounds.y < view.y);
+    CHECK(t.list.contextTargetAt(box.x + 5, view.y - 2) == &t.list);
+    CHECK(t.list.contextTargetAt(box.x + 5, view.y + 2) == &t.box);
+
+    // The window resized: still over its cell
+    t.list.scrollTo(0, 0);
+    SDL_SetWindowSize(t.window.sdlWindow(), 300, 400);
+    windowEvent(t.window, SDL_EVENT_WINDOW_RESIZED);
+    t.run();
+    CHECK(t.list.isEditing());
+    const SDL_Rect narrow = t.list.viewport();
+    CHECK(narrow.w < view.w);
+    CHECK_EQ(t.box.bounds.x + t.box.bounds.w, narrow.x + narrow.w - ListView::kRegular.shadeInsetX);
+    CHECK_EQ(t.commits(), std::string("(none)"));
+}
+
+TEST_CASE(list_view_edit_box_has_the_text_boxes_menu) {
+    EditFixture t;
+    auto* menu = t.window.getById<velo::ContextMenu>("menu");
+    CHECK(t.list.beginEdit(2));
+    t.type("typed");
+    const SDL_Rect box = t.box.bounds;
+
+    // A right-click in the box: Cut, Copy and Paste, not the list view's menu
+    rightClick(t.window, box.x + box.w / 2, box.y + box.h / 2);
+    t.run();
+    CHECK(t.box.isMenuOpen());
+    CHECK(!menu->isOpen());
+    CHECK(t.list.isEditing()); // Its own menu doesn't end the edit
+    CHECK_EQ(t.commits(), std::string("(none)"));
+    t.hit(SDLK_ESCAPE); // Closes the menu, not the edit
+    CHECK(!t.box.isMenuOpen());
+    CHECK(t.list.isEditing());
+    CHECK_EQ(t.box.getText(), std::string("typed"));
+
+    // Select All from it
+    rightClick(t.window, box.x + box.w / 2, box.y + box.h / 2);
+    t.run();
+    t.hit(SDLK_A);
+    t.run();
+    CHECK(!t.box.isMenuOpen());
+    CHECK_EQ(t.box.selectedText(), std::string("typed"));
+    CHECK(t.list.isEditing());
+
+    // The Menu key opens it too, at the box
+    t.hit(SDLK_APPLICATION);
+    CHECK(t.box.isMenuOpen());
+    CHECK(!menu->isOpen());
+
+    // The edit ending under it closes it
+    t.list.refresh();
+    CHECK(!t.box.isMenuOpen());
+    CHECK_EQ(t.cancels(), std::string("2/0"));
+    t.run();
+
+    // A right-click elsewhere in the list commits and opens the list view's menu
+    CHECK(t.list.beginEdit(2));
+    t.type("typed");
+    const SDL_Point p = t.at(5);
+    rightClick(t.window, p.x, p.y);
+    t.run();
+    CHECK(!t.list.isEditing());
+    CHECK(menu->isOpen());
+    CHECK_EQ(t.commits(), std::string("2/0=typed"));
+    CHECK(t.list.contextRow() == std::optional<size_t>(5));
+    t.hit(SDLK_ESCAPE);
+
+    // Another menu opening commits: the list view's own, opened from code
+    CHECK(t.list.beginEdit(2));
+    t.hit(SDLK_END); // The text of a key that went to a menu isn't typed: Esc was the last
+    t.type("menu");
+    CHECK(t.window.showContextMenu(t.list));
+    t.run();
+    CHECK(!t.list.isEditing());
+    CHECK_EQ(t.commits(), std::string("2/0=report 2.txtmenu"));
+    t.hit(SDLK_ESCAPE);
+
+    // No tooltip of the cell under the box
+    CHECK(t.list.beginEdit(2));
+    t.run();
+    Uint64 part = 7;
+    CHECK(t.list.toolTipAt(box.x + 5, box.y + 5, part).empty());
+    CHECK_EQ(part, Uint64{0});
 }

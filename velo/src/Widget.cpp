@@ -735,6 +735,14 @@ void Widget::notify(std::function<void()> callback) {
     }
 }
 
+void Widget::notifyLater(std::function<void()> callback) {
+    if (detail::TreeHost* window = host()) {
+        window->notifyLater(*this, std::move(callback));
+    } else if (callback) {
+        callback();
+    }
+}
+
 void Widget::setFocused(bool focused) {
     if (focused == focused_) return;
     focused_ = focused;

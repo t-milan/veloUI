@@ -91,7 +91,8 @@ without a window.
   of rows: the app says how many there are and supplies the texts and icons
   of the rows in view, so a million rows cost what forty do. Resizable
   columns with sort arrows, Explorer's multiple selection with the mouse and
-  keys, type-ahead, and tooltips for texts that are cut short. See
+  keys, type-ahead, tooltips for texts that are cut short, and renaming in
+  place: a text box over a cell, as Explorer's F2. See
   [List views](docs/list-view.md).
 
 ## Project layout

@@ -163,6 +163,7 @@ tighter sizes, as a compact [tree view](tree-view.md#compact) does:
 | Between the icon and the text          | 8       | 4       |
 | Selected row's accent bar              | 16      | 12      |
 | Sort arrow                             | 10      | 8       |
+| Either side of the [edit box](#editing-a-cell-in-place)'s text | 6 | 3 |
 
 Icons stay 16 px. `ListView::kRegular` and `kCompact` hold the two sets of
 sizes.
@@ -221,6 +222,9 @@ and scrolls to it; `selectRange(first, last)` selects those rows, and with
 last are left out. `onSelectionChanged` runs after the user's changes only,
 not after these or after `refresh()` and `setItemCount()`.
 
+While a cell is [being edited](#editing-a-cell-in-place), the keys are the
+edit box's.
+
 `singleselect="true"` (`setSingleSelect(true)`) keeps it to one row: Shift
 and Ctrl+A no longer select more, Ctrl+press still deselects.
 
@@ -246,6 +250,121 @@ way the app sorts. Without `onFindPrefix` the list view asks `cellText` for
 row after row, up to all of them for one key, and compares without regard to
 ASCII case. That is fine for thousands of rows and slow for a million, and
 it is the one case where `cellText` is asked for rows out of view.
+
+## Editing a cell in place
+
+A cell is edited the way Explorer renames a file: a text box appears over
+the cell's text, Enter keeps the new text and Esc gives up.
+
+```cpp
+window.onKeyDown = [&](const SDL_KeyboardEvent& key) {
+    if (key.key == SDLK_F2 && files->focusedRow()) {
+        const size_t row = *files->focusedRow();
+        velo::ListView::EditOptions edit;
+        edit.selection = {0, model.stemLength(row)};   // "report" of "report.txt"
+        files->beginEdit(row, 0, edit);
+        return true;
+    }
+    return false;
+};
+files->onEditCommitted = [&](size_t row, int column, std::string_view text) {
+    if (!model.rename(row, text)) {
+        velo::ListView::EditOptions again;             // Refused: the user goes on from what they typed
+        again.text = std::string(text);
+        files->beginEdit(row, column, again);
+        return;
+    }
+    files->refreshRow(row);
+};
+```
+
+### Starting
+
+Only the app starts an edit, with `beginEdit(row, column)`: for F2 (which
+reaches `Window::onKeyDown`, or is the shortcut of a Rename item in the list
+view's menu), from a menu item, or right after adding a row. A double-click
+or a second click on a name doesn't. The column defaults to the first shown
+one (`ListView::kFirstColumn`).
+
+`beginEdit()` scrolls the row into view, takes the focus for the list view if
+it didn't have it, and returns `true`. It returns `false`, and does nothing,
+for a row or column that doesn't exist, a hidden column, and a list view that
+can't take the focus (disabled, hidden, or not in a window). For the cell
+that is being edited already it returns `true` and leaves the edit as it is;
+an edit of another cell is committed first.
+
+`EditOptions` says what the box starts with:
+
+| Field       | Default            | Is                                             |
+| ----------- | ------------------ | ---------------------------------------------- |
+| `text`      | The cell's, from `cellText` | The text to edit, where that differs from what the cell shows: a name shown without its extension |
+| `selection` | All of the text    | The part that starts selected, which typing replaces: bytes `{first, last}` of the text, with the caret at `last`. `{n, n}` only places the caret. Clamped to the text, and moved back to the start of a character |
+
+The list view doesn't know where a file's extension starts; the app does,
+and selects the name up to it.
+
+### The box
+
+The box is a [`TextBox`](text-boxes.md), with its caret, selection, mouse,
+clipboard, undo and standard context menu. `editBox()` returns it: its
+`getText()`, `select()` and `bounds` are there to read and to set.
+
+- It covers the cell's text, not the row's icon, and its text starts exactly
+  where the cell's was, in the same font (the caption font in a compact list
+  view), so nothing moves when the edit starts. In a centered or
+  right-aligned column the text is edited from the left.
+- It fits its row in both row sizes, inside the row's shading where the font
+  leaves room for that, with 6 px between its sides and its text, or 3 px
+  in a compact list view (`Sizes::editPadding`).
+- It is as wide as the cell, and grows with its text as Explorer's does, past
+  the column's right edge over the next cells, as far as the viewport's
+  right edge. Text longer than that scrolls inside the box.
+- **It scrolls with its row.** The wheel and the scroll bars scroll the list
+  as usual, and the box moves along, under the header and out of view if the
+  row goes there; the edit stays open. The next key or typed character
+  scrolls the row back into view, sideways too. A column resized, the window
+  resized or the row size switched moves the box with its cell.
+
+While editing, the keys are the box's and none are the list view's: letters
+type rather than find a row, Home/End and Ctrl+A act on the text, Space and
+Enter don't select or invoke, and Up/Down and PgUp/PgDn do nothing. Keys the
+box uses (Del, Ctrl+C, Ctrl+V...) don't reach menu shortcuts, as for any text
+box; keys it doesn't use (F5, Ctrl+S) work as usual and leave the edit open.
+
+### Ending
+
+| What happens                                   | The edit       |
+| ---------------------------------------------- | -------------- |
+| **Enter**, `commitEdit()`                      | Is committed   |
+| The focus leaves the list view: a click on another widget, Tab, `setFocus()` | Is committed |
+| A press outside the box: on another row, a header, below the rows, elsewhere in the window | Is committed, and the press does what it does anyway (selects that row) |
+| A menu or a dialog opens (not the box's own menu); the window is deactivated | Is committed |
+| **Esc**, `cancelEdit()`                        | Is cancelled   |
+| `setItemCount()`, `refresh()`                  | Is cancelled: the row's number may mean another item now |
+| The edited column is removed or hidden         | Is cancelled   |
+| `refreshRows()`, also over the edited row; the wheel, a scroll bar; a press in the box | Goes on |
+
+- **`onEditCommitted(row, column, text)`** runs for a committed edit whose
+  text isn't what the box started with. An unchanged text tells nobody; an
+  empty one is passed on like any other, for the app to judge. `text` is
+  valid during the call.
+- **`onEditCancelled(row, column)`** runs for a cancelled edit; it is
+  optional.
+
+The edit is over before either runs: the box is gone, `isEditing()` is false,
+and after Enter or Esc the list view has the focus. So `onEditCommitted` may
+open a message box, change the rows, or call `beginEdit()` again for the same
+cell with the text it refused, as above. After Enter and `commitEdit()` it
+runs at once. Where the edit ended in the middle of the window's own work
+(the focus moving, a press, a menu opening), it runs as soon as the window
+has dealt with that input, before the next one; if the rows changed in
+between (`setItemCount()`, `refresh()`), the text is nobody's any more and
+`onEditCancelled` runs instead.
+
+`isEditing()`, `editingRow()` (a `std::optional<size_t>`) and
+`editingColumn()` (-1 while not editing) tell what is being edited. Columns
+inserted or removed before the edited one move its index, as they move the
+others'.
 
 ## Context menus and tooltips
 
@@ -273,6 +392,10 @@ tooltip of its own instead, over any of its cells; rows it returns nothing
 for go on showing cut texts. Where neither applies, the list view's own
 `tooltip` shows, if it has one. Each cell (or row) is a tooltip target of its
 own: moving on to the next one shows its tooltip after the usual delay.
+
+Over the [edit box](#editing-a-cell-in-place), a right-click, Shift+F10 and
+the Menu key open the box's Cut, Copy and Paste menu rather than the list
+view's, and the cell under it shows no tooltip.
 
 ## Markup
 
@@ -313,7 +436,10 @@ window sleeps as any other.
 - An icon per row, before the first column; no icons in other cells, no
   check boxes, groups or custom-drawn cells, and no other views (icons,
   tiles) of the same data.
-- Cells can't be edited or renamed in place.
+- An edit starts from code only (`beginEdit()`): not by a double-click or a
+  slow second click on a name. Tab doesn't move on to the next row's edit,
+  the text isn't checked while it is typed, and the box edits one line of
+  plain text from the left, also in a right-aligned column.
 - No drag and drop of rows, and no dragging a rectangle to select: dragging
   from a row selects nothing more, and the list doesn't scroll while a
   button is held past its edge.

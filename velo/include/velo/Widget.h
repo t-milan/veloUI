@@ -247,6 +247,7 @@ class TreeHost {
 public:
     virtual void invalidated(bool layout) = 0;
     virtual void notify(Widget& widget, std::function<void()> callback) = 0; // See Widget::notify()
+    virtual void notifyLater(Widget& widget, std::function<void()> callback) = 0; // See Widget::notifyLater()
     virtual void removing(Widget& subtree) = 0; // Before it leaves the tree
     virtual Window* hostWindow() = 0;
     virtual void startTicking(Widget& widget) = 0; // See Widget::startTicking()
@@ -541,6 +542,14 @@ protected:
     // remove widgets) and see the new layout. Changes that need layout then
     // get it before the window repaints. Outside a window, calls it now.
     void notify(std::function<void()> callback);
+
+    // For a callback raised from inside the window's own work, such as a
+    // focus change (focusChanged()), where the app's code can't safely move
+    // the focus or open a dialog: calls callback once the window has dealt
+    // with the input at hand, before the next input and before it repaints.
+    // Dropped if the widget leaves the tree first. Outside a window, calls
+    // it now.
+    void notifyLater(std::function<void()> callback);
 
     // Asks the window to tick() this widget whenever its nextTick() is due,
     // focused or not, as for an animation, until nextTick() returns 0. Call it

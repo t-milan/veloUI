@@ -114,9 +114,25 @@ void TextBox::select(size_t anchor, size_t caret) {
     invalidate(false);
 }
 
+void TextBox::setTextStyle(TextStyle style) {
+    if (styled_ && style == style_) return;
+    styled_ = true;
+    style_  = style;
+    invalidate();
+}
+
+bool TextBox::isMenuOpen() const {
+    return (standardMenu_ && standardMenu_->isOpen()) || (contextMenu() && contextMenu()->isOpen());
+}
+
+void TextBox::closeMenu() {
+    if (standardMenu_ && standardMenu_->isOpen()) standardMenu_->close();
+    if (contextMenu() && contextMenu()->isOpen()) contextMenu()->close();
+}
+
 // --- Measuring and layout ---
 SDL_Point TextBox::measureContent(const LayoutContext& ctx, SDL_Point) {
-    font_        = captionFont_ ? ctx.chromeFont() : ctx.font;
+    font_        = styled_ ? ctx.fontFor(style_) : captionFont_ ? ctx.chromeFont() : ctx.font;
     measureText_ = ctx.measureText;
     lineHeight_  = ctx.textSize("Ag", font_).y;
     return {px(kDefaultWidth), std::max(lineHeight_ + px(kPaddingY) * 2, px(kMinHeight))};
@@ -136,7 +152,7 @@ int TextBox::textWidth(size_t bytes) const {
 }
 
 size_t TextBox::indexAt(int x) const {
-    const int target = x - (bounds.x + px(kPaddingX)) + scrollX_;
+    const int target = x - (bounds.x + px(paddingX_)) + scrollX_;
     if (target <= 0 || text_.empty()) return 0;
 
     std::vector<size_t> stops = {0};
@@ -162,7 +178,7 @@ size_t TextBox::indexAt(int x) const {
 }
 
 void TextBox::scrollToCaret() {
-    const int view   = std::max(bounds.w - px(kPaddingX) * 2, 1);
+    const int view   = std::max(bounds.w - px(paddingX_) * 2, 1);
     const int caretW = px(1);
     const int caretX = textWidth(caret_);
     if (caretX < scrollX_) {
@@ -499,9 +515,10 @@ void TextBox::render(RenderContext& ctx) {
     SDL_Renderer* renderer = ctx.renderer;
     const bool focused     = isFocused();
     const bool enabled     = isEnabled();
-    TTF_Font* font         = captionFont_ ? ctx.captionFont : nullptr; // Null for the body font
+    // Null for the body font
+    TTF_Font* font = styled_ ? ctx.fontFor(style_) : captionFont_ ? ctx.captionFont : nullptr;
 
-    const int border = px(1), padding = px(kPaddingX);
+    const int border = px(1), padding = px(paddingX_);
     const SDL_Color& edge = focused ? theme.inputBorderFocus : (enabled ? theme.inputBorder : theme.borderDisabled);
     fillRoundedRectWithBorder(renderer, bounds, px(theme.cornerRadius), enabled ? theme.inputBg : theme.controlDisabled,
                               edge, border);

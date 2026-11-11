@@ -450,6 +450,7 @@ void Window::handleEvent(const SDL_Event& event) {
         dispatch(event);
         checkFocus(); // The input may have switched tabs or disabled the focused widget
     }
+    if (!later_.empty()) runLater();
 }
 
 void Window::handleWindowEvent(const SDL_Event& event) {
@@ -1585,6 +1586,24 @@ void Window::runNotifications() {
     runningNotifications_.pop_back();
 }
 
+void Window::notifyLater(Widget& widget, std::function<void()> callback) {
+    if (callback) later_.emplace_back(&widget, std::move(callback));
+}
+
+void Window::runLater() {
+    // Until none is left: one may raise another, which is as due as it was
+    while (!later_.empty()) {
+        Notifications due;
+        due.swap(later_);
+        runningNotifications_.push_back(&due);
+        for (size_t i = 0; i < due.size(); ++i) {
+            if (due[i].first) due[i].second(); // Null once its widget was removed
+        }
+        runningNotifications_.pop_back();
+    }
+    checkFocus(); // A callback may have disabled or hidden the focused widget
+}
+
 void Window::removing(Widget& subtree) {
     const auto inside = [&subtree](const Widget* widget) {
         for (; widget; widget = widget->parent()) {
@@ -1649,6 +1668,9 @@ void Window::removing(Widget& subtree) {
     for (auto& notification : notifications_) {
         if (inside(notification.first)) notification.first = nullptr;
     }
+    for (auto& notification : later_) {
+        if (inside(notification.first)) notification.first = nullptr;
+    }
     for (auto it = doc_.idRegistry.begin(); it != doc_.idRegistry.end();) {
         it = inside(it->second) ? doc_.idRegistry.erase(it) : std::next(it);
     }
@@ -1664,6 +1686,7 @@ void Window::relayout() {
 }
 
 void Window::paint() {
+    if (!later_.empty()) runLater(); // Raised outside an event, by the app's own calls
     if (!dirty_) return;
     if (layoutDirty_) layoutWindow(laidOutSize_.x, laidOutSize_.y);
     checkMenu();        // Code may have disabled the open menu

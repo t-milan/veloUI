@@ -2,6 +2,7 @@
 
 #include "velo/Image.h"
 #include "velo/ScrollViewer.h"
+#include "velo/TextBox.h"
 
 #include <cstddef>
 #include <functional>
@@ -153,6 +154,11 @@ private:
 //    it to the rows in view (see autoSizeColumn()).
 // A cell whose text is cut short shows the whole text as its tooltip, unless
 // rowToolTip gives the row one.
+//
+// A cell is edited in place, as Explorer renames a file, when the app asks
+// for it: beginEdit() puts a text box over the cell's text, Enter or the
+// focus leaving commits (onEditCommitted), Esc cancels. See "Editing a cell
+// in place" below.
 class ListView : public ScrollViewer {
 public:
     // The sizes of the rows and the header, in logical pixels
@@ -165,9 +171,10 @@ public:
         int shadeInsetY;  // Between the row's top and bottom and its shading
         int barHeight;    // A selected row's accent bar
         int sortArrow;    // The sort arrow in a header
+        int editPadding;  // Between the sides of the edit box and its text (see beginEdit())
     };
-    static constexpr Sizes kRegular = {32, 32, 12, 8, 4, 2, 16, 10};
-    static constexpr Sizes kCompact = {20, 24, 8, 4, 2, 1, 12, 8};
+    static constexpr Sizes kRegular = {32, 32, 12, 8, 4, 2, 16, 10, 6};
+    static constexpr Sizes kCompact = {20, 24, 8, 4, 2, 1, 12, 8, 3};
     static constexpr int kIconSize  = 16; // Either way
 
     static constexpr int kDefaultRows = 10; // Rows in its desired height
@@ -234,6 +241,21 @@ public:
     // After the user resized a column: once when a drag of its border ends,
     // and after a double-click on it. width is the new ListViewColumn::width().
     std::function<void(int column, int width)> onColumnResized;
+
+    // An edit (beginEdit()) ended with Enter, the focus leaving the box or
+    // commitEdit(), and text isn't what the box started with; an empty text
+    // is passed on like any other. The edit is over when it runs: the box is
+    // gone, and after Enter the list view has the focus. So it may open a
+    // message box, change the rows, or call beginEdit() again, e.g. for the
+    // same row with the text it refuses. After the focus left, or a press
+    // elsewhere, it runs once the window has dealt with that input. text is
+    // only valid during the call.
+    std::function<void(size_t row, int column, std::string_view text)> onEditCommitted;
+
+    // An edit ended without a new text to commit: Esc, cancelEdit(), or the
+    // data changed under it (setItemCount(), refresh(), its column removed or
+    // hidden). Not after a commit of an unchanged text.
+    std::function<void(size_t row, int column)> onEditCancelled;
 
     ListView();
     ~ListView() override;
@@ -309,6 +331,67 @@ public:
     // Shift+F10, the Menu key or a shortcut of the menu, the focused row
     std::optional<size_t> contextRow() const { return contextRow_; }
 
+    // --- Editing a cell in place ---
+    // What beginEdit() starts with
+    struct EditOptions {
+        // The part of the text that starts selected, which typing replaces:
+        // bytes first up to last, clamped to the text and moved back to code
+        // point boundaries; all of it by default. The caret is at last.
+        // {0, 6} selects "report" of "report.txt"; {n, n} only places the
+        // caret.
+        struct Range {
+            size_t first = 0;
+            size_t last  = std::string::npos;
+        };
+        Range selection;
+
+        // The text the box starts with; nullopt for the cell's, from cellText.
+        // For a cell that shows something else than what is edited, such as
+        // a file's name without its extension.
+        std::optional<std::string> text;
+    };
+
+    static constexpr int kFirstColumn = -1; // For beginEdit(): the first shown column
+
+    // Puts a text box over a cell's text and gives it the keys: the row is
+    // scrolled into view, and the list view takes the focus if it didn't have
+    // it. The box starts where the cell's text does, in the same font, so the
+    // text stays put (in a centered or right-aligned column it moves to the
+    // left); it is as wide as the cell and grows with the text, as far as the
+    // viewport's right edge, and longer text scrolls inside it. It scrolls
+    // with its row, also out of view; a key or typed text brings it back.
+    //
+    // Returns false, doing nothing, for a row or column that doesn't exist, a
+    // hidden column, and a list view that can't take the focus (outside a
+    // window, disabled or hidden). Returns true, leaving the edit as it is,
+    // for the cell that is being edited already; an edit of another cell is
+    // committed first.
+    //
+    // While editing, the keys are the box's (see TextBox) and none are the
+    // list view's: Enter commits, Esc cancels, Up/Down and PgUp/PgDn do
+    // nothing. The focus leaving the list view, a press outside the box (which
+    // then does what it does anyway, such as selecting a row), a menu or
+    // dialog opening and the window being deactivated commit; pressing a
+    // scroll bar and the wheel scroll without ending it. See onEditCommitted
+    // and onEditCancelled. Only the app starts an edit: call it for F2
+    // (Window::onKeyDown), from a menu item, or after adding a row.
+    bool beginEdit(size_t row, int column, const EditOptions& options);
+    bool beginEdit(size_t row, int column = kFirstColumn);
+
+    bool isEditing() const { return editRow_ != kNone; }
+    std::optional<size_t> editingRow() const; // nullopt unless editing
+    int editingColumn() const { return editColumn_; } // -1 unless editing
+
+    // End the edit as Enter and Esc do, with their callbacks, run before
+    // they return; they do nothing unless editing
+    void commitEdit();
+    void cancelEdit();
+
+    // The box that edits the cell: its text and selection while editing, and
+    // where it is (bounds; empty while its row is out of view)
+    TextBox& editBox() { return editor_; }
+    const TextBox& editBox() const { return editor_; }
+
     // --- Scrolling ---
     // scrollToRow() scrolls up or down as little as it takes to show row,
     // once the list view is laid out. visibleRows() are the rows in view,
@@ -318,7 +401,7 @@ public:
 
     // kCompact sizes and the caption font: 20 px rows rather than 32, as a
     // compact TreeView
-    bool isCompact() const { return compact_; }
+    bool isCompact() const { return compact_; } // The edit box too
     void setCompact(bool compact);
     const Sizes& sizes() const { return compact_ ? kCompact : kRegular; }
 
@@ -337,15 +420,24 @@ public:
     bool handleKey(const SDL_KeyboardEvent& key) override;
     void layout(const SDL_Rect& rect) override;
     void render(RenderContext& ctx) override;
-    SDL_Rect contextAnchor() const override; // The focused row, where it is in view
+    SDL_Rect contextAnchor() const override; // The edit box or the focused row, where it is in view
+    Widget* contextTargetAt(int x, int y) override; // The edit box where it is: its menu is the text's
     const std::string& toolTipAt(int x, int y, Uint64& part) override;
+
+    // While editing, the edit box's
+    bool wantsTextInput() const override { return isEditing(); }
+    bool handleTextInput(std::string_view input) override;
+    SDL_Rect textInputArea() const override;
+    Uint64 nextTick() const override;
+    bool tick(Uint64 now) override;
+    void closePopup() override; // A menu or dialog opens: commits
 
 protected:
     SDL_Point measureContent(const LayoutContext& ctx, SDL_Point available) override;
     SDL_Point contentSize() const override; // The columns' widths, and the rows' whole height
     int topInset() const override;          // The header
     void offsetChanged() override;
-    void focusChanged(bool) override { invalidate(false); }
+    void focusChanged(bool focused) override;
 
 private:
     friend class ListViewColumn;
@@ -407,6 +499,19 @@ private:
     int textRoom(int column, bool icon) const; // Width for a cell's text, in window pixels
     TextStyle textStyle() const { return compact_ ? TextStyle::Caption : TextStyle::Body; }
 
+    // Editing
+    enum class Tell { Now, Later }; // When the app hears of a commit: Later is once the window has dealt with the input at hand
+    void closeEdit();                           // The box goes; no callbacks
+    void endEdit(bool commit, Tell when);       // With callbacks; does nothing unless editing
+    void editCommitted(size_t row, int column, std::string text, Tell when);
+    void editCancelled(size_t row, int column);
+    void placeEditor();                         // Over its cell, as it is laid out and scrolled now
+    void revealEditor();                        // Scrolls its row, and where its text starts, into view
+    SDL_Rect editorRect() const;                // The part of the box in view; empty for none
+    bool overEditor(int x, int y) const { return isEditing() && contains(editorRect(), x, y); }
+    bool editKey(const SDL_KeyboardEvent& key);
+    bool pressedEditing(const SDL_MouseButtonEvent& button);
+
     // Selection, by the user: with callbacks
     void selectionChanged();              // Repaints and calls onSelectionChanged
     void moveFocus(size_t row, Move how); // A navigation key, or type-ahead
@@ -452,6 +557,14 @@ private:
     std::vector<RowSlot> slots_;
     TTF_Font* font_ = nullptr; // The rows' font, from the last measure or paint
     std::function<SDL_Point(const std::string&)> measureText_; // LayoutContext::measureText, if set
+
+    // Editing
+    TextBox editor_;             // Over the cell while editing; a part, not a child
+    size_t editRow_     = kNone; // kNone unless editing
+    int editColumn_     = -1;
+    bool editPressed_   = false; // A left press in the box is held: it gets the mouse until release
+    std::string editInitial_;    // What the box started with: committing that tells nobody
+    unsigned dataVersion_ = 0;   // Counts setItemCount() and refresh(): row numbers mean something else since
 
     std::string tip_;    // The tooltip toolTipAt() last found, for part tipPart_ (0: none)
     Uint64 tipPart_ = 0;

@@ -59,7 +59,11 @@ widget out of the Tab order for the moment (radio buttons use it), and
 takes focus from its tabs), and `textInputArea()` says where input method
 windows should appear, the bounds by default. A widget that draws and drives a
 widget of its own outside the tree, as the tab control does with its rename
-box, gives it the focus state with `setFocusOf()`. A container that hides some
+box and the list view with its edit box, gives it the focus state with
+`setFocusOf()`. `focusChanged()` runs while the window is moving the focus,
+where the app's code can't safely move it again or open a dialog: a callback
+raised from there goes through `notifyLater()`, which runs it once the window
+has dealt with the input at hand. A container that hides some
 of its children, as a tab control hides its other pages, returns false from
 `showsChild()` for them, and the window then moves the focus off them.
 `focusRect()` is the part of the widget that getting the focus scrolls into

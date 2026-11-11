@@ -12,7 +12,8 @@
 // The Devices tab holds a tree view whose USB devices load when first expanded;
 // right-clicking it offers its compact rows. The Files tab holds a list view
 // of 100,000 rows that are made up as they scroll into view: click a header
-// to sort, drag a header's border to resize its column, type to find a name.
+// to sort, drag a header's border to resize its column, type to find a name,
+// press F2 to rename a file in place.
 #include <velo/Application.h>
 #include <velo/ComboBox.h>
 #include <velo/Grid.h>
@@ -36,8 +37,10 @@
 #include <exception>
 #include <memory>
 #include <numeric>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 int main(int argc, char* argv[]) try {
@@ -156,6 +159,7 @@ int main(int argc, char* argv[]) try {
                             <ListViewColumn header="Size" width="80" align="right" />
                             <ContextMenu>
                                 <MenuItem id="mnuOpenFile" header="_Open" />
+                                <MenuItem id="mnuRenameFile" header="Rena_me" shortcut="F2" />
                                 <MenuItem id="mnuSelectAllFiles" header="Select _All" shortcut="Ctrl+A" />
                                 <Separator />
                                 <MenuItem id="mnuCompactFiles" header="_Compact" checked="true" />
@@ -281,6 +285,7 @@ int main(int argc, char* argv[]) try {
     constexpr size_t kFiles = 100000;
     struct Files {
         std::vector<Uint32> order; // The file shown in each row
+        std::unordered_map<Uint32, std::string> renamed; // The names the user gave some files
         int sortColumn = 0;
         bool ascending = true;
         char text[48]  = "";
@@ -295,6 +300,9 @@ int main(int argc, char* argv[]) try {
         std::string_view cell(size_t row, int column) {
             static const char* const kExtensions[] = {"txt", "png", "pdf", "xlsx"};
             const Uint32 file = order[row];
+            if (column == 0) {
+                if (const auto name = renamed.find(file); name != renamed.end()) return name->second;
+            }
             switch (column) {
             case 0:  std::snprintf(text, sizeof text, "File %06u.%s", static_cast<unsigned>(file + 1), kExtensions[mix(file) % 4]); break;
             case 1: {
@@ -348,9 +356,40 @@ int main(int argc, char* argv[]) try {
     };
     // Its context menu is for the row under the pointer, or for none below the rows
     auto* openFile = window.getById<velo::MenuItem>("mnuOpenFile");
-    files->contextMenu()->onOpening = [files, openFile](velo::Widget&) { openFile->setEnabled(files->contextRow().has_value()); };
+    files->contextMenu()->onOpening = [&window, files, openFile](velo::Widget&) {
+        openFile->setEnabled(files->contextRow().has_value());
+        window.getById<velo::MenuItem>("mnuRenameFile")->setEnabled(files->contextRow().has_value());
+    };
     openFile->onClick = [&, files]() {
         if (files->contextRow()) status->setText("Opened " + std::string(fileModel.cell(*files->contextRow(), 0)));
+    };
+    // F2, or Rename in its menu, edits the name in place as Explorer does:
+    // with the name selected up to its extension, so typing keeps that
+    auto* renameFile    = window.getById<velo::MenuItem>("mnuRenameFile");
+    auto beginRename    = [&fileModel, files](size_t row, std::optional<std::string> text = std::nullopt) {
+        velo::ListView::EditOptions edit;
+        const std::string_view name = text ? std::string_view(*text) : fileModel.cell(row, 0);
+        const size_t dot            = name.rfind('.');
+        if (dot != std::string_view::npos && dot > 0) edit.selection = {0, dot};
+        edit.text = std::move(text);
+        files->beginEdit(row, 0, edit);
+    };
+    renameFile->onClick = [files, beginRename]() {
+        if (files->contextRow()) beginRename(*files->contextRow());
+    };
+    files->onEditCommitted = [&, files, beginRename](size_t row, int, std::string_view text) {
+        if (text.empty() || text.find_first_of("\\/:*?\"<>|") != std::string_view::npos) {
+            // Refused: the user goes on from what they typed
+            status->setText(text.empty() ? "A file needs a name" : "A file name can't contain \\ / : * ? \" < > |");
+            beginRename(row, std::string(text));
+            return;
+        }
+        status->setText("Renamed " + std::string(fileModel.cell(row, 0)) + " to " + std::string(text));
+        fileModel.renamed[fileModel.order[row]] = std::string(text);
+        files->refreshRow(row);
+    };
+    files->onEditCancelled = [&](size_t row, int) {
+        status->setText("Kept the name of " + std::string(fileModel.cell(row, 0)));
     };
     window.getById<velo::MenuItem>("mnuSelectAllFiles")->onClick = [&, files]() {
         files->selectAll();
