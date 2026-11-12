@@ -98,8 +98,15 @@ shell's item list, `CFSTR_SHELLIDLIST`, for paths that exist), and each of
 **The drag image**, on Windows, is the pressed row as its view draws it (icon
 and text) on a small card, faded, with a badge that counts the rows if more
 than one is dragged; or `DragData::image`. The shell draws it
-(`IDragSourceHelper`), over this window and every other, and targets such as
-Explorer add their label to it.
+(`IDragSourceHelper`), over this window and every other.
+
+**The label** beside the drag image ("Move to Documents") is the target's:
+over Explorer, the desktop and other shell targets it is theirs, and over a
+VeloUI list or tree view, of this application or another, it is what
+`onDragOver` answered (`DropFeedback::message` and `insert`). A target that
+gives no label shows the effect's symbol alone, and one that doesn't draw
+drag images (Notepad, say) shows OLE's cursors and no image. The app needs
+nothing for the label: no application manifest, no Common Controls 6.
 
 **While it goes on** the windows keep running: they paint and tick, and
 functions posted with `Application::post()` run (a folder listing or a file
@@ -187,11 +194,27 @@ the same callbacks, the "no" cursor where a drop is refused, and no drag
 image. Files from other programs then arrive through SDL's drop events, as
 `onFileDropped` only.
 
+The label takes two things from the source that the documentation of
+`IDragSourceHelper2` doesn't tell, both as the shell's own drags do them
+(`OleDragDrop.cpp`). The drag image's window belongs to the target's
+process, and draws the label only for the effect the source sends it from
+`GiveFeedback` (`WM_USER + 2` with 1 for none, 2 move, 3 copy, 4 link, to
+the window whose handle the target's helper leaves in the data as
+"DragWindow"); without it the symbol shows alone. And the data says it is in
+a drag loop (`CFSTR_INDRAGLOOP`), without which Explorer draws the label cut
+off and without the folder's name.
+
 ## Testing
 
 See [Testing](testing.md#drag-and-drop-in-tests): drags are driven by queued
 events, and `Application::simulateDragEnter()` and its companions play a
 drag in from another program.
+
+The drag image and its label are the shell's, and need a real drag to
+check, by hand: drag a row of a VeloUI list over an Explorer folder
+("Move to Music", Explorer's label), over a row of a VeloUI list that takes
+drops (the app's, changing with the row), and drag a file from Explorer over
+that list (the app's again).
 
 ## Limitations
 

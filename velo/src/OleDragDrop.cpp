@@ -30,6 +30,12 @@ namespace {
 // Key state flags OLE passes that <winuser.h> has no name for
 constexpr DWORD kAltKey = 0x20; // MK_ALT
 
+// What a drag source tells the shell's drag image window, as the shell's own
+// source does (no header names it; known as DDWM_SETCURSOR): the effect whose
+// symbol and label to show
+constexpr UINT kSetDragCursor    = WM_USER + 2;
+constexpr WPARAM kDragCursorNone = 1, kDragCursorMove = 2, kDragCursorCopy = 3, kDragCursorLink = 4;
+
 // A format of the application's own drags: the process and the drag's serial
 // number, by which a drop target of this process knows the drag is its own
 constexpr wchar_t kOwnFormat[] = L"VeloUI.DragSource";
@@ -348,7 +354,7 @@ class DropSource final : public IDropSource {
 public:
     DropSource(DragSession& session, bool rightButton, IDataObject* data)
         : session_(session), rightButton_(rightButton), data_(data),
-          layered_(formatOf(L"IsShowingLayered")) {}
+          layered_(formatOf(L"IsShowingLayered")), dragWindow_(formatOf(L"DragWindow")) {}
 
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** out) override {
         if (!out) return E_POINTER;
@@ -376,12 +382,24 @@ public:
         return S_OK;
     }
 
-    HRESULT STDMETHODCALLTYPE GiveFeedback(DWORD) override {
+    HRESULT STDMETHODCALLTYPE GiveFeedback(DWORD effect) override {
         session_.frame(false); // The windows keep running, also over other programs
         // While the shell shows the drag image with its own effect symbol, the
         // cursor stays an arrow; otherwise OLE's cursors tell the effect
         DWORD layered = 0;
         if (readDword(data_, layered_, layered) && layered) {
+            // The drag image's window, which the target's process makes and
+            // whose handle its helper leaves in the data (32 bits of it),
+            // draws the symbol and the label (the target's drop description)
+            // only for the effect the source tells it, each time
+            DWORD window = 0;
+            if (readDword(data_, dragWindow_, window) && window) {
+                const WPARAM symbol = (effect & DROPEFFECT_MOVE)   ? kDragCursorMove
+                                      : (effect & DROPEFFECT_COPY) ? kDragCursorCopy
+                                      : (effect & DROPEFFECT_LINK) ? kDragCursorLink
+                                                                   : kDragCursorNone;
+                SendMessageW(reinterpret_cast<HWND>(static_cast<ULONG_PTR>(window)), kSetDragCursor, symbol, 0);
+            }
             SetCursor(LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)));
             return S_OK;
         }
@@ -396,6 +414,7 @@ private:
     bool rightButton_;
     IDataObject* data_; // Outlives the drag
     CLIPFORMAT layered_;
+    CLIPFORMAT dragWindow_;
 };
 
 // The surface as a 32-bit bitmap with premultiplied alpha, which the shell's
@@ -707,6 +726,10 @@ DropResult oleDoDragDrop(DragSession& session, const DragData& data, bool rightB
     }
     const OwnDrag own = {GetCurrentProcessId(), session.serial()};
     object->add(formatOf(kOwnFormat), globalOf(&own, sizeof(own)));
+    // CFSTR_INDRAGLOOP, as the shell's own drags have it: without it Explorer
+    // draws the label beside the drag image wrongly (cut off, no folder name)
+    const DWORD inDragLoop = 1;
+    object->add(formatOf(L"InShellDragLoop"), globalOf(&inDragLoop, sizeof(inDragLoop)));
 
     // The shell draws the image, over this window and every other, and lets
     // targets such as Explorer add their label to it
