@@ -224,7 +224,8 @@ public:
     // second click on the button only closes the menu, as any press outside
     // an open menu does. If the last key or mouse button pressed was a key
     // (Enter or Space on the button), the menu opens as from the keyboard,
-    // with its first item highlighted. Closes the menu bar's dropdown and a
+    // with its first item highlighted, and its invocation() is Keyboard;
+    // otherwise Pointer. Closes the menu bar's dropdown and a
     // context menu that is open first. Returns false, opening nothing, if no
     // menu applies (or it is empty after onOpening), target is disabled,
     // hidden or not in this window, or the window is inactive or has a

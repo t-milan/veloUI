@@ -449,6 +449,13 @@ private:
     bool menusVisible_     = true;
 };
 
+// --- MenuInvocation: how a context menu was invoked (see ContextMenu::invocation()) ---
+enum class MenuInvocation {
+    Pointer,  // Opened by a right-click, or from code after a mouse press
+    Keyboard, // Opened by Shift+F10 or the Menu key, or from code after a key press
+    Shortcut, // An item's shortcut was pressed while the menu was closed; it didn't open
+};
+
 // --- ContextMenu: a menu that opens over a widget, from a right-click or the keyboard ---
 // A widget gets one with Widget::setContextMenu() or a <ContextMenu> in its
 // markup. Window opens it (see Window for which menu opens where), shows it in
@@ -494,6 +501,16 @@ public:
     // widget.
     Widget* target() const { return target_; }
 
+    // How the menu was last invoked: opened by the pointer or the keyboard,
+    // or not opened, for an item's shortcut. Set with target(), before
+    // onOpening runs, and kept as target() is, so onOpening and the items'
+    // onClick can tell a command chosen from the menu, which acts on what was
+    // right-clicked, from its shortcut. Opened from code
+    // (Window::showContextMenu() and showDropdownMenu()), it is Keyboard if
+    // the last key or mouse button pressed was a key. Pointer until the menu
+    // is first invoked.
+    MenuInvocation invocation() const { return invocation_; }
+
     bool isOpen() const { return levels_.isOpen(); }
     int highlightedItem(int level = 0) const { return levels_.highlighted(level); } // In the menu or a submenu; -1 if none
     bool accessKeysVisible() const { return keyboardCues_; }
@@ -520,8 +537,9 @@ public:
     // While closed: if an item's shortcut matches the key press, runs
     // onOpening for target and queues the first enabled match, as if it were
     // chosen (runPendingCommands() activates it); true if it did. Nothing
-    // happens, and target() stays, if no item matches; if only disabled ones
-    // do, onOpening has run but target() stays too.
+    // happens, and target() and invocation() stay, if no item matches; if
+    // only disabled ones do, onOpening has run (seeing target and Shortcut)
+    // but they stay too.
     bool activateShortcut(Widget& target, const SDL_KeyboardEvent& key);
 
     // Closes the menu if it has been disabled since it opened (with the widget
@@ -565,6 +583,7 @@ private:
     std::vector<std::unique_ptr<MenuItem>> items_;
     MenuCommands commands_;
     Widget* target_    = nullptr;
+    MenuInvocation invocation_ = MenuInvocation::Pointer;
     bool keyboardCues_ = false;
     MenuLevels levels_; // The open menu
     SDL_Rect anchor_   = {0, 0, 0, 0};

@@ -386,6 +386,20 @@ in view, and `contextRow()` is then the focused row; so it is for the menu's
 shortcuts. A command that acts on several files uses `selectedRanges()`. A
 right-click focuses the list view, so the keys go on from there.
 
+Since a shortcut's `contextRow()` is the focused row, a command that should
+act on the row only when chosen from the menu asks the menu
+[how it was invoked](context-menus.md#how-it-was-invoked). Paste goes into a
+right-clicked folder, but Ctrl+V into the folder being shown:
+
+```cpp
+pasteItem->onClick = [&] {
+    const auto row     = files->contextRow();
+    const bool intoRow = files->contextMenu()->invocation() != velo::MenuInvocation::Shortcut &&
+                         row && model[*row].isDirectory();
+    paste(intoRow ? joinPath(current, model[*row].name) : current);
+};
+```
+
 A cell whose text is cut short shows the whole text as its
 [tooltip](tooltips.md), and so does a header. `rowToolTip` gives a row a
 tooltip of its own instead, over any of its cells; rows it returns nothing

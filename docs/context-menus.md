@@ -79,6 +79,33 @@ pointer (for a tab, its `TabItem`), or from the keyboard the focused widget
 one menu on a container can act on whichever child was clicked. It is kept
 after the menu closes, for its commands.
 
+## How it was invoked
+
+A command can act differently when chosen from the menu than from its
+shortcut: Paste from a folder's menu goes into that folder, Ctrl+V into the
+folder being shown. `invocation()` tells which it was this time:
+
+| `velo::MenuInvocation` | The menu was...                                       |
+| ---------------------- | ----------------------------------------------------- |
+| `Pointer`              | opened by a right-click                               |
+| `Keyboard`             | opened by Shift+F10 or the Menu key                   |
+| `Shortcut`             | not opened: an item's shortcut was pressed (see [Shortcuts](#shortcuts)) |
+
+```cpp
+pasteItem->onClick = [&] {
+    const bool fromMenu = menu->invocation() != velo::MenuInvocation::Shortcut;
+    paste(fromMenu ? clickedFolder() : currentFolder());
+};
+```
+
+It is set together with `target()`, before `onOpening` runs, and kept the
+same way until the menu is next invoked, so commands, which run after the
+menu has closed, see it. Each menu has its own, and it is `Pointer` until the
+menu is first invoked. A menu opened from code (`showContextMenu()`, or a
+[dropdown menu](toolbars.md#dropdown-menus)) reports `Keyboard` if the last
+key or mouse button pressed was a key, as it then opens with its first item
+highlighted, and `Pointer` otherwise.
+
 ## Opening one from code
 
 ```xml
@@ -171,6 +198,10 @@ enabled item for the key wins.
   so the items' enabled state fits it, as when the menu opens. It only runs
   for a key that one of the menu's items has. A disabled item's shortcut does
   nothing, and the key goes on to the menu bar.
+- **`invocation()` is `Shortcut`** in that `onOpening` and in the item's
+  `onClick` (see [How it was invoked](#how-it-was-invoked)). If only disabled
+  items have the key, `target()` and `invocation()` go back to what they were
+  once `onOpening` has run.
 - **Tabs**: a tab's menu shortcuts work while the tab control is focused, for
   the selected tab, not while the focus is on its page.
 - Disabled widgets' menus, and those around them, take no shortcuts. Like

@@ -1245,7 +1245,8 @@ void ContextMenu::itemsChanged(const MenuItems& items, int index, bool inserted,
 bool ContextMenu::open(Widget& target, const SDL_Rect& anchor, const SDL_Rect& area, const LayoutContext& ctx,
                        bool byKeyboard) {
     close();
-    target_ = &target;
+    target_     = &target;
+    invocation_ = byKeyboard ? MenuInvocation::Keyboard : MenuInvocation::Pointer;
     if (onOpening) onOpening(target);
     if (items_.empty() || !isEnabled()) return false;
     levels_.open(items_, box_, byKeyboard);
@@ -1308,7 +1309,8 @@ bool ContextMenu::activateShortcut(Widget& target, const SDL_KeyboardEvent& key)
     if (isOpen() || !isEnabled()) return false;
     // onOpening only runs for a key that some item has, maybe disabled until then
     if (!MenuDropdown::hasShortcut(items_, key)) return false;
-    Widget* previous = std::exchange(target_, &target);
+    Widget* previous              = std::exchange(target_, &target);
+    const MenuInvocation previousInvocation = std::exchange(invocation_, MenuInvocation::Shortcut);
     if (onOpening) onOpening(target);
     if (isEnabled()) {
         if (MenuItem* item = MenuDropdown::findShortcut(items_, key)) {
@@ -1316,7 +1318,8 @@ bool ContextMenu::activateShortcut(Widget& target, const SDL_KeyboardEvent& key)
             return true;
         }
     }
-    target_ = previous;
+    target_     = previous;
+    invocation_ = previousInvocation;
     return false;
 }
 

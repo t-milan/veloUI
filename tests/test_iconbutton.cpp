@@ -348,6 +348,7 @@ TEST_CASE(icon_button_dropdown_menu_opens_on_press_below_the_button) {
         CHECK_EQ(rect->y, t.more->bounds.y + t.more->bounds.h);
     }
     CHECK_EQ(t.open()->highlightedItem(), -1);
+    CHECK(t.menu("moreMenu")->invocation() == velo::MenuInvocation::Pointer);
     t.button(SDL_EVENT_MOUSE_BUTTON_UP, at); // Released over the button: stays open
     CHECK(t.open() == t.menu("moreMenu"));
 
@@ -412,10 +413,12 @@ TEST_CASE(icon_button_dropdown_menu_opens_from_the_keyboard) {
         if (!t.open()) continue;
         CHECK_EQ(t.open()->highlightedItem(), 0);
         CHECK(t.open()->accessKeysVisible());
+        CHECK(t.open()->invocation() == velo::MenuInvocation::Keyboard);
         t.keys(SDLK_ESCAPE);
         CHECK(t.open() == nullptr);
     }
     CHECK_EQ(t.clicks, 0);
+    CHECK(t.menu("moreMenu")->invocation() == velo::MenuInvocation::Keyboard); // Kept once closed
 
     t.keys(SDLK_F4);
     t.keys(SDLK_DOWN); // Over the separator

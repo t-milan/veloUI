@@ -12,6 +12,7 @@
 
 #include <functional>
 #include <string>
+#include <vector>
 
 using namespace sdltest;
 using velo::ContextMenu;
@@ -338,6 +339,94 @@ TEST_CASE(context_menu_shortcuts_work_for_the_focus) {
     t.run();
     CHECK_EQ(t.copies, 1);
     CHECK_EQ(t.refreshes, 2);
+}
+
+TEST_CASE(context_menu_invocation_tells_pointer_keyboard_and_shortcut) {
+    using velo::MenuInvocation;
+    Fixture t;
+    ContextMenu* menu = t.menu("btnMenu");
+    Widget* btn       = t.widget("btn");
+    CHECK(menu->invocation() == MenuInvocation::Pointer); // Until first invoked
+    CHECK(menu->target() == nullptr);
+
+    // What onOpening and the item's onClick saw, in turn
+    std::vector<MenuInvocation> openings, commands;
+    menu->onOpening          = [&](Widget&) { openings.push_back(menu->invocation()); };
+    t.item("copy")->onClick  = [&]() { commands.push_back(menu->invocation()); };
+    auto sawBoth = [&](size_t count, MenuInvocation how) {
+        return openings.size() == count && commands.size() == count && openings.back() == how &&
+               commands.back() == how && menu->invocation() == how;
+    };
+
+    // A shortcut first, so that the pointer's isn't just the initial value
+    CHECK(t.window.setFocus(btn));
+    tap(t.window, SDLK_C, SDL_KMOD_LCTRL);
+    t.run();
+    CHECK(t.open() == nullptr);
+    CHECK(sawBoth(1, MenuInvocation::Shortcut));
+
+    t.rightClickOn(t.center("btn"));
+    CHECK(t.open() == menu);
+    CHECK(menu->invocation() == MenuInvocation::Pointer);
+    t.clickItem("copy");
+    CHECK(sawBoth(2, MenuInvocation::Pointer)); // Kept once the menu has closed
+
+    tap(t.window, SDLK_F10, SDL_KMOD_LSHIFT);
+    tap(t.window, SDLK_RETURN); // Copy, the first item
+    t.run();
+    CHECK(sawBoth(3, MenuInvocation::Keyboard));
+
+    tap(t.window, SDLK_C, SDL_KMOD_LCTRL);
+    t.run();
+    CHECK(sawBoth(4, MenuInvocation::Shortcut));
+
+    tap(t.window, SDLK_APPLICATION);
+    tap(t.window, SDLK_C); // Access key
+    t.run();
+    CHECK(sawBoth(5, MenuInvocation::Keyboard));
+
+    // From code: after a mouse press as by the pointer, after a key as by the keyboard
+    clickCenter(t.window, "lbl");
+    t.run();
+    CHECK(t.window.showContextMenu(*btn));
+    CHECK(menu->invocation() == MenuInvocation::Pointer);
+    t.clickItem("copy");
+    CHECK(sawBoth(6, MenuInvocation::Pointer));
+
+    tap(t.window, SDLK_Q, SDL_KMOD_LCTRL); // No item has it: not an invocation
+    t.run();
+    CHECK(sawBoth(6, MenuInvocation::Pointer));
+    CHECK(t.window.showContextMenu(*btn));
+    CHECK(menu->invocation() == MenuInvocation::Keyboard);
+    tap(t.window, SDLK_RETURN);
+    t.run();
+    CHECK(sawBoth(7, MenuInvocation::Keyboard));
+
+    // A shortcut that matches only disabled items: onOpening sees it as a
+    // shortcut, for the new target, and then both are as they were
+    t.item("cut")->setShortcut("Ctrl+X");
+    Widget* lbl = t.widget("lbl");
+    Widget* seenTarget = nullptr;
+    menu->onOpening = [&](Widget& target) {
+        openings.push_back(menu->invocation());
+        seenTarget = menu->target();
+        CHECK(&target == lbl);
+    };
+    SDL_KeyboardEvent ctrlX{};
+    ctrlX.type = SDL_EVENT_KEY_DOWN;
+    ctrlX.key  = 'x';
+    ctrlX.mod  = SDL_KMOD_LCTRL;
+    ctrlX.down = true;
+    CHECK(!menu->activateShortcut(*lbl, ctrlX));
+    CHECK_EQ(openings.size(), size_t{8});
+    CHECK(openings.back() == MenuInvocation::Shortcut);
+    CHECK(seenTarget == lbl);
+    CHECK(menu->invocation() == MenuInvocation::Keyboard);
+    CHECK(menu->target() == btn);
+    CHECK_EQ(commands.size(), size_t{7});
+
+    // Each menu has its own: the panel's hasn't been invoked
+    CHECK(t.menu("panelMenu")->invocation() == MenuInvocation::Pointer);
 }
 
 TEST_CASE(context_menu_keyboard_opens_below_the_focus) {
