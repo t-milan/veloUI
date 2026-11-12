@@ -139,6 +139,9 @@ private:
 //    Enter calls onItemInvoked, if set (otherwise Enter is left for the
 //    default button). The keys skip disabled rows.
 // Collapsing an item that holds the selected item selects it.
+// Items are dragged out, and dropped on, once the app sets onDragStarting and
+// onDragOver; a left press then selects on its release (see there, and
+// docs/drag-and-drop.md).
 // Shift+F10 and the Menu key open the selected item's context menu below its
 // row, or the tree view's.
 //
@@ -180,6 +183,49 @@ public:
 
     // After the user expanded or collapsed item (see TreeViewItem::isExpanded())
     std::function<void(TreeViewItem& item)> onExpandedChanged;
+
+    // --- Dragging items out, and dropping on items (see docs/drag-and-drop.md) ---
+
+    // What a drop target answers: the effect and the drag image's label, and
+    // the item that shows as the target, with the drop highlight (an accent
+    // outline, apart from the selection); null for none
+    struct DropFeedback : velo::DropFeedback {
+        TreeViewItem* item = nullptr;
+    };
+
+    // A press on item's row (not on its chevron), with the left or the right
+    // button, moved further than the system's drag distance: asks for what
+    // to drag. nullopt refuses: no drag, and the press goes on as a press.
+    // While it is set, a left press on a row neither selects the item nor
+    // calls onItemClicked: the release does, over the same row, if no drag
+    // began. So dragging a folder doesn't navigate to it. The chevron still
+    // acts on the press, and so does the second press of a double-click.
+    std::function<std::optional<DragData>(TreeViewItem& item, bool rightButton)> onDragStarting;
+
+    // That drag ended: what the target did, none after Esc, the other button
+    // or a drop that was refused
+    std::function<void(const DropResult& result)> onDragFinished;
+
+    // Makes the tree view a drop target. A drag, of this application or
+    // another program, is over it: asked on each move and each change of the
+    // modifier keys, and after the tree scrolled or an item expanded under
+    // the drag. Find the item with itemAt(drag.at.x, drag.at.y). A drag held
+    // over a collapsed item with a chevron for
+    // Application::DragTimes::expandDelay expands it, as the user would
+    // (onExpanding, onExpandedChanged).
+    std::function<DropFeedback(const DragOver& drag)> onDragOver;
+
+    // The drag left the tree view or was cancelled, or was dropped where the
+    // last answer was none; the highlight is gone
+    std::function<void()> onDragLeave;
+
+    // Dropped, with the effect last answered (copy, move or link). Copy what
+    // the drag holds during the call; return what was done with it, for the
+    // source.
+    std::function<DropResult(const DragOver& drag, DropEffect effect)> onDrop;
+
+    // The item that has the drop highlight; null for none
+    TreeViewItem* dropItem() const { return dropItem_; }
 
     TreeView() = default;
 
@@ -239,6 +285,15 @@ public:
     SDL_Rect contextAnchor() const override;        // The selected row
     SDL_Rect focusRect() const override;            // The selected row
 
+    // The drop target and drag source, passed on to the callbacks above
+    bool acceptsDrops() const override { return onDragOver != nullptr; }
+    velo::DropFeedback dragOver(const DragOver& drag) override;
+    void dragLeave() override;
+    DropResult drop(const DragOver& drag, DropEffect effect) override;
+    Uint64 dragHoldPart(int x, int y) override; // A collapsed item with a chevron
+    void dragHeld(Uint64 part) override;        // Expands it
+    void dragFinished(const DropResult& result) override;
+
 protected:
     SDL_Point measureContent(const LayoutContext& ctx, SDL_Point available) override;
     void focusChanged(bool) override { invalidate(false); }
@@ -281,6 +336,9 @@ private:
     int rowAt(int x, int y) const;
     int indentOf(const TreeViewItem& item) const; // From the row's left edge to its chevron
     bool updateHot();                             // From pointer_; true if that changed it
+    bool pressed(const SDL_MouseButtonEvent& button);
+    bool startDrag();                             // The armed press moved far enough; true if a drag began
+    void setDropItem(TreeViewItem* item);
     TextStyle textStyle(const TreeViewItem& item) const; // Its font's style
 
     mutable std::vector<TreeViewItem*> rows_;
@@ -289,6 +347,12 @@ private:
     TreeViewItem* selected_ = nullptr;
     TreeViewItem* hot_      = nullptr; // Under the pointer
     TreeViewItem* reveal_   = nullptr; // To scroll into view after the next layout
+    TreeViewItem* pressed_  = nullptr; // The item a press is held on, which the release selects (with onDragStarting)
+    TreeViewItem* dropItem_ = nullptr; // The item with the drop highlight
+    bool dragArmed_         = false;   // That press may become a drag
+    bool dragRight_         = false;   // It is with the right button
+    SDL_Point dragFrom_     = {0, 0};  // Where it went down
+    TTF_Font* font_         = nullptr; // The rows' font, from the last paint: the drag image's
     SDL_Point pointer_      = {-1, -1};
     bool monochrome_        = false;
     bool compact_           = false;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "velo/DragDrop.h"
 #include "velo/Theme.h"
 
 #include <SDL3/SDL.h>
@@ -435,6 +436,31 @@ public:
     // returns true if the widget used it
     virtual bool wantsTextInput() const { return false; }
     virtual bool handleTextInput(std::string_view) { return false; }
+
+    // Drop target (see docs/drag-and-drop.md): while a drag is over a point
+    // of the window, the innermost widget there that accepts drops is asked
+    // dragOver() on each move and each change of the modifier keys, and
+    // answers what a drop would do; the cursor shows it. dragLeave() follows
+    // when the drag moves off it or is cancelled, or drop() when it is
+    // dropped: with the effect last answered (never none) and where it was
+    // dropped, returning what was done. A ListView and a TreeView pass these
+    // on to their callbacks.
+    virtual bool acceptsDrops() const { return false; }
+    virtual DropFeedback dragOver(const DragOver&) { return {}; }
+    virtual void dragLeave() {}
+    virtual DropResult drop(const DragOver&, DropEffect) { return {}; }
+
+    // For a part that reacts to a drag held over it, as a collapsed tree item
+    // expands: dragHoldPart() is a number for the part at x, y (window
+    // coordinates), 0 for none; once the drag has been over the same part
+    // for Application::DragTimes::expandDelay, dragHeld() runs with it, and
+    // dragOver() again.
+    virtual Uint64 dragHoldPart(int /*x*/, int /*y*/) { return 0; }
+    virtual void dragHeld(Uint64 /*part*/) {}
+
+    // A drag that began in this widget ended: what the target did, none
+    // after a cancel
+    virtual void dragFinished(const DropResult&) {}
 
     // Where input method windows should appear while it wants text input, in
     // window coordinates. The window re-reads it whenever it repaints.

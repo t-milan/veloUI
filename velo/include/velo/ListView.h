@@ -155,6 +155,10 @@ private:
 // A cell whose text is cut short shows the whole text as its tooltip, unless
 // rowToolTip gives the row one.
 //
+// Rows are dragged out, and dropped on, as files in Explorer, once the app
+// sets onDragStarting and onDragOver: see "Dragging rows out, and dropping
+// on rows" below and docs/drag-and-drop.md.
+//
 // A cell is edited in place, as Explorer renames a file, when the app asks
 // for it: beginEdit() puts a text box over the cell's text, Enter or the
 // focus leaving commits (onEditCommitted), Esc cancels. See "Editing a cell
@@ -251,6 +255,49 @@ public:
     // elsewhere, it runs once the window has dealt with that input. text is
     // only valid during the call.
     std::function<void(size_t row, int column, std::string_view text)> onEditCommitted;
+
+    // --- Dragging rows out, and dropping on rows (see docs/drag-and-drop.md) ---
+
+    // What a drop target answers: the effect and the drag image's label, and
+    // the row that shows as the target, with the drop highlight (an accent
+    // outline, apart from the selection); nullopt for none, as when the drop
+    // goes to the folder being shown rather than to a row
+    struct DropFeedback : velo::DropFeedback {
+        std::optional<size_t> row;
+    };
+
+    // A press on a row, with the left or the right button, moved further than
+    // the system's drag distance: asks for what to drag, the selected rows'
+    // data. nullopt refuses: no drag, and the press goes on as a press.
+    // While it is set, a press on a selected row keeps the selection also
+    // with Ctrl (the release then unselects the row, unless a drag began),
+    // so all of it can be dragged; a press on an unselected row selects it
+    // first, as ever, and a press below the last row starts no drag.
+    std::function<std::optional<DragData>(bool rightButton)> onDragStarting;
+
+    // That drag ended: what the target did, none after Esc, the other button
+    // or a drop that was refused. The selection is as it was when the drag
+    // began, unless the app changed it.
+    std::function<void(const DropResult& result)> onDragFinished;
+
+    // Makes the list view a drop target. A drag, of this application or
+    // another program, is over it: asked on each move and each change of the
+    // modifier keys, and after it scrolled or the rows changed under the
+    // drag. Find the row with rowAt(drag.at.x, drag.at.y).
+    std::function<DropFeedback(const DragOver& drag)> onDragOver;
+
+    // The drag left the list view or was cancelled, or was dropped where the
+    // last answer was none; the highlight is gone
+    std::function<void()> onDragLeave;
+
+    // Dropped, with the effect last answered (copy, move or link). Copy what
+    // the drag holds during the call; return what was done with it, for the
+    // source. After a right-button drag, open the menu that asks (see
+    // Window::showContextMenu()), do what it says later and return none.
+    std::function<DropResult(const DragOver& drag, DropEffect effect)> onDrop;
+
+    // The row that has the drop highlight; nullopt for none
+    std::optional<size_t> dropRow() const;
 
     // An edit ended without a new text to commit: Esc, cancelEdit(), or the
     // data changed under it (setItemCount(), refresh(), its column removed or
@@ -428,6 +475,13 @@ public:
     bool wantsTextInput() const override { return isEditing(); }
     bool handleTextInput(std::string_view input) override;
     SDL_Rect textInputArea() const override;
+
+    // The drop target and drag source, passed on to the callbacks above
+    bool acceptsDrops() const override { return onDragOver != nullptr; }
+    velo::DropFeedback dragOver(const DragOver& drag) override;
+    void dragLeave() override;
+    DropResult drop(const DragOver& drag, DropEffect effect) override;
+    void dragFinished(const DropResult& result) override;
     Uint64 nextTick() const override;
     bool tick(Uint64 now) override;
     void closePopup() override; // A menu or dialog opens: commits
@@ -518,6 +572,8 @@ private:
     void pressRow(size_t row, bool ctrl, bool shift);
     bool pressed(const SDL_MouseButtonEvent& button);
     bool released(int x, int y); // The left button
+    bool startDrag();            // The armed press moved far enough; true if a drag began
+    void setDropRow(size_t row);
     bool typeAhead(char c, Uint64 now);
     std::optional<size_t> findPrefix(std::string_view text, size_t startRow);
     size_t anchor() const; // The anchor row, or the focused row, or row 0
@@ -545,6 +601,12 @@ private:
     int resizeFrom_       = 0;     // The pointer's x when the drag began
     int resizeWidth_      = 0;     // The column's width then
     size_t pendingSelect_ = kNone; // A press on a selected row: the release selects only it
+    bool pendingToggle_   = false; // That press was with Ctrl: the release unselects it instead
+    bool dragArmed_       = false; // A press on a row is held that may become a drag
+    bool dragRight_       = false; // It is with the right button
+    SDL_Point dragFrom_   = {0, 0}; // Where it went down
+    size_t dragRow_       = kNone;  // On which row
+    size_t dropRow_       = kNone;  // The row with the drop highlight
     size_t lastPressed_   = kNone; // The row of the last left press, for double-clicks
     SDL_Cursor* cursor_   = nullptr; // The resize cursor, made when first needed
 

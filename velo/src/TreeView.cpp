@@ -1,9 +1,14 @@
 #include "velo/TreeView.h"
 
+#include "DragSession.h"
+#include "NoInline.h"
+#include "OleDragDrop.h"
 #include "velo/ScrollViewer.h"
 
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
+#include <cstdlib>
 #include <utility>
 
 namespace velo {
@@ -304,6 +309,11 @@ void TreeView::removing(TreeViewItem& item) {
     }
     if (isInside(hot_, item)) hot_ = nullptr;
     if (isInside(reveal_, item)) reveal_ = nullptr;
+    if (isInside(dropItem_, item)) dropItem_ = nullptr;
+    if (isInside(pressed_, item)) {
+        pressed_   = nullptr;
+        dragArmed_ = false;
+    }
     changed();
 }
 
@@ -480,29 +490,131 @@ bool TreeView::updateHot() {
 
 bool TreeView::handleEvent(const SDL_Event& e) {
     switch (e.type) {
-    case SDL_EVENT_MOUSE_MOTION:
-        pointer_ = {toPixel(e.motion.x), toPixel(e.motion.y)};
-        return updateHot();
-    case SDL_EVENT_MOUSE_BUTTON_DOWN: {
-        if (e.button.button != SDL_BUTTON_LEFT) return false;
-        const int x = toPixel(e.button.x), y = toPixel(e.button.y);
-        TreeViewItem* item = itemAt(x, y);
-        if (!item || !item->isEnabled()) return false;
-        if (contains(chevronRect(*item), x, y)) {
-            toggle(*item); // Without selecting it
-            return true;
+    case SDL_EVENT_MOUSE_MOTION: {
+        const int x = toPixel(e.motion.x), y = toPixel(e.motion.y);
+        if (dragArmed_) {
+            const SDL_Point distance = detail::dragDistance();
+            if ((std::abs(x - dragFrom_.x) > distance.x || std::abs(y - dragFrom_.y) > distance.y) && startDrag()) {
+                return true; // The drag has the pointer from here on
+            }
         }
+        pointer_ = {x, y};
+        return updateHot();
+    }
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        return pressed(e.button);
+    case SDL_EVENT_MOUSE_BUTTON_UP: {
+        if (!pressed_ || e.button.button != (dragRight_ ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT)) return false;
+        // The press that waited for a drag: a click after all
+        TreeViewItem* item = std::exchange(pressed_, nullptr);
+        dragArmed_         = false;
+        if (dragRight_ || itemAt(toPixel(e.button.x), toPixel(e.button.y)) != item || !item->isEnabled()) return false;
         select(item);
         if (onItemClicked && selected_ == item) onItemClicked(*item);
-        if (e.button.clicks == 2 && selected_ == item) { // Unless a callback selected another item (or removed it)
-            toggle(*item);
-            if (onItemInvoked) onItemInvoked(*item);
-        }
         return true;
     }
     default:
         return false;
     }
+}
+
+VELO_NOINLINE bool TreeView::pressed(const SDL_MouseButtonEvent& button) {
+    const bool left = button.button == SDL_BUTTON_LEFT;
+    if (!left && !(button.button == SDL_BUTTON_RIGHT && onDragStarting)) return false;
+    pressed_   = nullptr;
+    dragArmed_ = false;
+    const int x = toPixel(button.x), y = toPixel(button.y);
+    TreeViewItem* item = itemAt(x, y);
+    if (!item || !item->isEnabled()) return false;
+    if (contains(chevronRect(*item), x, y)) {
+        if (left) toggle(*item); // Without selecting it
+        return left;
+    }
+    if (onDragStarting && (!left || button.clicks != 2)) {
+        // It may become a drag, which doesn't select: a left press selects
+        // on release instead. A right press only ever drags (the context
+        // menu is the window's).
+        pressed_   = item;
+        dragArmed_ = true;
+        dragRight_ = !left;
+        dragFrom_  = {x, y};
+        return false;
+    }
+    if (!left) return false;
+    select(item);
+    if (onItemClicked && selected_ == item) onItemClicked(*item);
+    if (button.clicks == 2 && selected_ == item) { // Unless a callback selected another item (or removed it)
+        toggle(*item);
+        if (onItemInvoked) onItemInvoked(*item);
+    }
+    return true;
+}
+
+// The pointer moved further than the system's drag distance from where a
+// press on a row went down
+VELO_NOINLINE bool TreeView::startDrag() {
+    dragArmed_         = false;
+    TreeViewItem* item = pressed_;
+    if (!item || !onDragStarting || !window()) return false;
+    const bool right = dragRight_;
+    std::optional<DragData> data = onDragStarting(*item, right);
+    if (!data) return false;                          // Refused: the press goes on as a press
+    if (pressed_ != item || !window()) return false;  // The callback removed it
+
+    detail::DragImageSpec image; // What follows the pointer: the item as it is drawn
+    image.icon = item->icon_.get();
+    image.text = item->text_;
+    image.font = font_;
+    if (!detail::DragSession::begin(*this, std::move(*data), right, dragFrom_, image)) return false;
+    pressed_ = nullptr; // The release belongs to the drag: nothing is selected
+    return true;
+}
+
+// --- The drop target ---
+
+void TreeView::setDropItem(TreeViewItem* item) {
+    if (item && item->tree_ != this) item = nullptr;
+    if (item == dropItem_) return;
+    dropItem_ = item;
+    invalidate(false);
+}
+
+velo::DropFeedback TreeView::dragOver(const DragOver& drag) {
+    DropFeedback feedback;
+    if (onDragOver) feedback = onDragOver(drag);
+    setDropItem(feedback.item);
+    return feedback; // Without the item
+}
+
+void TreeView::dragLeave() {
+    setDropItem(nullptr);
+    if (onDragLeave) onDragLeave();
+}
+
+DropResult TreeView::drop(const DragOver& drag, DropEffect effect) {
+    DropResult result;
+    if (onDrop) result = onDrop(drag, effect);
+    setDropItem(nullptr);
+    return result;
+}
+
+Uint64 TreeView::dragHoldPart(int x, int y) {
+    const TreeViewItem* item = itemAt(x, y);
+    if (!item || !item->isEnabled() || !item->isExpandable() || item->expanded_) return 0;
+    return static_cast<Uint64>(reinterpret_cast<uintptr_t>(item));
+}
+
+void TreeView::dragHeld(Uint64 part) {
+    ensureRows();
+    for (TreeViewItem* item : rows_) { // If it is still there
+        if (static_cast<Uint64>(reinterpret_cast<uintptr_t>(item)) != part) continue;
+        expand(*item);
+        return;
+    }
+}
+
+void TreeView::dragFinished(const DropResult& result) {
+    if (onDragFinished) onDragFinished(result);
 }
 
 // --- Layout and drawing ---
@@ -584,6 +696,7 @@ void TreeView::render(RenderContext& ctx) {
     const int first     = std::max((visible.y - bounds.y) / rowHeight, 0);
     const int last      = std::min((visible.y + visible.h - 1 - bounds.y) / rowHeight, count - 1);
 
+    font_                  = ctx.fontFor(textStyle(*rows_.front()));
     const bool treeEnabled = isEnabled();
     const int caret        = isFocused() && ctx.focusVisible ? caretRow() : -1;
     const int radius = px(theme.cornerRadius), chevronSize = px(size.chevronSize), iconSize = px(kIconSize);
@@ -604,6 +717,11 @@ void TreeView::render(RenderContext& ctx) {
                             treeEnabled ? theme.accentNormal : theme.accentDisabled);
         }
         if (row == caret) strokeRoundedRect(renderer, face, radius, theme.focusRing, px(1));
+        if (&item == dropItem_) {
+            // Where a drag would drop: shaded and outlined in the accent color, selected or not
+            fillRoundedRect(renderer, face, radius, theme.toolChecked);
+            strokeRoundedRect(renderer, face, radius, theme.accentNormal, px(1));
+        }
 
         int x = bounds.x + indentOf(item);
         if (item.isExpandable()) {

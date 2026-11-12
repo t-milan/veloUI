@@ -32,6 +32,9 @@ Start with the [README](../README.md) for building VeloUI and a first program.
 - [List views](list-view.md): `ListView`, a details view of any number of
   rows that the app supplies as they come into view; columns, sorting
   arrows, multiple selection, type-ahead, editing a cell in place
+- [Drag and drop](drag-and-drop.md): dragging rows of a list view and items
+  of a tree view, within the app and to and from other programs; effects,
+  the drop highlight and label, right-button drags
 - [Icon buttons, images and sliders](toolbars.md): toolbar buttons with PNG,
   BMP or SVG icons, button groups and `Slider`
 - [Themes](themes.md): the built-in themes and making your own
@@ -57,6 +60,7 @@ velo/include/velo/
   Image.h                images from PNG, BMP and SVG files, SVG text or surfaces, drawn at any size
   ListView.h             ListView and ListViewColumn: rows of cells under column headers, supplied by
                          the app for the rows in view; RowSelection and RowRange
+  DragDrop.h             drag and drop: DropEffect, DragData, DragOver, DropFeedback, DropResult
   Markup.h               XAML-lite parser
   Menu.h                 MenuBar, MenuItem, ContextMenu and keyboard Shortcut parsing
   MessageBox.h           showMessageBox(): modal message box with buttons
@@ -82,6 +86,8 @@ velo/include/velo/
   Window.h               a window or dialog: getById<T>(), markDirty(), updateLayout(), openDialog(), close(),
                          focus, theme(), onFileDropped, when context menus open and tooltips show
 velo/src/
+  DragSession.cpp        the application's drags: targets, feedback, scrolling and expanding under a drag
+  OleDragDrop.cpp        Windows: OLE drag source and drop target, the shell's drag image and labels
   PlatformChrome.cpp     Windows-specific window fixes: borderless maximize, corners, dark frame
   Theme.cpp              the built-in themes and Theme::system()
   ToolTip.cpp            measures, places and draws a tooltip for Window

@@ -1,5 +1,7 @@
 #include "velo/Window.h"
 
+#include "DragSession.h"
+#include "OleDragDrop.h"
 #include "PlatformChrome.h"
 #include "ToolTip.h"
 #include "velo/Application.h"
@@ -196,6 +198,7 @@ Window::Window(Application& app, UIDocument document, Window* parent, const Wind
     if (!window_ && dialog) window_ = create(false);
     if (!window_) throw std::runtime_error(std::string("SDL_CreateWindow failed: ") + SDL_GetError());
     updateSystemIcon();
+    dropTarget_    = detail::oleRegisterDropTarget(*this, window_, *app_.drag_);
     restoredScale_ = scale_;
     trackRestored(); // Where a maximized window restores to
 
@@ -263,6 +266,7 @@ Window::~Window() {
     }
     if (popupRenderer_) SDL_DestroyRenderer(popupRenderer_);
     if (popup_) SDL_DestroyWindow(popup_);
+    detail::oleRevokeDropTarget(dropTarget_);
     if (renderer_) SDL_DestroyRenderer(renderer_);
     if (window_) SDL_DestroyWindow(window_);
 }
@@ -438,6 +442,7 @@ void Window::handleEvent(const SDL_Event& event) {
     if (event.type >= SDL_EVENT_WINDOW_FIRST && event.type <= SDL_EVENT_WINDOW_LAST) {
         handleWindowEvent(event);
     } else if (event.type == SDL_EVENT_DROP_FILE) {
+        // Where the window has no drop target of the system's: there, drops come through the drag session
         if (!hasDialog() && onFileDropped && event.drop.data) {
             onFileDropped(event.drop.data, {toPixel(event.drop.x), toPixel(event.drop.y)});
             dirty_ = true;
@@ -918,6 +923,35 @@ void Window::setActive(bool active) {
     if (focus_) focus_->setFocused(active);
     updateTextInput();
     if (activated && onActivated) onActivated();
+    if (activated && menuTarget_) openPendingMenu();
+}
+
+// --- Drag and drop ---
+void Window::dragStarted() {
+    hideToolTip(true);
+    buttonsHeld_ = 0;
+    rightPress_  = false; // A right drag ends in a drop, not in a context menu
+    if (titleBar_) titleBar_->letGo();
+    if (Widget* trailing = menuTrailing()) trailing->letGo();
+    if (doc_.root) doc_.root->letGo();
+    dirty_ = true;
+}
+
+Widget* Window::dropTargetAt(int x, int y) {
+    if (!open_ || hasDialog()) return nullptr; // Modal: no drops while a dialog is open
+    if (layoutDirty_ && !inLayout_) layoutWindow(laidOutSize_.x, laidOutSize_.y); // E.g. a tree item just expanded
+    if (openContextMenu() || (doc_.menu && doc_.menu->capturesInput()) || (focus_ && focus_->popup())) return nullptr;
+    for (Widget* widget = contentAt(x, y); widget; widget = widget->parent()) {
+        if (widget->acceptsDrops()) return widget->isEnabled() && widget->isVisible() ? widget : nullptr;
+    }
+    return nullptr;
+}
+
+bool Window::takesFileDrops() const { return open_ && onFileDropped && !hasDialog(); }
+
+void Window::openPendingMenu() {
+    Widget* target = std::exchange(menuTarget_, nullptr);
+    if (target && SDL_GetTicks() <= menuUntil_) showMenu(*target, menuAnchor_, menuDropdown_);
 }
 
 void Window::trackRestored() {
@@ -1194,9 +1228,19 @@ bool Window::showDropdownMenu(Widget& owner, const SDL_Rect& anchor) {
 }
 
 bool Window::showMenu(Widget& target, const SDL_Rect& anchor, bool dropdown) {
-    if (!open_ || !active_ || hasDialog() || target.window() != this || !target.isVisible() || hiddenBy(target)) {
-        return false;
+    if (!open_ || hasDialog() || target.window() != this || !target.isVisible() || hiddenBy(target)) return false;
+    if (!active_) {
+        // Dropped from another program, or from another of the application's
+        // windows: the menu a drop opens waits until the window is active
+        if (!app_.drag_->dropping() || !target.isEnabled()) return false;
+        menuTarget_   = &target;
+        menuAnchor_   = anchor;
+        menuDropdown_ = dropdown;
+        menuUntil_    = SDL_GetTicks() + 1000;
+        bringToFront();
+        return true;
     }
+    menuTarget_ = nullptr;
     if (doc_.menu) doc_.menu->close();
     closeContextMenu(); // Its own included: it opens again at anchor
     dirty_ = true;
@@ -1615,6 +1659,8 @@ void Window::removing(Widget& subtree) {
     // Nothing inside stays pressed, dragged or hovered, should it go into
     // another tree (or window)
     subtree.letGo();
+    app_.drag_->removing(subtree);
+    if (inside(menuTarget_)) menuTarget_ = nullptr;
 
     // The focus goes to the nearest widget around it that can take it
     if (inside(focus_)) {

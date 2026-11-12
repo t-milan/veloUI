@@ -1,6 +1,7 @@
 #include "velo/Application.h"
 #include "velo/SingleInstance.h"
 
+#include "DragSession.h"
 #include "PlatformChrome.h"
 #include "TabDrag.h"
 
@@ -141,6 +142,7 @@ Application::Application(const char* fontPath, std::optional<Theme> theme)
     // resizing, so the event loop doesn't get control back until release.
     SDL_AddEventWatch(&Application::liveResizeWatch, this);
     SingleInstance::attach(this);
+    drag_ = std::make_unique<detail::DragSession>(*this);
 }
 
 Application::~Application() {
@@ -149,6 +151,7 @@ Application::~Application() {
     tabDrag_.reset(); // Gives back the hints it changed
     // Newest first: dialogs go before the windows they belong to
     while (!windows_.empty()) windows_.pop_back();
+    drag_.reset();
     posted_.clear(); // Not run
     SDL_DestroyMutex(postLock_);
     for (const Fonts& fonts : fonts_) {
@@ -344,12 +347,26 @@ bool Application::processEvents() {
     SDL_Event event;
     while (!quitting_ && SDL_PollEvent(&event)) {
         handleEvent(event);
+        // A press was dragged far enough: the drag starts now that the event
+        // is dealt with. On Windows the system runs it, and this returns once
+        // it is dropped; the windows keep running through runFrame().
+        if (drag_->pending()) drag_->start();
     }
+    runFrame();
+    destroyClosedWindows();
+    return !quitting_;
+}
+
+void Application::runFrame() {
     if (!quitting_) runPosted();
     if (!quitting_ && onSecondInstance && SingleInstance::hasLaunches()) SingleInstance::deliver(*this);
 
     // Indexed loops: windows may open (dialogs) while these run
     const Uint64 now = SDL_GetTicks();
+    if (!quitting_) {
+        const Uint64 due = drag_->nextTick(); // Scrolls and expands under a drag held in place
+        if (due && now >= due) drag_->tick(now);
+    }
     for (size_t i = 0; i < windows_.size() && !quitting_; ++i) {
         Window& window = *windows_[i];
         if (!window.open_) continue;
@@ -368,10 +385,30 @@ bool Application::processEvents() {
             }
         }
     }
-
-    destroyClosedWindows();
-    return !quitting_;
 }
+
+bool Application::isDragging() const { return drag_->sourcing(); }
+
+void Application::cancelDrag() { drag_->cancel(); }
+
+Widget* Application::dropTarget() const { return drag_->target(); }
+
+DropEffect Application::dropEffect() const { return drag_->effect(); }
+
+std::string Application::dropLabel() const { return drag_->label(); }
+
+DropEffect Application::simulateDragEnter(Window& window, DragData data, SDL_Point at, SDL_Keymod mods, bool rightButton) {
+    if (!window.open_ || drag_->sourcing()) return DropEffect::None;
+    return drag_->simulateEnter(window, std::move(data), at, mods, rightButton);
+}
+
+DropEffect Application::simulateDragOver(Window& window, SDL_Point at, SDL_Keymod mods) {
+    return window.open_ ? drag_->simulateOver(window, at, mods) : DropEffect::None;
+}
+
+void Application::simulateDragLeave() { drag_->simulateLeave(); }
+
+DropResult Application::simulateDrop() { return drag_->simulateDrop(); }
 
 bool Application::animations() const {
     return animations_ ? *animations_ : detail::systemAnimates();
@@ -424,7 +461,7 @@ void Application::applyTheme(const Theme& theme) {
 }
 
 Uint64 Application::nextTick() const {
-    Uint64 due = 0;
+    Uint64 due = drag_->nextTick();
     for (const auto& window : windows_) {
         const Uint64 next = window->nextTick();
         if (next && (!due || next < due)) due = next;
@@ -450,6 +487,17 @@ void Application::handleEvent(const SDL_Event& event) {
         const bool used = tabDrag_->handleEvent(event);
         if (tabDrag_ && tabDrag_->done()) tabDrag_.reset();
         if (used) return;
+    }
+
+    // So does a drag of rows that VeloUI drives itself, with the modifier keys
+    if (drag_->active() && drag_->handleEvent(event)) return;
+
+    // After a drag the system ran, SDL reports the release it never saw when
+    // the pointer next moves: it mustn't click, or choose a menu item
+    if (swallowRelease_ && (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP) &&
+        event.button.button == swallowRelease_) {
+        swallowRelease_ = 0;
+        if (event.type == SDL_EVENT_MOUSE_BUTTON_UP) return;
     }
 
     SDL_WindowID id = 0;
@@ -478,6 +526,7 @@ void Application::handleEvent(const SDL_Event& event) {
 }
 
 void Application::windowClosed(Window& window) {
+    drag_->windowClosed(window);
     if (window.parent_) return;
     const bool topLevelOpen = std::any_of(windows_.begin(), windows_.end(), [](const auto& w) {
         return w->open_ && !w->parent_;

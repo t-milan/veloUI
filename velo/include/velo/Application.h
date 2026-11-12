@@ -116,6 +116,45 @@ public:
     void setToolTipTimes(const ToolTipTimes& times) { toolTipTimes_ = times; }
     const ToolTipTimes& toolTipTimes() const { return toolTipTimes_; }
 
+    // Drag and drop (see docs/drag-and-drop.md): how long a drag is held, in
+    // milliseconds, before what is under it reacts
+    struct DragTimes {
+        Uint32 scrollDelay = 250;  // Near an edge of a scroll viewer, before it starts to scroll
+        Uint32 expandDelay = 1000; // Over a collapsed tree item, before it expands
+    };
+    void setDragTimes(const DragTimes& times) { dragTimes_ = times; }
+    const DragTimes& dragTimes() const { return dragTimes_; }
+
+    // True from the moment a list or tree view of this application starts a
+    // drag (its onDragStarting gave data) until its onDragFinished has run
+    bool isDragging() const;
+
+    // Ends that drag without a drop, as Esc does. On Windows, where the
+    // system runs the drag, it ends when the system next asks: at the next
+    // key or button change.
+    void cancelDrag();
+
+    // While a drag, the application's own or another program's, is over one
+    // of its windows: the widget it is over that takes drops (null over
+    // none), the effect last answered there, which the cursor shows, and the
+    // drag image's label, the message with its insert ("Move to Documents")
+    Widget* dropTarget() const;
+    DropEffect dropEffect() const;
+    std::string dropLabel() const;
+
+    // For tests, which run without the system's drag and drop: plays a drag
+    // from another program. It enters window at a point (window coordinates)
+    // holding data, moves (also on to another window, or with other modifier
+    // keys), and is dropped where it is, or leaves. The drop targets' callbacks
+    // run as for a real one, with DragOver::source null; the first two
+    // return the effect answered, simulateDrop() what the target did. Only
+    // one drag is over the application at a time.
+    DropEffect simulateDragEnter(Window& window, DragData data, SDL_Point at, SDL_Keymod mods = SDL_KMOD_NONE,
+                                 bool rightButton = false);
+    DropEffect simulateDragOver(Window& window, SDL_Point at, SDL_Keymod mods = SDL_KMOD_NONE);
+    void simulateDragLeave();
+    DropResult simulateDrop();
+
     // Animations, such as smooth scrolling (see ScrollViewer). By default they
     // follow the system: on Windows, the "Animation effects" setting
     // (Settings > Accessibility > Visual effects). true or false overrides
@@ -138,6 +177,7 @@ public:
 private:
     friend class Window;
     friend class detail::TabDrag;
+    friend class detail::DragSession;
 
     static constexpr int kTextStyles = 6; // TextStyle's values
 
@@ -178,6 +218,7 @@ private:
     void applyTheme(const Theme& theme);       // To theme_ and every open window
     void handleEvent(const SDL_Event& event);
     void runPosted(); // The functions posted so far
+    void runFrame();  // What follows the events: posted functions, ticks, painting and menu commands
     void windowClosed(Window& window);         // Quits after the last top-level window
     void destroyClosedWindows();
 
@@ -194,6 +235,9 @@ private:
     std::vector<std::unique_ptr<Window>> windows_;
     bool quitting_ = false;
     std::unique_ptr<detail::TabDrag> tabDrag_; // A tab dragged between windows; gets the mouse while it lasts
+    std::unique_ptr<detail::DragSession> drag_; // Drag and drop; there from the constructor on
+    DragTimes dragTimes_;
+    Uint8 swallowRelease_ = 0; // The button whose release the system's drag took: SDL's made-up one isn't a click
 
     // Functions post()ed from any thread, and the event that wakes run() for them
     SDL_Mutex* postLock_ = nullptr;

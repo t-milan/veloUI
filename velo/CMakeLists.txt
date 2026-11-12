@@ -3,6 +3,7 @@ add_library(velo STATIC
     src/Border.cpp
     src/ComboBox.cpp
     src/Document.cpp
+    src/DragSession.cpp
     src/Grid.cpp
     src/GridSplitter.cpp
     src/Icon.cpp
@@ -12,6 +13,7 @@ add_library(velo STATIC
     src/Markup.cpp
     src/Menu.cpp
     src/MessageBox.cpp
+    src/OleDragDrop.cpp
     src/PlatformChrome.cpp
     src/ScrollViewer.cpp
     src/SingleInstance.cpp
@@ -36,6 +38,7 @@ target_compile_features(velo PUBLIC cxx_std_17)
 target_link_libraries(velo PUBLIC SDL3::SDL3 SDL3_ttf::SDL3_ttf)
 if(WIN32)
     target_link_libraries(velo PRIVATE dwmapi) # Rounded corners for windows and menu popups
+    target_link_libraries(velo PRIVATE ole32 shell32 uuid) # Drag and drop between programs
 endif()
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")

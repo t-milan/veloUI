@@ -112,6 +112,32 @@ pane. To show the whole text, give the item a tooltip with it.
 Collapsing an item that holds the selected item, by the user or from code,
 selects the collapsed item, as in Windows.
 
+## Drag and drop
+
+With `onDragStarting`, a press on a row that moves further than the system's
+drag distance drags that item, with the left or the right button; with
+`onDragOver` and `onDrop`, the tree view takes drops. See
+[Drag and drop](drag-and-drop.md).
+
+```cpp
+tree->onDragStarting = [&](velo::TreeViewItem& item, bool rightButton) -> std::optional<velo::DragData> { ... };
+tree->onDragFinished = [&](const velo::DropResult& result) { ... };
+tree->onDragOver     = [&](const velo::DragOver& drag) -> velo::TreeView::DropFeedback { ... };
+tree->onDragLeave    = [&] { ... };
+tree->onDrop         = [&](const velo::DragOver& drag, velo::DropEffect effect) -> velo::DropResult { ... };
+```
+
+- While `onDragStarting` is set, a left press on a row doesn't select the
+  item or call `onItemClicked`: the release does, over the same row, if no
+  drag began. Dragging a folder so doesn't navigate to it. The chevron and
+  the second press of a double-click act on the press, as ever.
+- `onDragOver` finds the item with `itemAt(drag.at.x, drag.at.y)` and
+  answers with the effect and, in `item`, the item that shows the drop
+  highlight (an accent outline); `dropItem()` tells which has it.
+- A drag held over a collapsed item with a chevron for about a second
+  expands it, with `onExpanding` and `onExpandedChanged`; held near the top
+  or bottom of the scroll viewer around the tree, it scrolls.
+
 ## Callbacks
 
 `onSelectionChanged`, `onExpandedChanged` and `onItemInvoked` run after the

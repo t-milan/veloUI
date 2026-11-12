@@ -91,6 +91,15 @@ ctest --test-dir build --output-on-failure
     the rows in view are asked for (and nothing for an unchanged repaint),
     a glide 150,000,000 pixels down, the context menu's row and the
     tooltips of cut cells and rows
+  - drag and drop: starting a drag from a list view (one row, a kept
+    selection, Ctrl, none below the last row or when refused) and from a
+    tree view (no selection on the press, a click still selecting), the
+    highlight, effect and label following the answers, modifier keys and
+    the right button, a drop calling back once, Esc, the other button and
+    `cancelDrag()`, leaving, scrolling and expanding under a held drag,
+    drags played in from another program, no drops with a dialog open,
+    `onFileDropped` where no widget takes the drop, two windows, a source
+    or target that goes mid-drag
   - tree views: markup and its errors, the shown rows and their layout,
     expanding and collapsing from code and by the user, selection, keys,
     mouse, items loaded on expanding, removing items; in windows scrolling
@@ -143,3 +152,35 @@ position. Tests can therefore drive a drag with queued events:
 
 `tests/test_tabdrag.cpp` has a small `Pointer` helper that does this in screen
 coordinates.
+
+### Drag and drop in tests
+
+On SDL's dummy and offscreen drivers there is no OLE, so VeloUI drives a
+drag of rows itself, from the queued events, with the same callbacks as a
+real one (see [Drag and drop](drag-and-drop.md)):
+
+- Press on a row and move further than the drag distance (4 px by default
+  on Windows; 12 is safe): `onDragStarting` runs, and
+  `Application::isDragging()` is true from then on. Plain motion events do;
+  no button state is needed.
+- Send every later event of the drag to the window it began in, which keeps
+  the mouse, as for tabs: a point in another window of the app is its
+  position on the screen less the first window's. Open the windows at known
+  places.
+- Modifier keys come from key events: `key(window, SDLK_LCTRL, true,
+  SDL_KMOD_LCTRL)` changes what `DragOver::mods` holds and asks the target
+  again; the key up with `SDL_KMOD_NONE` takes it back. (The list view's own
+  Ctrl and Shift on a press still come from `SDL_SetModState()`.)
+- Release the drag's button to drop; tap Esc, press the other button or
+  call `Application::cancelDrag()` to cancel.
+- Read the feedback with `Application::dropTarget()`, `dropEffect()` (what
+  the cursor shows) and `dropLabel()`, and the highlight with
+  `ListView::dropRow()` and `TreeView::dropItem()`.
+- A drag from another program is played in with
+  `Application::simulateDragEnter(window, data, at)`, `simulateDragOver()`
+  (also onto another window, or with other modifier keys),
+  `simulateDragLeave()` and `simulateDrop()`. The targets see a `DragOver`
+  whose `source` is null.
+- Scrolling and expanding under a held drag follow the clock, as tooltips
+  do: shorten the waits with `Application::setDragTimes({scrollDelay,
+  expandDelay})`, then `SDL_Delay()` and `processEvents()`.

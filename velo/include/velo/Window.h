@@ -17,6 +17,7 @@ class Application;
 class ContextMenu;
 
 namespace detail {
+class DragSession;
 class TabDrag;
 class ToolTip;
 }
@@ -92,7 +93,8 @@ public:
 
     // A file dropped on the window, e.g. from Explorer: once per file, with its
     // path (UTF-8) and where it was dropped, in window coordinates. Not while
-    // a dialog is open.
+    // a dialog is open, and not for a drop on a widget that takes drops
+    // itself, such as a ListView with onDragOver (see docs/drag-and-drop.md).
     std::function<void(const std::string& path, SDL_Point at)> onFileDropped;
 
     // The window became the active one, taking keyboard focus from another
@@ -229,7 +231,9 @@ public:
     // context menu that is open first. Returns false, opening nothing, if no
     // menu applies (or it is empty after onOpening), target is disabled,
     // hidden or not in this window, or the window is inactive or has a
-    // dialog open.
+    // dialog open. From a drop target's onDrop, on a window that isn't the
+    // active one (a drag from another program), the window comes to the
+    // front first and the menu opens as soon as it is active: true then too.
     bool showContextMenu(Widget& target);
     bool showContextMenu(Widget& target, const SDL_Rect& anchor);
 
@@ -250,6 +254,7 @@ public:
 private:
     friend class Application;
     friend class detail::TabDrag;
+    friend class detail::DragSession;
 
     // detail::TreeHost: what its widgets tell the window
     void invalidated(bool layout) override;
@@ -330,6 +335,12 @@ private:
     SDL_Rect visibleAnchor(Widget& widget) const;     // Its contextAnchor(), within the scroll viewers around it
     void closeContextMenu();
 
+    // Drag and drop
+    void dragStarted();                 // A press became a drag: nothing stays pressed, no menu opens on release
+    Widget* dropTargetAt(int x, int y); // The innermost widget there that takes drops; null for none, or with a dialog open
+    bool takesFileDrops() const;        // onFileDropped is set and may run
+    void openPendingMenu();             // The menu a drop asked for, now that the window is active
+
     // Tooltips
     Widget* toolTipAt(int x, int y, Uint64& part) const; // Whose tooltip shows at x, y, and for which part of it (Widget::toolTipAt()); null if none
     const std::string& toolTipText() const; // tipWidget_'s, for the part under the pointer
@@ -401,6 +412,13 @@ private:
     std::vector<std::vector<Widget*>*> runningOwners_; // Those runPendingCommands() is going through now
     std::vector<Widget*> commandOwners_;
     bool rightPress_      = false; // The right button went down over the content, not to close a menu
+    void* dropTarget_     = nullptr; // The system's drop target for the window (OLE's); null without one
+
+    // A menu asked for from a drop while the window wasn't active: opens once it is, until menuUntil_
+    Widget* menuTarget_  = nullptr;
+    SDL_Rect menuAnchor_ = {0, 0, 0, 0};
+    bool menuDropdown_   = false;
+    Uint64 menuUntil_    = 0;
     bool keyPressed_      = false; // The last key or mouse button pressed was a key
 
     // Tooltips: the widget under the pointer whose tooltip is up, or due at tipDue_

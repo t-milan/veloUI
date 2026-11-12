@@ -366,6 +366,31 @@ between (`setItemCount()`, `refresh()`), the text is nobody's any more and
 inserted or removed before the edited one move its index, as they move the
 others'.
 
+## Drag and drop
+
+With `onDragStarting`, a press on a row that moves further than the system's
+drag distance drags the selected rows, with the left or the right button;
+with `onDragOver` and `onDrop`, the list view takes drops, from the
+application and from other programs. See [Drag and drop](drag-and-drop.md).
+
+```cpp
+list->onDragStarting = [&](bool rightButton) -> std::optional<velo::DragData> { ... };
+list->onDragFinished = [&](const velo::DropResult& result) { ... };
+list->onDragOver     = [&](const velo::DragOver& drag) -> velo::ListView::DropFeedback { ... };
+list->onDragLeave    = [&] { ... };
+list->onDrop         = [&](const velo::DragOver& drag, velo::DropEffect effect) -> velo::DropResult { ... };
+```
+
+- A press on an unselected row selects only it, then drags it; a press on a
+  selected row drags the whole selection, and the release after a drag
+  leaves the selection alone. While `onDragStarting` is set, Ctrl+press on a
+  selected row unselects it on the release rather than on the press. A press
+  below the last row starts no drag.
+- `onDragOver` answers with the effect and, in `row`, the row that shows the
+  drop highlight (an accent outline); `dropRow()` tells which has it.
+  `setItemCount()` and `refresh()` clear it until the drag is asked again.
+- A drag held near the top or bottom of the rows scrolls them.
+
 ## Context menus and tooltips
 
 The list view's [context menu](context-menus.md) is for its rows and its

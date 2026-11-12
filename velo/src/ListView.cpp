@@ -1,11 +1,14 @@
 #include "velo/ListView.h"
 
+#include "DragSession.h"
 #include "NoInline.h"
+#include "OleDragDrop.h"
 #include "velo/Window.h"
 
 #include <algorithm>
 #include <climits>
 #include <cmath>
+#include <cstdlib>
 #include <utility>
 
 namespace velo {
@@ -439,6 +442,8 @@ void ListView::dataChanged() {
     ++dataVersion_;
     selection_.clear();
     anchor_ = pendingSelect_ = lastPressed_ = kNone;
+    dragArmed_ = false;
+    dropRow_   = kNone; // Until the drag over it is asked again
     if (focused_ >= count_) focused_ = kNone;
     if (contextRow_ && *contextRow_ >= count_) contextRow_.reset();
     if (reveal_ != kNone && reveal_ >= count_) reveal_ = kNone;
@@ -665,7 +670,12 @@ void ListView::pressRow(size_t row, bool ctrl, bool shift) {
         anchor_              = from;
         changed              = ctrl ? selection_.add(range) : selection_.set(range);
     } else if (ctrl) {
-        if (single_) {
+        if (onDragStarting && selection_.contains(row)) {
+            // It stays selected for now, to be dragged with the rest; the
+            // release unselects it
+            pendingSelect_ = row;
+            pendingToggle_ = true;
+        } else if (single_) {
             changed = selection_.contains(row) ? selection_.clear() : selection_.set({row, row});
         } else {
             changed = selection_.toggle(row);
@@ -676,6 +686,7 @@ void ListView::pressRow(size_t row, bool ctrl, bool shift) {
             // The selection stays for now, so that a drag could take all of
             // it; the release selects only this row
             if (selection_.count() > 1) pendingSelect_ = row;
+            pendingToggle_ = false;
         } else {
             changed = selection_.set({row, row});
         }
@@ -1090,6 +1101,12 @@ bool ListView::handleEvent(const SDL_Event& e) {
     switch (e.type) {
     case SDL_EVENT_MOUSE_MOTION: {
         const int x = toPixel(e.motion.x), y = toPixel(e.motion.y);
+        if (dragArmed_) {
+            const SDL_Point distance = detail::dragDistance();
+            if ((std::abs(x - dragFrom_.x) > distance.x || std::abs(y - dragFrom_.y) > distance.y) && startDrag()) {
+                return true; // The drag has the pointer from here on
+            }
+        }
         pointer_ = {x, y};
         if (isEditing()) {
             // The I-beam over the box, and a selection being dragged
@@ -1107,6 +1124,7 @@ bool ListView::handleEvent(const SDL_Event& e) {
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
         return isEditing() ? pressedEditing(e.button) : pressed(e.button);
     case SDL_EVENT_MOUSE_BUTTON_UP: {
+        if (e.button.button == (dragRight_ ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT)) dragArmed_ = false;
         if (e.button.button != SDL_BUTTON_LEFT) return false;
         if (editPressed_) {
             editPressed_ = false;
@@ -1162,6 +1180,7 @@ VELO_NOINLINE bool ListView::pressed(const SDL_MouseButtonEvent& button) {
     const SDL_Keymod mods = SDL_GetModState();
     const bool ctrl = (mods & SDL_KMOD_CTRL) != 0, shift = (mods & SDL_KMOD_SHIFT) != 0;
     const size_t row = rowIndexAt(x, y);
+    dragArmed_       = false;
     if (!left) {
         // The context menu opens on release: for this row, among the selected
         // rows or alone, or for none
@@ -1179,6 +1198,11 @@ VELO_NOINLINE bool ListView::pressed(const SDL_MouseButtonEvent& button) {
         }
         invalidate(false);
         if (changed) selectionChanged();
+        if (onDragStarting && row < count_ && selection_.contains(row)) { // Unless a callback changed the rows
+            dragArmed_ = dragRight_ = true;
+            dragFrom_  = {x, y};
+            dragRow_   = row;
+        }
         return true;
     }
     if (row == kNone) {
@@ -1192,7 +1216,77 @@ VELO_NOINLINE bool ListView::pressed(const SDL_MouseButtonEvent& button) {
     pressRow(row, ctrl, shift);
     // Unless a callback changed the rows meanwhile
     if (again && !ctrl && row < count_ && focused_ == row && onItemInvoked) onItemInvoked(row);
+    // A press on a row that is selected now may become a drag of the selection
+    if (!again && onDragStarting && row < count_ && selection_.contains(row)) {
+        dragArmed_ = true;
+        dragRight_ = false;
+        dragFrom_  = {x, y};
+        dragRow_   = row;
+    }
     return true;
+}
+
+// The pointer moved further than the system's drag distance from where a
+// press on a row went down
+VELO_NOINLINE bool ListView::startDrag() {
+    dragArmed_ = false;
+    if (!onDragStarting || !window()) return false;
+    const bool right       = dragRight_;
+    const unsigned version = dataVersion_;
+    std::optional<DragData> data = onDragStarting(right);
+    if (!data) return false; // Refused: the press goes on as a press
+
+    // What follows the pointer: the pressed row as it is drawn, and how many rows go with it
+    detail::DragImageSpec image;
+    const size_t row = version == dataVersion_ && dragRow_ < count_ ? dragRow_ : kNone;
+    if (row != kNone) {
+        const int column = firstShownColumn();
+        if (rowIcon) image.icon = rowIcon(row);
+        if (cellText && column >= 0) {
+            const std::string_view text = cellText(row, column);
+            image.text.assign(text.data(), text.size());
+        }
+    }
+    image.count = std::max<size_t>(selection_.count(), 1);
+    image.font  = font_;
+    if (!detail::DragSession::begin(*this, std::move(*data), right, dragFrom_, image)) return false;
+    pendingSelect_ = kNone; // The release belongs to the drag: the selection stays
+    return true;
+}
+
+// --- The drop target ---
+
+std::optional<size_t> ListView::dropRow() const {
+    return dropRow_ == kNone ? std::nullopt : std::optional<size_t>(dropRow_);
+}
+
+void ListView::setDropRow(size_t row) {
+    if (row == dropRow_) return;
+    dropRow_ = row;
+    invalidate(false);
+}
+
+velo::DropFeedback ListView::dragOver(const DragOver& drag) {
+    DropFeedback feedback;
+    if (onDragOver) feedback = onDragOver(drag);
+    setDropRow(feedback.row && *feedback.row < count_ ? *feedback.row : kNone);
+    return feedback; // Without the row
+}
+
+void ListView::dragLeave() {
+    setDropRow(kNone);
+    if (onDragLeave) onDragLeave();
+}
+
+DropResult ListView::drop(const DragOver& drag, DropEffect effect) {
+    DropResult result;
+    if (onDrop) result = onDrop(drag, effect);
+    setDropRow(kNone);
+    return result;
+}
+
+void ListView::dragFinished(const DropResult& result) {
+    if (onDragFinished) onDragFinished(result);
 }
 
 VELO_NOINLINE bool ListView::released(int x, int y) {
@@ -1212,7 +1306,12 @@ VELO_NOINLINE bool ListView::released(int x, int y) {
     }
     if (pendingSelect_ != kNone) {
         const size_t row = std::exchange(pendingSelect_, kNone);
-        if (rowIndexAt(x, y) == row && selection_.set({row, row})) selectionChanged();
+        if (rowIndexAt(x, y) == row) {
+            const bool changed = !pendingToggle_ ? selection_.set({row, row})
+                                 : single_       ? selection_.clear()
+                                                 : selection_.toggle(row);
+            if (changed) selectionChanged();
+        }
         dirty = true;
     }
     return dirty;
@@ -1439,6 +1538,11 @@ void ListView::renderRows(RenderContext& ctx, TTF_Font* font, int originX, int f
                             enabled ? theme.accentNormal : theme.accentDisabled);
         }
         if (row == ring) strokeRoundedRect(renderer, face, radius, theme.focusRing, px(1));
+        if (row == dropRow_) {
+            // Where a drag would drop: shaded and outlined in the accent color, selected or not
+            fillRoundedRect(renderer, face, radius, theme.toolChecked);
+            strokeRoundedRect(renderer, face, radius, theme.accentNormal, px(1));
+        }
 
         const bool dimmed   = !enabled || slot.style.dimmed;
         const SDL_Color ink = dimmed ? theme.textDisabled : slot.style.color ? *slot.style.color : theme.textPrimary;

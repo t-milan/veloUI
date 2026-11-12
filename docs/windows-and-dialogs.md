@@ -101,7 +101,8 @@ waiting, for driving VeloUI from another loop or tests.
 
 `onFileDropped(path, at)` runs for each file dropped on a window, e.g. from
 Explorer, with its UTF-8 path and where it was dropped, in window
-coordinates; not while the window has a dialog open.
+coordinates; not while the window has a dialog open, and not for a drop on a
+widget that takes drops itself (see [Drag and drop](drag-and-drop.md)).
 
 `Application::post(fn)` runs `fn` on the UI thread: in `run()` or the next
 `processEvents()`, after the events waiting then and before the windows
