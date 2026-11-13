@@ -143,7 +143,10 @@ open; `nullptr` removes it and the chevron.
 
 Custom widgets can drop down a menu of their own the same way: return it
 from `dropdownMenu()` and open it with `Window::showDropdownMenu(*this,
-anchor)`.
+anchor)`. A dropdown menu never covers its anchor: one that fits neither
+below nor above it is cut to the roomier side and scrolls (see
+[Long menus](menus.md#long-menus)). A [breadcrumb bar](breadcrumb-bar.md)
+drops its chevrons' menus down this way.
 
 ## Sliders
 

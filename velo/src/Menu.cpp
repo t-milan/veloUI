@@ -23,6 +23,38 @@ constexpr int kSubmenuOverlap   = 2;   // A submenu covers this much of its menu
 constexpr int kShortcutGap      = 32;  // Minimum gap between item text and shortcut
 constexpr int kRightPadding     = 16;
 constexpr int kMinDropdownWidth = 160;
+constexpr int kScrollGlyph      = 10;  // The chevron of a scroll arrow
+constexpr int kMinScrollHeight  = 120; // A dropdown cut to less room than this covers what it drops from instead
+constexpr int kMaxScrollSpeedUp = 6;   // A held arrow's step doubles this many times at most
+
+char lowerAscii(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; }
+
+// The character a key types, in lowercase, for type-ahead; 0 for other keys
+char typedChar(SDL_Keycode key) {
+    if (key <= 32 || key >= 127) return 0;
+    return lowerAscii(static_cast<char>(key));
+}
+
+// Whether text starts with prefix, which is lowercase, whatever text's ASCII case
+bool startsWith(std::string_view text, std::string_view prefix) {
+    if (text.size() < prefix.size()) return false;
+    for (size_t i = 0; i < prefix.size(); ++i) {
+        if (lowerAscii(text[i]) != prefix[i]) return false;
+    }
+    return true;
+}
+
+// The heavier font of bold items; the chrome font where there is none
+template <typename Context>
+TTF_Font* strongFont(const Context& ctx, TTF_Font* chrome) {
+    TTF_Font* font = ctx.styleFonts ? ctx.styleFonts(TextStyle::CaptionStrong) : nullptr;
+    return font ? font : chrome;
+}
+
+// Holds the items a menu had, while its window lets go of them all at once
+struct ItemBin : Widget {
+    using Widget::adopt;
+};
 
 std::string toLower(std::string_view s) {
     std::string out(s);
@@ -80,6 +112,11 @@ char accessKeyOf(SDL_Keycode key) {
     return 0;
 }
 
+// Notches the wheel turned away from the user
+int wheelNotches(const SDL_MouseWheelEvent& wheel) {
+    return wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -wheel.integer_y : wheel.integer_y;
+}
+
 void fillRect(SDL_Renderer* renderer, const SDL_Rect& rect, SDL_Color color) {
     SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a);
     velo::fillRect(renderer, rect);
@@ -101,63 +138,136 @@ struct MenuDropdown {
         }
     }
 
-    // A dropdown's size: the widest text and widest shortcut (or submenu
-    // arrow), plus a 1 px border all round. Items with submenus get their
-    // submenu's size in dropdown_.
-    static SDL_Point measure(const LayoutContext& ctx, const MenuItems& items, float scale) {
-        TTF_Font* font = ctx.chromeFont();
+    // A dropdown's size, into box.size: the widest text and widest shortcut
+    // (or submenu arrow), plus a 1 px border all round. Items with submenus
+    // get their submenu's size in their box_.
+    //
+    // Measuring text is what takes time (some 6 us for a long file name), so
+    // of a long list only the first items are measured: kMeasureFirst, or as
+    // many as were measured before or are asked for now (box.wanted), which
+    // MenuLevels raises batch by batch while the dropdown is open. The
+    // height needs no text.
+    static SDL_Point measure(const LayoutContext& ctx, const MenuItems& items, detail::MenuBox& box, float scale) {
+        TTF_Font* font       = ctx.chromeFont();
+        TTF_Font* strong     = nullptr; // Looked up for the first bold item
+        const size_t count   = items.size();
+        const size_t measure = std::min(count, std::max({box.measured, box.wanted, MenuLevels::kMeasureFirst}));
         int textW = 0, shortcutW = 0;
-        int h     = scaled(kDropdownPadding, scale) * 2 + scaled(1, scale) * 2;
-        for (const auto& item : items) {
-            if (item->separator_) {
-                h += scaled(kSeparatorHeight, scale);
-                continue;
-            }
-            measureLabel(ctx, *item, font);
+        for (size_t i = 0; i < measure; ++i) {
+            MenuItem* item = items[i].get();
+            if (item->separator_) continue;
+            if (item->bold_ && !strong) strong = strongFont(ctx, font);
+            measureLabel(ctx, *item, item->bold_ ? strong : font);
             item->shortcutSize_ = item->shortcutText_.empty()
                                       ? SDL_Point{0, 0}
                                       : item->measuredShortcut_.measure(ctx, item->shortcutText_, font);
             textW     = std::max(textW, item->textSize_.x);
             shortcutW = std::max(shortcutW, item->shortcutSize_.x);
             if (item->hasSubmenu()) {
-                shortcutW              = std::max(shortcutW, scaled(kArrowSize, scale));
-                const SDL_Point size   = measure(ctx, item->items_, scale);
-                item->dropdown_.w      = size.x;
-                item->dropdown_.h      = size.y;
+                shortcutW = std::max(shortcutW, scaled(kArrowSize, scale));
+                MenuDropdown::measure(ctx, item->items_, item->box_, scale);
             }
-            h += scaled(kItemHeight, scale);
         }
+        box.measured = measure;
+
+        size_t separators = 0;
+        for (const auto& item : items) separators += item->separator_;
+        const int h = scaled(kDropdownPadding, scale) * 2 + scaled(1, scale) * 2 +
+                      static_cast<int>(separators) * scaled(kSeparatorHeight, scale) +
+                      static_cast<int>(count - separators) * scaled(kItemHeight, scale);
         const int w = scaled(kGutter, scale) + textW + (shortcutW > 0 ? scaled(kShortcutGap, scale) + shortcutW : 0) +
                       scaled(kRightPadding, scale) + scaled(1, scale) * 2;
-        return {std::max(w, scaled(kMinDropdownWidth, scale)), h};
+        box.size = {std::max(w, scaled(kMinDropdownWidth, scale)), h};
+        return box.size;
     }
 
-    // Lays the items out in a dropdown at box
-    static void place(const MenuItems& items, const SDL_Rect& box, float scale) {
+    // Lays the items out in the dropdown at box.rect, scrolled by box.scroll
+    static void place(const MenuItems& items, const detail::MenuBox& box, float scale) {
         const int border = scaled(1, scale);
-        int y            = box.y + border + scaled(kDropdownPadding, scale);
+        const int itemH = scaled(kItemHeight, scale), separatorH = scaled(kSeparatorHeight, scale);
+        const int x = box.rect.x + border, w = box.rect.w - border * 2;
+        int y       = box.rect.y + border + scaled(kDropdownPadding, scale) - box.scroll;
         for (const auto& item : items) {
-            const int h  = scaled(item->separator_ ? kSeparatorHeight : kItemHeight, scale);
-            item->bounds = {box.x + border, y, box.w - border * 2, h};
+            const int h  = item->separator_ ? separatorH : itemH;
+            item->bounds = {x, y, w, h};
             y += h;
         }
+    }
+
+    // box.rect's top and height for its items (box.size): below the anchor
+    // (from anchorTop to anchorBottom), else above it, within area. Where it
+    // fits neither, as low as it fits, covering the anchor, or, taller than
+    // the area, cut to the area. With beside, or taller than the area with an
+    // anchor that has a height, it is instead cut to the room below or above
+    // the anchor, whichever is more, unless that shows next to nothing. A cut
+    // box scrolls.
+    static void placeVertically(detail::MenuBox& box, int anchorTop, int anchorBottom, const SDL_Rect& area, float scale,
+                                bool beside) {
+        SDL_Rect& rect   = box.rect;
+        const int top = area.y, bottom = area.y + area.h, h = box.size.y;
+        const int below = bottom - anchorBottom, above = anchorTop - top;
+        rect.h          = h;
+        if (h <= below || area.h <= 0) {
+            rect.y = anchorBottom;
+        } else if (h <= above) {
+            rect.y = anchorTop - h;
+        } else if ((beside || (h > area.h && anchorBottom > anchorTop)) &&
+                   std::max(below, above) >= std::min(scaled(kMinScrollHeight, scale), h)) {
+            rect.h = std::max(below, above);
+            rect.y = below >= above ? anchorBottom : top;
+        } else {
+            rect.h = std::min(h, area.h);
+            rect.y = std::max(top, bottom - rect.h);
+        }
+        box.scroll = std::clamp(box.scroll, 0, box.maxScroll());
     }
 
     // A submenu's box for its item, in the menu at box: beside the menu,
     // overlapping its edge, with its first item level with the item; to the
     // left when there's no room on the right; within area (constrainY: its
-    // height too, else only its width)
+    // height too, cut to it if taller, else only its width)
     static void placeSubmenu(MenuItem& item, const SDL_Rect& box, const SDL_Rect& area, bool constrainY,
                              float scale) {
-        SDL_Rect& sub     = item.dropdown_;
+        SDL_Rect& sub     = item.box_.rect;
         const int overlap = scaled(kSubmenuOverlap, scale);
         const int right   = area.x + area.w;
+        sub.w             = constrainY && area.w > 0 ? std::min(item.box_.size.x, area.w) : item.box_.size.x;
+        sub.h             = item.box_.size.y;
         sub.x             = box.x + box.w - overlap;
         if (sub.x + sub.w > right) sub.x = box.x - sub.w + overlap;
         if (sub.x < area.x) sub.x = std::max(area.x, right - sub.w);
         sub.y = item.bounds.y - scaled(1, scale) - scaled(kDropdownPadding, scale);
-        if (constrainY) sub.y = std::max(area.y, std::min(sub.y, area.y + area.h - sub.h));
-        place(item.items_, sub, scale);
+        if (constrainY) {
+            if (area.h > 0) sub.h = std::min(sub.h, area.h);
+            sub.y = std::max(area.y, std::min(sub.y, area.y + area.h - sub.h));
+        }
+        item.box_.scroll = std::clamp(item.box_.scroll, 0, item.box_.maxScroll());
+        place(item.items_, item.box_, scale);
+    }
+
+    // Which scroll arrow of the dropdown x, y is on: -1 for the one at its
+    // top, 1 for the one at its bottom, 0 for neither. An arrow shows only
+    // where there is more to scroll to.
+    static int arrowAt(const detail::MenuBox& box, int x, int y, float scale) {
+        const int most = box.maxScroll();
+        if (most == 0 || !contains(box.rect, x, y)) return 0;
+        const int border = scaled(1, scale), arrow = scaled(MenuLevels::kScrollArrowHeight, scale);
+        if (box.scroll > 0 && y < box.rect.y + border + arrow) return -1;
+        if (box.scroll < most && y >= box.rect.y + box.rect.h - border - arrow) return 1;
+        return 0;
+    }
+
+    // The first item that ends below y (window coordinates): items are in order
+    static size_t firstBelow(const MenuItems& items, int y) {
+        const auto it = std::partition_point(items.begin(), items.end(), [y](const std::unique_ptr<MenuItem>& item) {
+            return item->bounds.y + item->bounds.h <= y;
+        });
+        return static_cast<size_t>(it - items.begin());
+    }
+
+    static void releaseTextures(MenuItem& item) {
+        item.textCache_.destroy();
+        item.shortcutCache_.destroy();
     }
 
     // The first enabled item whose shortcut matches, also in submenus of
@@ -185,16 +295,16 @@ struct MenuDropdown {
 
     static int itemAt(const MenuItems& items, const SDL_Rect& box, int x, int y) {
         if (!contains(box, x, y)) return -1;
-        for (size_t i = 0; i < items.size(); ++i) {
-            if (contains(items[i]->bounds, x, y)) return static_cast<int>(i);
-        }
-        return -1;
+        const size_t i = firstBelow(items, y);
+        return i < items.size() && contains(items[i]->bounds, x, y) ? static_cast<int>(i) : -1;
     }
 
-    // The item under the pointer that can be highlighted; -1 if none
-    static int selectableAt(const MenuItems& items, const SDL_Rect& box, int x, int y) {
-        const int item = itemAt(items, box, x, y);
-        return item >= 0 && items[item]->selectable() ? item : -1;
+    // The item under the pointer that can be highlighted; -1 if none, also
+    // on a scroll arrow
+    static int selectableAt(const MenuItems& items, const detail::MenuBox& box, int x, int y, float scale) {
+        const int item = itemAt(items, box.rect, x, y);
+        if (item < 0 || !items[item]->selectable()) return -1;
+        return box.size.y > box.rect.h && arrowAt(box, x, y, scale) != 0 ? -1 : item;
     }
 
     // The next selectable item from from by step (1 or -1), wrapping round;
@@ -225,14 +335,17 @@ struct MenuDropdown {
         return first;
     }
 
-    // Draws a dropdown at box (window coordinates) with origin, in window
-    // coordinates, at the target's top-left; shadow draws a soft shadow
-    // around it, for one drawn inside the window
-    static void render(RenderContext& ctx, const MenuItems& items, const SDL_Rect& dropdown, SDL_Point origin,
-                       int highlighted, bool cues, bool shadow) {
+    // Draws the dropdown at menu.rect (window coordinates) with origin, in
+    // window coordinates, at the target's top-left; shadow draws a soft
+    // shadow around it, for one drawn inside the window. Only the items in
+    // view are drawn; in a dropdown that scrolls, those that left it give up
+    // their textures. hotArrow shades a scroll arrow the pointer is on.
+    static void render(RenderContext& ctx, const MenuItems& items, detail::MenuBox& menu, SDL_Point origin,
+                       int highlighted, bool cues, bool shadow, int hotArrow) {
         const Theme& theme     = ctx.theme;
         SDL_Renderer* renderer = ctx.renderer;
         TTF_Font* font         = ctx.captionFont ? ctx.captionFont : ctx.font;
+        TTF_Font* strong       = nullptr; // Looked up for the first bold item
         const float scale      = ctx.scale;
         auto px                = [scale](int logical) { return scaled(logical, scale); };
 
@@ -242,7 +355,7 @@ struct MenuDropdown {
             r.y -= origin.y;
             return r;
         };
-        const SDL_Rect box = toTarget(dropdown);
+        const SDL_Rect box = toTarget(menu.rect);
 
         // Soft shadow: overlapping translucent rects, darkest next to the dropdown.
         // A popup window can't draw outside itself; the system gives it a shadow.
@@ -255,8 +368,16 @@ struct MenuDropdown {
         fillRect(renderer, box, theme.menuBg);
         strokeRoundedRect(renderer, box, 0, theme.menuBorder, line);
 
-        for (size_t i = 0; i < items.size(); ++i) {
-            MenuItem& item      = *items[i];
+        // The items between the borders
+        const bool scrolls = menu.maxScroll() > 0;
+        const size_t first = scrolls ? firstBelow(items, menu.rect.y + line) : 0;
+        size_t last        = first;
+        const int bottom   = menu.rect.y + menu.rect.h - line;
+        const ClipScope clip(renderer, {box.x + line, box.y + line, box.w - line * 2, box.h - line * 2});
+        for (size_t i = first; i < items.size() && !clip.empty(); ++i) {
+            MenuItem& item = *items[i];
+            if (scrolls && item.bounds.y >= bottom) break;
+            last                = i + 1;
             const SDL_Rect slot = toTarget(item.bounds);
             const int cy        = slot.y + slot.h / 2;
 
@@ -290,7 +411,8 @@ struct MenuDropdown {
                 }
             }
 
-            renderText(ctx, item, box.x + px(kGutter), cy, color, font, cues);
+            if (item.bold_ && !strong) strong = strongFont(ctx, font);
+            renderText(ctx, item, box.x + px(kGutter), cy, color, item.bold_ ? strong : font, cues);
 
             if (item.hasSubmenu()) {
                 // The arrow, right-aligned where a shortcut would end
@@ -307,6 +429,33 @@ struct MenuDropdown {
                 }
             }
         }
+        if (!scrolls) return; // Every item shows, and keeps its textures
+
+        // An arrow over each end that has more
+        const int arrowH = px(MenuLevels::kScrollArrowHeight), glyph = px(kScrollGlyph);
+        const auto arrow = [&](int y, int direction) {
+            const SDL_Rect strip = {box.x + line, y, box.w - line * 2, arrowH};
+            fillRect(renderer, strip, theme.menuBg);
+            if (hotArrow == direction) fillRect(renderer, strip, theme.menuHighlight);
+            drawGlyph(renderer, direction < 0 ? Glyph::ChevronUp : Glyph::ChevronDown,
+                      {strip.x + (strip.w - glyph) / 2, strip.y + (strip.h - glyph) / 2, glyph, glyph},
+                      theme.menuShortcutText);
+        };
+        if (menu.scroll > 0) arrow(box.y + line, -1);
+        if (menu.scroll < menu.maxScroll()) arrow(box.y + box.h - line - arrowH, 1);
+
+        // Thousands of items may have been in view by now: only these keep textures
+        if (std::exchange(menu.sweep, false)) {
+            for (size_t i = 0; i < items.size(); ++i) {
+                if (i < first || i >= last) releaseTextures(*items[i]);
+            }
+        } else {
+            for (size_t i = menu.shownFirst; i < std::min(menu.shownLast, items.size()); ++i) {
+                if (i < first || i >= last) releaseTextures(*items[i]);
+            }
+        }
+        menu.shownFirst = first;
+        menu.shownLast  = last;
     }
 
     // Draws the item's text vertically centered on cy, underlining its access key with cues
@@ -341,7 +490,7 @@ VELO_NOINLINE bool MenuCommands::runQueued() {
     return ran;
 }
 
-void MenuCommands::forget(const MenuItem& removed) {
+void MenuCommands::forget(const Widget& removed) {
     const auto inside = [&removed](const MenuItem* item) {
         for (const Widget* widget = item; widget; widget = widget->parent()) {
             if (widget == &removed) return true;
@@ -359,9 +508,15 @@ void MenuCommands::forget(const MenuItem& removed) {
 // --- MenuLevels ---
 // The small ones run for every event while a menu is open: inline, as only
 // this file uses them
-inline void MenuLevels::open(const Items& items, const SDL_Rect& box, bool highlightFirst) {
+inline void MenuLevels::open(const Items& items, detail::MenuBox& box, bool highlightFirst) {
+    box.scroll = 0;
+    box.wanted = 0;
+    box.sweep  = true; // Its items may be others than when it last showed
     levels_.assign(1, Level{&items, &box, highlightFirst ? MenuDropdown::next(items, -1, 1) : -1, -1});
-    due_ = 0;
+    due_ = scrollDue_ = 0;
+    scrollLevel_      = -1;
+    hasPointer_       = false;
+    typed_.clear();
 }
 
 void MenuLevels::setArea(const SDL_Rect& area, bool constrainY, float scale) {
@@ -376,16 +531,24 @@ void MenuLevels::placeSubmenus() {
 
 void MenuLevels::placeSubmenu(int level) {
     const Level& below = levels_[level - 1];
-    MenuDropdown::placeSubmenu(*(*below.items)[levels_[level].parent], *below.box, area_, constrainY_, scale_);
+    MenuDropdown::placeSubmenu(*(*below.items)[levels_[level].parent], below.box->rect, area_, constrainY_, scale_);
 }
 
 int MenuLevels::highlighted(int level) const {
     return level >= 0 && level < count() ? levels_[level].highlighted : -1;
 }
 
+int MenuLevels::scrollOffset(int level) const {
+    return level >= 0 && level < count() ? levels_[level].box->scroll : 0;
+}
+
+int MenuLevels::maxScrollOffset(int level) const {
+    return level >= 0 && level < count() ? levels_[level].box->maxScroll() : 0;
+}
+
 inline int MenuLevels::levelAt(int x, int y) const {
     for (int level = count() - 1; level >= 0; --level) {
-        if (velo::contains(*levels_[level].box, x, y)) return level;
+        if (velo::contains(levels_[level].box->rect, x, y)) return level;
     }
     return -1;
 }
@@ -395,7 +558,11 @@ inline bool MenuLevels::contains(int x, int y) const {
 }
 
 inline int MenuLevels::selectableAt(int level, int x, int y) const {
-    return MenuDropdown::selectableAt(*levels_[level].items, *levels_[level].box, x, y);
+    return MenuDropdown::selectableAt(*levels_[level].items, *levels_[level].box, x, y, scale_);
+}
+
+int MenuLevels::arrowAt(int level, int x, int y) const {
+    return level >= 0 && level < count() ? MenuDropdown::arrowAt(*levels_[level].box, x, y, scale_) : 0;
 }
 
 bool MenuLevels::opensSubmenu(int level, int item) const {
@@ -409,8 +576,12 @@ VELO_NOINLINE void MenuLevels::openSubmenu(int level, int item, bool highlightFi
     levels_[level].highlighted = item;
     MenuItem& parent           = *(*levels_[level].items)[item];
     const int first            = highlightFirst ? MenuDropdown::next(parent.items_, -1, 1) : -1;
-    levels_.push_back(Level{&parent.items_, &parent.dropdown_, first, item});
+    parent.box_.scroll         = 0;
+    parent.box_.wanted         = 0;
+    parent.box_.sweep          = true;
+    levels_.push_back(Level{&parent.items_, &parent.box_, first, item});
     placeSubmenu(level + 1);
+    typed_.clear();
 }
 
 VELO_NOINLINE void MenuLevels::switchTo(int level, int item, bool highlightFirst) {
@@ -455,10 +626,130 @@ void MenuLevels::schedule(int level, int item) {
     dueItem_  = item;
 }
 
+// --- Scrolling ---
+VELO_NOINLINE bool MenuLevels::scrollTo(int level, int offset) {
+    detail::MenuBox& box = *levels_[level].box;
+    offset               = std::clamp(offset, 0, box.maxScroll());
+    if (offset == box.scroll) return false;
+    box.scroll = offset;
+    MenuDropdown::place(*levels_[level].items, box, scale_);
+    if (level + 1 < count()) {
+        levels_.resize(level + 1); // A submenu was beside an item that moved
+        if (due_ && dueLevel_ > level) due_ = 0;
+    }
+    return true;
+}
+
+// Runs for every key that moves the highlight: a menu that doesn't scroll, as
+// nearly all, needs no more than this
+inline void MenuLevels::reveal(int level, int item) {
+    if (levels_[level].box->size.y > levels_[level].box->rect.h) scrollIntoView(level, item);
+}
+
+VELO_NOINLINE void MenuLevels::scrollIntoView(int level, int item) {
+    const detail::MenuBox& box = *levels_[level].box;
+    if (item < 0 || box.maxScroll() == 0) return;
+
+    const int border = scaled(1, scale_), arrow = scaled(kScrollArrowHeight, scale_);
+    const SDL_Rect& at = (*levels_[level].items)[item]->bounds;
+
+    // In pixels from the top of the items, of which those from scroll show.
+    // An end that has more is under its arrow; scrolled all the way, the
+    // first and last items need none.
+    const int view = box.rect.h - border * 2;
+    const int top  = at.y - (box.rect.y + border) + box.scroll, bottom = top + at.h;
+    int scroll     = box.scroll;
+    if (top - scroll < (scroll > 0 ? arrow : 0)) scroll = std::max(top - arrow, 0);
+    if (bottom - scroll > view - (scroll < box.maxScroll() ? arrow : 0)) scroll = bottom - view + arrow;
+    scrollTo(level, scroll);
+}
+
+void MenuLevels::holdArrow(int level, int arrow) {
+    if (arrow == 0) {
+        scrollDue_   = 0;
+        scrollLevel_ = -1;
+        scrollArrow_ = 0;
+        return;
+    }
+    if (scrollDue_ && scrollLevel_ == level && scrollArrow_ == arrow) return; // Held already
+    scrollLevel_ = level;
+    scrollArrow_ = arrow;
+    scrollSince_ = SDL_GetTicks();
+    scrollDue_   = scrollSince_ + kScrollInterval;
+}
+
+bool MenuLevels::wheel(int x, int y, int notches) {
+    if (levels_.empty() || notches == 0) return false;
+    int level = levelAt(x, y);
+    if (level < 0) level = count() - 1;
+    if (!scrollTo(level, levels_[level].box->scroll - notches * kWheelItems * scaled(kItemHeight, scale_))) return false;
+    if (levelAt(x, y) >= 0) hoverLevels(x, y); // The item now under the pointer; away from the menu, the highlight stays
+    return true;
+}
+
+int MenuLevels::pageItem(int level, int direction) const {
+    const Level& open  = levels_[level];
+    const Items& items = *open.items;
+    const int count    = static_cast<int>(items.size());
+    const int from     = open.highlighted;
+    if (open.box->maxScroll() == 0) return MenuDropdown::next(items, -1, -direction); // All in view: its last, or first
+    if (from < 0 || from >= count) return MenuDropdown::next(items, -1, direction);
+
+    // What shows between the arrows, less an item, so one stays in view
+    const int itemH = scaled(kItemHeight, scale_);
+    const int page  = std::max(open.box->rect.h - scaled(1, scale_) * 2 - scaled(kScrollArrowHeight, scale_) * 2 - itemH,
+                               itemH);
+    const int y     = items[from]->bounds.y + direction * page;
+    const int at    = std::min(static_cast<int>(MenuDropdown::firstBelow(items, y)), count - 1);
+    // The selectable item nearest to there on this side of it, else the next beyond; none wraps round
+    for (int i = at; direction > 0 ? i > from : i < from; i -= direction) {
+        if (items[i]->selectable()) return i;
+    }
+    for (int i = (direction > 0 ? std::max(at, from) : std::min(at, from)) + direction; i >= 0 && i < count;
+         i += direction) {
+        if (items[i]->selectable()) return i;
+    }
+    return from;
+}
+
+// --- Type-ahead ---
+VELO_NOINLINE bool MenuLevels::typeAhead(int level, char c, Uint64 now) {
+    Level& open        = levels_[level];
+    const Items& items = *open.items;
+    const int count    = static_cast<int>(items.size());
+    const auto find    = [&](std::string_view prefix, int from) {
+        for (int i = 0; i < count; ++i) {
+            const int item = ((from + i) % count + count) % count;
+            if (items[item]->selectable() && startsWith(items[item]->text_, prefix)) return item;
+        }
+        return -1;
+    };
+    const bool fresh = !typing(now);
+    typedAt_         = now;
+    const int at     = std::max(open.highlighted, -1);
+    int found        = -1;
+    if (fresh) {
+        typed_.assign(1, c); // A new search goes on from the item after the highlighted one
+        found = find(typed_, at + 1);
+    } else {
+        // More of the same search: the highlighted item may still be the one;
+        // failing that, a letter typed again goes on to the next item that
+        // starts with it
+        typed_ += c;
+        found = find(typed_, std::max(at, 0));
+        if (found < 0 && typed_.find_first_not_of(c) == std::string::npos) found = find(std::string_view(&c, 1), at + 1);
+    }
+    if (found >= 0) {
+        open.highlighted = found;
+        reveal(level, found);
+    }
+    return true;
+}
+
 // Runs for every mouse motion: with only the dropdown open, as nearly always,
 // there are no submenus to keep track of
 inline bool MenuLevels::hover(int x, int y) {
-    if (levels_.size() != 1) return hoverLevels(x, y);
+    if (levels_.size() != 1 || levels_.front().box->size.y > levels_.front().box->rect.h) return hoverLevels(x, y);
     Level& dropdown = levels_.front();
     const int item  = selectableAt(0, x, y);
     if (item == dropdown.highlighted) return false;
@@ -469,11 +760,20 @@ inline bool MenuLevels::hover(int x, int y) {
 
 VELO_NOINLINE bool MenuLevels::hoverLevels(int x, int y) {
     if (levels_.empty()) return false;
+    pointer_    = {x, y}; // For when an arrow it is held on goes
+    hasPointer_ = true;
     const int top   = count() - 1;
     const int level = levelAt(x, y);
+
+    // Over a scroll arrow: it scrolls from the next tick on
+    const int arrow    = arrowAt(level, x, y);
+    const bool wasHeld = scrollDue_ != 0;
+    holdArrow(level, arrow);
+    bool changed = wasHeld != (scrollDue_ != 0);
+
     if (level < 0 || level == top) {
         // In the top level, or away from the levels: the open submenus stay
-        bool changed   = restorePath(top);
+        changed |= restorePath(top);
         const int item = level < 0 ? -1 : selectableAt(top, x, y);
         if (item != levels_[top].highlighted) {
             levels_[top].highlighted = item;
@@ -485,8 +785,8 @@ VELO_NOINLINE bool MenuLevels::hoverLevels(int x, int y) {
 
     // A level under an open submenu
     const int item = selectableAt(level, x, y);
-    if (item < 0) return restorePath(top); // A separator or a disabled item there changes nothing
-    bool changed = restorePath(level);
+    if (item < 0) return restorePath(top) || changed; // A separator or a disabled item there changes nothing
+    changed |= restorePath(level);
     if (item != levels_[level].highlighted) {
         levels_[level].highlighted = item;
         changed                    = true;
@@ -504,6 +804,13 @@ VELO_NOINLINE bool MenuLevels::hoverLevels(int x, int y) {
 bool MenuLevels::press(int x, int y) {
     const int level = levelAt(x, y);
     if (level < 0) return false;
+    if (const int arrow = arrowAt(level, x, y)) {
+        const detail::MenuBox& box = *levels_[level].box;
+        const int page = box.rect.h - scaled(1, scale_) * 2 - scaled(kScrollArrowHeight, scale_) * 2;
+        if (!scrollTo(level, box.scroll + arrow * std::max(page, scaled(kItemHeight, scale_)))) return false;
+        hoverLevels(x, y); // At its end the arrow goes: the item under the pointer shows
+        return true;
+    }
     const int item = selectableAt(level, x, y);
     if (!opensSubmenu(level, item)) return false;
     due_ = 0;
@@ -520,10 +827,52 @@ MenuItem* MenuLevels::commandAt(int x, int y) const {
     return command->hasSubmenu() ? nullptr : command;
 }
 
+Uint64 MenuLevels::nextTick() const {
+    Uint64 due = due_;
+    if (scrollDue_ && (!due || scrollDue_ < due)) due = scrollDue_;
+    for (const Level& level : levels_) {
+        // At once, unless a batch asked for is still to come with a layout
+        const detail::MenuBox& box = *level.box;
+        if (box.measured < level.items->size() && box.wanted <= box.measured) return std::max<Uint64>(SDL_GetTicks(), 1);
+    }
+    return due;
+
+}
+
+bool MenuLevels::measureMore() {
+    bool more = false;
+    for (const Level& level : levels_) {
+        if (level.box->measured >= level.items->size()) continue;
+        level.box->wanted = level.box->measured + kMeasureBatch;
+        more              = true;
+    }
+    return more;
+}
+
+void MenuLevels::measureSubmenus(const LayoutContext& ctx, float scale) {
+    for (int level = 1; level < count(); ++level) {
+        MenuDropdown::measure(ctx, *levels_[level].items, *levels_[level].box, scale);
+    }
+}
+
 bool MenuLevels::tick(Uint64 now) {
-    if (!due_ || now < due_) return false;
+    bool changed = false;
+    if (scrollDue_ && now >= scrollDue_) {
+        if (scrollLevel_ < 0 || scrollLevel_ >= count()) {
+            holdArrow(-1, 0);
+        } else {
+            // An item a step; the longer the arrow is held, the more of them
+            const int doublings = static_cast<int>(std::min<Uint64>((now - scrollSince_) / kScrollSpeedUp, kMaxScrollSpeedUp));
+            const int step      = scrollArrow_ * (scaled(kItemHeight, scale_) << doublings);
+            changed             = scrollTo(scrollLevel_, levels_[scrollLevel_].box->scroll + step);
+            scrollDue_          = now + kScrollInterval;
+            // At its end the arrow goes, and the item under the pointer shows
+            if (hasPointer_ && arrowAt(scrollLevel_, pointer_.x, pointer_.y) == 0) hoverLevels(pointer_.x, pointer_.y);
+        }
+    }
+    if (!due_ || now < due_) return changed;
     due_ = 0;
-    if (dueLevel_ >= count()) return false;
+    if (dueLevel_ >= count()) return changed;
     switchTo(dueLevel_, dueItem_, false);
     return true;
 }
@@ -541,14 +890,26 @@ bool MenuLevels::handleKey(const SDL_KeyboardEvent& key, SDL_Keycode sym, MenuIt
     case SDLK_UP:
     case SDLK_DOWN:
         current.highlighted = MenuDropdown::next(items, current.highlighted, sym == SDLK_DOWN ? 1 : -1);
+        reveal(top, current.highlighted);
         return true;
     case SDLK_HOME:
     case SDLK_END:
         current.highlighted = MenuDropdown::next(items, -1, sym == SDLK_HOME ? 1 : -1);
+        reveal(top, current.highlighted);
         return true;
+    case SDLK_PAGEUP:
+    case SDLK_PAGEDOWN:
+        current.highlighted = pageItem(top, sym == SDLK_PAGEDOWN ? 1 : -1);
+        reveal(top, current.highlighted);
+        return true;
+    case SDLK_SPACE:
+        if (!typed_.empty()) { // Part of a name being typed
+            const Uint64 now = key.timestamp ? key.timestamp : SDL_GetTicksNS();
+            if (typing(now)) return typeAhead(top, ' ', now);
+        }
+        [[fallthrough]];
     case SDLK_RETURN:
     case SDLK_KP_ENTER:
-    case SDLK_SPACE:
         if (current.highlighted >= 0 && !key.repeat) chooseItem(top, current.highlighted, chosen);
         return true;
     case SDLK_RIGHT:
@@ -559,20 +920,30 @@ bool MenuLevels::handleKey(const SDL_KeyboardEvent& key, SDL_Keycode sym, MenuIt
     case SDLK_ESCAPE:
         if (top == 0) return false;
         levels_.pop_back(); // Its item stays highlighted
+        typed_.clear();
         return true;
     default:
         break;
     }
+    if (key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI)) return false;
+
+    // Without access keys, as in a menu of names, typing finds an item
+    const auto hasAccessKey = [](const std::unique_ptr<MenuItem>& item) { return item->accessKey_ != 0; };
+    if (std::none_of(items.begin(), items.end(), hasAccessKey)) {
+        const char typed = typedChar(sym);
+        return typed && typeAhead(top, typed, key.timestamp ? key.timestamp : SDL_GetTicksNS());
+    }
 
     // A unique access key chooses its item; a shared one cycles the highlight through them
     const char accessKey = accessKeyOf(sym);
-    if (!accessKey || key.repeat || (key.mod & SDL_KMOD_CTRL)) return false;
+    if (!accessKey || key.repeat) return false;
     int matches     = 0;
     const int first = MenuDropdown::withAccessKey(items, current.highlighted, accessKey, matches);
     if (matches == 1) {
         chooseItem(top, first, chosen);
     } else if (matches > 1) {
         current.highlighted = first;
+        reveal(top, first);
     }
     return true;
 }
@@ -613,6 +984,7 @@ void MenuLevels::itemsChanged(const Items& items, int index, bool inserted) {
     for (int level = 0; level < count(); ++level) {
         Level& open = levels_[level];
         if (open.items != &items) continue; // A list of items shows in one level at most
+        open.box->sweep = true;             // The items that hold textures are elsewhere in the list now
         follow(open.highlighted);
         if (due_ && dueLevel_ == level && dueItem_ >= 0) {
             follow(dueItem_);
@@ -628,11 +1000,28 @@ void MenuLevels::itemsChanged(const Items& items, int index, bool inserted) {
     }
 }
 
+void MenuLevels::itemsReplaced(const Items& items) {
+    for (int level = 0; level < count(); ++level) {
+        Level& open = levels_[level];
+        if (open.items != &items) continue;
+        open.highlighted = -1;
+        open.box->scroll = 0;
+        open.box->wanted = 0;
+        open.box->sweep  = true;
+        levels_.resize(items.empty() && level > 0 ? level : level + 1); // Its submenu closes; left empty, it does too
+        if (due_ && dueLevel_ >= level) due_ = 0;
+        if (scrollLevel_ >= level) holdArrow(-1, 0);
+        typed_.clear();
+        return;
+    }
+}
+
 void MenuLevels::render(RenderContext& ctx, SDL_Point origin, bool cues, bool shadow, int level) const {
     for (int i = 0; i < count(); ++i) {
         if (level >= 0 && i != level) continue;
         const Level& open = levels_[i];
-        MenuDropdown::render(ctx, *open.items, *open.box, origin, open.highlighted, cues, shadow);
+        MenuDropdown::render(ctx, *open.items, *open.box, origin, open.highlighted, cues, shadow,
+                             scrollDue_ && scrollLevel_ == i ? scrollArrow_ : 0);
     }
 }
 
@@ -703,6 +1092,14 @@ void MenuItem::setHeader(std::string_view header) {
     invalidate(); // Sizes the menu bar or the dropdown
 }
 
+void MenuItem::setText(std::string_view text) {
+    if (text == text_ && accessIndex_ < 0) return;
+    text_.assign(text);
+    accessKey_   = 0;
+    accessIndex_ = -1;
+    invalidate(); // Sizes the menu bar or the dropdown
+}
+
 void MenuItem::setShortcut(std::string text) {
     if (text == shortcutText_) return;
     shortcut_     = parseShortcut(text);
@@ -753,17 +1150,31 @@ std::unique_ptr<MenuItem> MenuItem::removeItem(size_t index) {
     const int at                      = static_cast<int>(it - items_.begin());
     std::unique_ptr<MenuItem> removed = std::move(*it);
     items_.erase(it);
+    if (static_cast<size_t>(at) < box_.measured) --box_.measured;
     itemsChanged(*this, items_, at, false, removed.get());
     invalidate();
     return removed;
 }
 
-void MenuItem::clearItems() {
-    while (!items_.empty()) removeItem(items_.size() - 1); // From the end: the others keep their places
+void MenuItem::setItems(MenuItems items) {
+    // The window lets go of the old items in one pass, as of one widget that
+    // holds them all: one by one, it would look through its widgets for each
+    ItemBin old;
+    for (const auto& item : items_) old.adopt(*item);
+    adopt(old);
+    disown(old);
+    for (const auto& item : items) adopt(*item);
+    items_.swap(items);
+    box_.measured = 0;
+    itemsChanged(*this, items_, -1, false, &old);
+    invalidate();
+    items.clear(); // The old items, before what holds them
 }
 
+void MenuItem::clearItems() { setItems({}); }
+
 void MenuItem::itemsChanged(Widget& owner, const MenuItems& items, int index, bool inserted,
-                            const MenuItem* removed) {
+                            const Widget* removed) {
     // The menu bar or context menu the items belong to, through the items around them
     for (Widget* widget = &owner; widget; widget = widget->parent()) {
         if (auto* bar = dynamic_cast<MenuBar*>(widget)) {
@@ -863,12 +1274,25 @@ bool MenuBar::runPendingCommands() {
     return commands_.run();
 }
 
-void MenuBar::itemsChanged(const MenuItems& items, int index, bool inserted, const MenuItem* removed) {
+void MenuBar::itemsChanged(const MenuItems& items, int index, bool inserted, const Widget* removed) {
     if (removed) commands_.forget(*removed);
     if (!isOpen()) return;
-    levels_.itemsChanged(items, index, inserted);
+    if (index < 0) {
+        levels_.itemsReplaced(items);
+    } else {
+        levels_.itemsChanged(items, index, inserted);
+    }
     if (!canOpen(openIndex_)) closeMenus(); // Left without items
     invalidate(false);
+}
+
+bool MenuBar::tick(Uint64 now) {
+    bool changed = levels_.tick(now);
+    if (levels_.measureMore()) {
+        invalidate(); // The next layout measures them
+        changed = true;
+    }
+    return changed;
 }
 
 bool MenuBar::handleEvent(const SDL_Event& e) {
@@ -891,6 +1315,9 @@ bool MenuBar::handleEvent(const SDL_Event& e) {
         break;
     case SDL_EVENT_MOUSE_BUTTON_UP:
         changed = handleMouseUp(toPixel(e.button.x), toPixel(e.button.y), e.button.button);
+        break;
+    case SDL_EVENT_MOUSE_WHEEL:
+        changed = isOpen() && levels_.wheel(toPixel(e.wheel.mouse_x), toPixel(e.wheel.mouse_y), wheelNotches(e.wheel));
         break;
     default: break;
     }
@@ -1060,7 +1487,7 @@ void MenuBar::open(int index, bool highlightFirst) {
     if (!canOpen(index)) return;
     openIndex_ = hotIndex_ = index;
     focused_   = false;
-    levels_.open(menus_[index]->items_, menus_[index]->dropdown_, highlightFirst);
+    levels_.open(menus_[index]->items_, menus_[index]->box_, highlightFirst);
 }
 
 void MenuBar::focusBar(int index) {
@@ -1115,10 +1542,9 @@ SDL_Point MenuBar::measureContent(const LayoutContext& ctx, SDL_Point available)
         if (!menusVisible_) break; // No headers; showing them again measures them
         MenuDropdown::measureLabel(ctx, *menu, font);
         barWidth += menu->textSize_.x + px(kHeaderPadding) * 2;
-        const SDL_Point size = MenuDropdown::measure(ctx, menu->items_, scale());
-        menu->dropdown_.w    = size.x;
-        menu->dropdown_.h    = size.y;
+        MenuDropdown::measure(ctx, menu->items_, menu->box_, scale());
     }
+    levels_.measureSubmenus(ctx, scale()); // Also one whose item was past those measured
     // The trailing widget gets the rest of the row
     if (Widget* widget = trailing()) {
         const int row = px(kHeight) - (bottomLine_ ? px(1) : 0); // Above the line
@@ -1149,16 +1575,20 @@ void MenuBar::placeDropdowns() {
     const SDL_Rect& area = hasDropdownArea_ ? dropdownArea_ : bounds;
     for (auto& menu : menus_) {
         // Drops down below its header, shifted left if it would run past the right edge
-        SDL_Rect& dropdown = menu->dropdown_;
+        SDL_Rect& dropdown = menu->box_.rect;
+        dropdown.w         = hasDropdownArea_ ? std::min(menu->box_.size.x, area.w) : menu->box_.size.x;
         dropdown.x         = std::max(area.x, std::min(menu->bounds.x, area.x + area.w - dropdown.w));
-        dropdown.y         = bounds.y + bounds.h;
 
-        // Without room below, it opens upwards if that fits, else as low as it fits
-        if (hasDropdownArea_ && dropdown.y + dropdown.h > area.y + area.h) {
-            dropdown.y = bounds.y - dropdown.h >= area.y ? bounds.y - dropdown.h
-                                                         : std::max(area.y, area.y + area.h - dropdown.h);
+        // Without room below, it opens upwards if that fits, else as low as
+        // it fits; taller than the area, it is cut to fit and scrolls
+        if (hasDropdownArea_) {
+            MenuDropdown::placeVertically(menu->box_, bounds.y, bounds.y + bounds.h, area, scale(), false);
+        } else {
+            dropdown.y        = bounds.y + bounds.h;
+            dropdown.h        = menu->box_.size.y;
+            menu->box_.scroll = 0;
         }
-        MenuDropdown::place(menu->items_, dropdown, scale());
+        MenuDropdown::place(menu->items_, menu->box_, scale());
     }
     // Submenus beside them, within the area; in the window, only its width holds them
     levels_.setArea(area, hasDropdownArea_, scale());
@@ -1225,25 +1655,51 @@ std::unique_ptr<MenuItem> ContextMenu::removeItem(size_t index) {
     const int at                      = static_cast<int>(it - items_.begin());
     std::unique_ptr<MenuItem> removed = std::move(*it);
     items_.erase(it);
+    if (static_cast<size_t>(at) < box_.measured) --box_.measured;
     itemsChanged(items_, at, false, removed.get());
     invalidate(isOpen());
     return removed;
 }
 
-void ContextMenu::clearItems() {
-    while (!items_.empty()) removeItem(items_.size() - 1);
+void ContextMenu::setItems(MenuItems items) {
+    // As MenuItem::setItems(): the window lets go of the old items in one pass
+    ItemBin old;
+    for (const auto& item : items_) old.adopt(*item);
+    adopt(old);
+    disown(old);
+    for (const auto& item : items) adopt(*item);
+    items_.swap(items);
+    box_.measured = 0;
+    itemsChanged(items_, -1, false, &old);
+    invalidate(isOpen());
+    items.clear(); // The old items, before what holds them
 }
 
-void ContextMenu::itemsChanged(const MenuItems& items, int index, bool inserted, const MenuItem* removed) {
+void ContextMenu::clearItems() { setItems({}); }
+
+void ContextMenu::itemsChanged(const MenuItems& items, int index, bool inserted, const Widget* removed) {
     if (removed) commands_.forget(*removed);
     if (!isOpen()) return;
-    levels_.itemsChanged(items, index, inserted);
+    if (index < 0) {
+        levels_.itemsReplaced(items);
+    } else {
+        levels_.itemsChanged(items, index, inserted);
+    }
     if (items_.empty()) close(); // Left without items
     invalidate(false);
 }
 
+bool ContextMenu::tick(Uint64 now) {
+    bool changed = levels_.tick(now);
+    if (levels_.measureMore()) {
+        invalidate(); // The next layout measures them
+        changed = true;
+    }
+    return changed;
+}
+
 bool ContextMenu::open(Widget& target, const SDL_Rect& anchor, const SDL_Rect& area, const LayoutContext& ctx,
-                       bool byKeyboard) {
+                       bool byKeyboard, bool dropdown) {
     close();
     target_     = &target;
     invocation_ = byKeyboard ? MenuInvocation::Keyboard : MenuInvocation::Pointer;
@@ -1253,6 +1709,7 @@ bool ContextMenu::open(Widget& target, const SDL_Rect& anchor, const SDL_Rect& a
     keyboardCues_ = byKeyboard;
     anchor_       = anchor;
     area_         = area;
+    dropdown_     = dropdown;
     relayout(ctx);
     return true;
 }
@@ -1269,24 +1726,23 @@ void ContextMenu::relayout(const LayoutContext& ctx) {
 }
 
 SDL_Point ContextMenu::measureContent(const LayoutContext& ctx, SDL_Point) {
-    const SDL_Point size = MenuDropdown::measure(ctx, items_, scale());
-    box_.w               = size.x;
-    box_.h               = size.y;
+    const SDL_Point size = MenuDropdown::measure(ctx, items_, box_, scale());
+    levels_.measureSubmenus(ctx, scale()); // Also one whose item was past those measured
     return size;
 }
 
 void ContextMenu::place() {
-    // Below the anchor, else above it, else as low as it fits; from its left
-    // edge, else ending at its right edge, else as far right as it fits
-    const int right = area_.x + area_.w, bottom = area_.y + area_.h;
-    box_.x = anchor_.x;
-    if (box_.x + box_.w > right) box_.x = anchor_.x + anchor_.w - box_.w;
-    box_.x = std::max(area_.x, std::min(box_.x, right - box_.w));
-    box_.y = anchor_.y + anchor_.h;
-    if (box_.y + box_.h > bottom) {
-        box_.y = anchor_.y - box_.h >= area_.y ? anchor_.y - box_.h : std::max(area_.y, bottom - box_.h);
-    }
-    bounds = box_;
+    // Below the anchor, else above it, else as low as it fits, or cut to fit
+    // (see open()); from its left edge, else ending at its right edge, else
+    // as far right as it fits
+    SDL_Rect& box   = box_.rect;
+    const int right = area_.x + area_.w;
+    box.w           = area_.w > 0 ? std::min(box_.size.x, area_.w) : box_.size.x;
+    box.x           = anchor_.x;
+    if (box.x + box.w > right) box.x = anchor_.x + anchor_.w - box.w;
+    box.x = std::max(area_.x, std::min(box.x, right - box.w));
+    MenuDropdown::placeVertically(box_, anchor_.y, anchor_.y + anchor_.h, area_, scale(), dropdown_ && anchor_.h > 0);
+    bounds = box;
     MenuDropdown::place(items_, box_, scale());
     levels_.setArea(area_, true, scale()); // Submenus beside it, within the area
     levels_.placeSubmenus();
@@ -1331,8 +1787,13 @@ void ContextMenu::choose(MenuItem& item) {
 bool ContextMenu::handleEvent(const SDL_Event& e) {
     if (!isOpen()) return false;
     switch (e.type) {
-    case SDL_EVENT_MOUSE_MOTION:
-        return levels_.hover(toPixel(e.motion.x), toPixel(e.motion.y)); // Leaving the menu clears the highlight
+    case SDL_EVENT_MOUSE_MOTION: {
+        const int x = toPixel(e.motion.x), y = toPixel(e.motion.y);
+        if (onPointerOutside && !levels_.contains(x, y)) return pointerOutside(x, y);
+        return levels_.hover(x, y); // Leaving the menu clears the highlight
+    }
+    case SDL_EVENT_MOUSE_WHEEL:
+        return levels_.wheel(toPixel(e.wheel.mouse_x), toPixel(e.wheel.mouse_y), wheelNotches(e.wheel));
     case SDL_EVENT_MOUSE_BUTTON_DOWN: {
         const int x = toPixel(e.button.x), y = toPixel(e.button.y);
         if (levels_.contains(x, y)) {
@@ -1367,9 +1828,25 @@ bool ContextMenu::handleKey(const SDL_KeyboardEvent& key) {
         if (chosen) choose(*chosen);
     } else if (sym == SDLK_ESCAPE) {
         close();
+    } else if (onUnusedKey) {
+        unusedKey(key);
     }
     return true;
 }
+
+// The callbacks stay out of handleEvent() and handleKey(), which run for every
+// event while the menu is open: holding a std::function there would cost each call
+VELO_NOINLINE bool ContextMenu::pointerOutside(int x, int y) {
+    const auto callback = onPointerOutside; // A copy: it may open the menu elsewhere, or set another
+    if (callback(x, y) || !isOpen()) return true;
+    return levels_.hover(x, y);
+}
+
+VELO_NOINLINE void ContextMenu::unusedKey(const SDL_KeyboardEvent& key) {
+    const auto callback = onUnusedKey;
+    callback(key);
+}
+
 
 void ContextMenu::renderMenu(RenderContext& ctx, SDL_Point origin, bool inWindow) {
     // In a popup only the menu itself: Window shows each submenu in one of its own

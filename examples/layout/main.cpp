@@ -14,8 +14,13 @@
 // of 100,000 rows that are made up as they scroll into view: click a header
 // to sort, drag a header's border to resize its column, type to find a name,
 // press F2 to rename a file in place, and drag from beside the rows to select
-// them with a rectangle (Ctrl toggles them, Shift adds them).
+// them with a rectangle (Ctrl toggles them, Shift adds them). Above the tabs, a
+// breadcrumb bar walks a made-up folder hierarchy: click a crumb to go up, a
+// chevron for a folder's subfolders (WinSxS has 20,000, and Network takes a
+// moment to answer), and beside the crumbs, or press F4, Ctrl+L or Alt+D, to
+// type a path.
 #include <velo/Application.h>
+#include <velo/BreadcrumbBar.h>
 #include <velo/ComboBox.h>
 #include <velo/Grid.h>
 #include <velo/Image.h>
@@ -34,6 +39,7 @@
 #include <SDL3/SDL_messagebox.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <exception>
 #include <memory>
@@ -43,6 +49,76 @@
 #include <string_view>
 #include <unordered_map>
 #include <vector>
+
+namespace {
+
+// A made-up hierarchy of folders for the breadcrumb bar: a few real-looking
+// ones at the top, and under any other folder some made up from its name
+using Path = std::vector<std::string>;
+
+std::vector<std::string> subfolders(const Path& path) {
+    const std::string& folder = path.empty() ? std::string() : path.back();
+    if (path.empty()) return {"This PC"};
+    if (folder == "This PC") return {"Local Disk (C:)", "Data (D:)", "Network"};
+    if (folder == "Local Disk (C:)") return {"Program Files", "Users", "Windows"};
+    if (folder == "Users") return {"Public", "tom"};
+    if (folder == "tom") return {"Desktop", "Documents", "Downloads", "Music", "Pictures", "my_notes"};
+    if (folder == "Windows") return {"Fonts", "System32", "WinSxS"};
+    if (folder == "Network") return {"ATTIC-NAS", "LIVINGROOM-TV", "PRINTER-2F"};
+    std::vector<std::string> names;
+    if (folder == "WinSxS") {
+        // As many as the real one: its menu scrolls, and typing finds a name
+        names.reserve(20000);
+        char name[64];
+        for (unsigned i = 0; i < 20000; ++i) {
+            std::snprintf(name, sizeof name, "amd64_component-%05u_31bf3856ad364e35_10.0.%u", i, 19041 + i % 7000);
+            names.emplace_back(name);
+        }
+        return names;
+    }
+    if (path.size() >= 7) return names; // Deep enough
+    unsigned hash = 2166136261u;
+    for (const char c : folder) hash = (hash ^ static_cast<unsigned char>(c)) * 16777619u;
+    static const char* const kWords[] = {"Archive", "Backup", "Drafts", "Invoices", "Photos", "Projects", "Reports", "Scans"};
+    for (unsigned i = 0, count = hash % 6; i < count; ++i) {
+        names.push_back(std::string(kWords[((hash >> 3) + i) % 8]) + " " + std::to_string(2019 + (hash >> 8) % 6));
+    }
+    return names;
+}
+
+std::string joined(const Path& path) {
+    std::string text;
+    for (const std::string& name : path) text += (text.empty() ? "" : "\\") + name;
+    return text;
+}
+
+bool sameName(const std::string& a, const std::string& b) {
+    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](unsigned char x, unsigned char y) {
+               return std::tolower(x) == std::tolower(y);
+           });
+}
+
+// The folders text names, separated by \ or /, as far as they exist; whole is false if some didn't
+Path resolve(const std::string& text, bool& whole) {
+    Path path;
+    whole = true;
+    for (size_t start = 0; start <= text.size();) {
+        const size_t end       = std::min(text.find_first_of("\\/", start), text.size());
+        const std::string name = text.substr(start, end - start);
+        start                  = end + 1;
+        if (name.empty()) continue;
+        const std::vector<std::string> names = subfolders(path);
+        const auto found = std::find_if(names.begin(), names.end(), [&](const std::string& n) { return sameName(n, name); });
+        if (found == names.end()) {
+            whole = false;
+            break;
+        }
+        path.push_back(*found);
+    }
+    return path;
+}
+
+} // namespace
 
 int main(int argc, char* argv[]) try {
     constexpr std::string_view kMarkup = R"xaml(
@@ -66,8 +142,14 @@ int main(int argc, char* argv[]) try {
                     <MenuItem id="mnuAbout" header="_About VeloUI" shortcut="F1" />
                 </MenuItem>
             </Menu>
-            <Grid rows="*,auto,auto" padding="16" spacing="12">
-                <TabControl id="tabs" allowreorder="true" allowrename="true">
+            <Grid rows="auto,*,auto,auto" padding="16" spacing="12">
+                <BreadcrumbBar id="address" tooltip="Click beside the folders, or press F4, to type a path">
+                    <ContextMenu>
+                        <MenuItem id="mnuCopyAddress" header="_Copy address" />
+                        <MenuItem id="mnuEditAddress" header="_Edit address" />
+                    </ContextMenu>
+                </BreadcrumbBar>
+                <TabControl id="tabs" row="1" allowreorder="true" allowrename="true">
                     <TabItem header="System Summary" tooltip="The parts of this PC">
                         <Grid rows="auto,*" rowspacing="8" margin="0,12,0,0">
                             <StackPanel orientation="horizontal" padding="0" spacing="12">
@@ -184,9 +266,9 @@ int main(int argc, char* argv[]) try {
                     </TabItem>
                 </TabControl>
 
-                <Label id="lblStatus" row="1" text="Not refreshed yet" color="secondary" halign="center" />
+                <Label id="lblStatus" row="2" text="Not refreshed yet" color="secondary" halign="center" />
 
-                <StackPanel row="2" orientation="horizontal" padding="0" spacing="12" halign="center">
+                <StackPanel row="3" orientation="horizontal" padding="0" spacing="12" halign="center">
                     <Button id="btnRefresh" text="Refresh" width="120" height="36" default="true"
                             tooltip="Counts one more refresh (F5)" />
                     <Button id="btnClose" text="Close" width="120" height="36" tooltip="Closes the window" />
@@ -208,6 +290,109 @@ int main(int argc, char* argv[]) try {
         reset->setEnabled(true);
     };
     window.getById<velo::Button>("btnRefresh")->onClick   = refresh;
+
+    // The breadcrumb bar shows where `location` is in the made-up folders.
+    // The bar knows nothing of folders: the app gives it the crumbs, fills the
+    // chevrons' menus and makes sense of what is typed.
+    auto* address = window.getById<velo::BreadcrumbBar>("address");
+    Path location = {"This PC", "Local Disk (C:)", "Users", "tom"}; // One folder further, the first crumb overflows
+
+    const std::shared_ptr<velo::Image> pcIcon = velo::Image::fromSvg(
+        R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M2 3h12v8H2z" fill="none" stroke="currentColor"/><path d="M5.5 13.5h5M8 11v2.5" fill="none" stroke="currentColor"/></svg>)");
+    address->setMonochromeIcons(true);
+    SDL_TimerID networkTimer = 0; // Stands in for a worker thread reading a slow folder
+    auto go = [&, address, pcIcon](Path to) {
+        location = std::move(to);
+        std::vector<velo::Crumb> crumbs;
+        for (size_t i = 0; i < location.size(); ++i) {
+            const Path here(location.begin(), location.begin() + static_cast<std::ptrdiff_t>(i) + 1);
+            crumbs.push_back({location[i], i == 0 ? pcIcon : nullptr, !subfolders(here).empty()});
+        }
+        address->setCrumbs(std::move(crumbs));
+        address->setEditText(joined(location));
+        status->setText("In " + location.back());
+    };
+    go(location);
+    status->setText("Not refreshed yet");
+    address->onCrumbClicked = [&, go](size_t index) {
+        go(Path(location.begin(), location.begin() + static_cast<std::ptrdiff_t>(index) + 1));
+    };
+    // A chevron's menu: the folder's subfolders, the one on the path in bold.
+    // setText() takes the names as they are (my_notes keeps its underscore),
+    // so typing finds one. The network answers late: its menu opens saying
+    // so, and gets its items while it is open.
+    auto folderItems = [&, go](const Path& folder, const std::string& onPath) {
+        std::vector<std::unique_ptr<velo::MenuItem>> items;
+        for (const std::string& name : subfolders(folder)) {
+            auto item = std::make_unique<velo::MenuItem>("");
+            item->setText(name);
+            item->setBold(name == onPath);
+            Path to = folder;
+            to.push_back(name);
+            item->onClick = [go, to]() { go(to); };
+            items.push_back(std::move(item));
+        }
+        return items;
+    };
+    address->onCrumbMenuOpening = [&, address, folderItems](size_t index, velo::ContextMenu& menu) {
+        const Path folder(location.begin(), location.begin() + static_cast<std::ptrdiff_t>(index) + 1);
+        const std::string onPath = index + 1 < location.size() ? location[index + 1] : std::string();
+        if (folder.back() != "Network") {
+            menu.setItems(folderItems(folder, onPath));
+            return;
+        }
+        auto loading = std::make_unique<velo::MenuItem>("Looking for computers...");
+        loading->setEnabled(false);
+        menu.addItem(std::move(loading));
+        struct Answer {
+            velo::Application* app;
+            std::function<void()> fill;
+        };
+        auto* answer = new Answer{&app, [address, folderItems, folder, onPath, index]() {
+            // Still the same menu, open for the same crumb
+            if (address->openMenuCrumb() == std::optional<size_t>(index)) {
+                address->dropdownMenu()->setItems(folderItems(folder, onPath));
+            }
+        }};
+        // A worker thread would read the folder; a timer stands in for it, and hands the result to the UI thread
+        networkTimer = SDL_AddTimer(700, [](void* data, SDL_TimerID, Uint32) -> Uint32 {
+            std::unique_ptr<Answer> answer(static_cast<Answer*>(data));
+            answer->app->post(std::move(answer->fill));
+            return 0;
+        }, answer);
+    };
+    address->onEditSubmitted = [&, address, go](const std::string& text) {
+        bool whole      = false;
+        const Path path = resolve(text, whole);
+        if (whole && !path.empty()) {
+            go(path);
+            address->endEdit();
+        } else {
+            // Refused: the text stays, selected, to be corrected
+            status->setText("Windows can't find '" + text + "'");
+            address->editBox()->selectAll();
+        }
+    };
+    address->onEditCancelled = [&]() { status->setText("Still in " + location.back()); };
+    window.getById<velo::MenuItem>("mnuCopyAddress")->onClick = [&, address]() {
+        // The crumb that was right-clicked, or beside the crumbs, all of the path
+        const size_t upTo = address->contextCrumb().value_or(location.size() - 1);
+        const std::string text = joined(Path(location.begin(), location.begin() + static_cast<std::ptrdiff_t>(upTo) + 1));
+        SDL_SetClipboardText(text.c_str());
+        status->setText("Copied " + text);
+    };
+    window.getById<velo::MenuItem>("mnuEditAddress")->onClick = [address]() { address->beginEdit(); };
+    // F4, Ctrl+L and Alt+D edit the address, as in Explorer
+    window.onKeyDown = [address](const SDL_KeyboardEvent& key) {
+        const bool ctrl = (key.mod & SDL_KMOD_CTRL) != 0, alt = (key.mod & SDL_KMOD_ALT) != 0;
+        if ((key.key == SDLK_F4 && !ctrl && !alt) || (key.key == SDLK_L && ctrl && !alt) ||
+            (key.key == SDLK_D && alt && !ctrl)) {
+            address->beginEdit();
+            return true;
+        }
+        return false;
+    };
+
 
     // The tabs can be dragged and renamed: report it on the status line
     auto* tabs         = window.getById<velo::TabControl>("tabs");
@@ -538,8 +723,11 @@ int main(int argc, char* argv[]) try {
         dialog.getById<velo::Button>("btnCancel")->onClick = [&dialog]() { dialog.close(); };
     };
 
-    return app.run();
+    const int result = app.run();
+    SDL_RemoveTimer(networkTimer); // One still due must not reach an application that is gone
+    return result;
 } catch (const std::exception& e) {
+
     // A GUI app has no console for the message: a mistake in the markup, or
     // SDL failing to start, would otherwise just end the program. SDL's own
     // box needs no window or font, so it works even then.

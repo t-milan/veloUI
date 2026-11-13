@@ -63,7 +63,11 @@ box and the list view with its edit box, gives it the focus state with
 `setFocusOf()`. `focusChanged()` runs while the window is moving the focus,
 where the app's code can't safely move it again or open a dialog: a callback
 raised from there goes through `notifyLater()`, which runs it once the window
-has dealt with the input at hand. A container that hides some
+has dealt with the input at hand. `focusLeft()` runs when the widget stops
+being the window's focused widget, also while the window is inactive, and
+not when the window is only deactivated, which `focusChanged(false)` can't
+tell apart: a breadcrumb bar's text box ends its edit there, and so keeps it
+while another program is in front. A container that hides some
 of its children, as a tab control hides its other pages, returns false from
 `showsChild()` for them, and the window then moves the focus off them.
 `focusRect()` is the part of the widget that getting the focus scrolls into

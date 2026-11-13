@@ -56,6 +56,10 @@ window can't be created, dropdowns are drawn inside the window instead.
   activating a checkable item toggles `checked` before `onClick` runs.
 - **`group`** makes the items of one menu with the same group exclusive, like
   radio buttons; see [Exclusive items](#exclusive-items).
+- **`bold="true"`** (`setBold(true)`) draws an item's text in a heavier
+  font, the caption strong [text style](text-styles.md): for a menu's
+  default command, or the item that is the current one, as Explorer shows
+  the folder that is on the path.
 - **Items of its own** make an item a submenu; see [Submenus](#submenus).
 
 It behaves like a native Windows menu bar:
@@ -71,6 +75,64 @@ It behaves like a native Windows menu bar:
   separators and disabled items), `Enter`/`Space` activate, a letter
   activates the item with that access key, and `Esc` steps back out.
 - The menu closes when the window loses focus.
+
+## Long menus
+
+A menu whose items need more height than its screen's work area has is cut
+to fit, and scrolls. This goes for every menu: the menu bar's dropdowns,
+context menus, the dropdown menus of icon buttons and breadcrumb bars, and
+submenus.
+
+- An **arrow** shows at each end that has more items, 16 px tall, over the
+  items. Holding the pointer on one scrolls that way, an item every 50 ms
+  at first and faster the longer it is held; a press on it scrolls a page.
+- **The wheel** scrolls three items a notch: the menu under the pointer,
+  or, away from the menus, the innermost open one.
+- **The keys** bring the highlight into view as they move it: `Up` and
+  `Down` (round the ends), `Home` and `End`, and `PgUp` and `PgDn`, which
+  move by what the menu shows.
+- Scrolling a menu closes a submenu open beside one of its items.
+
+Where the menu goes when it is cut depends on what it opened from. A
+right-click's menu takes the height of the work area. A menu that drops
+down from something (the menu bar, an icon button, a breadcrumb bar's
+chevron, or a context menu opened with the keyboard below its widget) takes
+the room below it, or above it if there is more, and never covers it. A
+dropdown menu does that too when it fits the work area but neither below
+nor above what it drops from, where a context menu goes as low as it fits.
+A menu is never wider than the work area either.
+
+Length costs nothing to speak of. Only the items in view are drawn, and of
+a long menu only the first 512 items are measured before it opens; the rest
+follow while it is open, 1,024 with each frame, and the menu widens if one
+of them needs it. A menu of 20,000 file names opens in about 5 ms and draws
+its first frame in about 12 ms, where measuring them all first would take
+150 ms, and it has measured them all some twenty frames later. The app
+still makes a `MenuItem` for each item (about 1 KB, and 17 ms for 20,000);
+there is no virtual menu that asks for the items in view.
+
+`scrollOffset()` and `maxScrollOffset()`, on `MenuBar` and `ContextMenu`,
+tell how far a menu (or with a level, a submenu) is scrolled and can be, in
+pixels; each item's `bounds` are where it shows now.
+
+## Typing to find an item
+
+In a menu none of whose items has an access key, such as a menu of file or
+folder names, typing highlights the next item that starts with what was
+typed, as in a [list view](list-view.md): letters typed within a second of
+each other add up (`do` finds Documents, not Desktop), and a letter typed
+again goes on to the next item starting with it. ASCII letters match in
+either case. Space is part of the name while one is being typed, and
+chooses the highlighted item otherwise, as `Enter` always does. The item
+found scrolls into view. In a menu with access keys, a letter chooses the
+item with that key, as before.
+
+Give such items their text with **`setText()`**, which takes it as it is:
+
+```cpp
+auto item = std::make_unique<velo::MenuItem>("");
+item->setText("my_notes");                 // A header would make this "mynotes", with n as access key
+```
 
 ## Exclusive items
 
@@ -165,6 +227,10 @@ The items of a menu or submenu can change at any time:
 - **`removeItem(index)`** takes the item at `index` out, with any items of its
   own, and returns it, so it can go into another menu; out of range it returns
   null. **`clearItems()`** removes them all.
+- **`setItems(items)`** replaces them all with a vector of new ones. It is
+  the way to fill a menu again while it is open, and to replace thousands
+  of items: it takes them in one step, where removing 20,000 one by one
+  would take a third of a second.
 
 A removed item is gone from the menu as if it had never been there: its
 window lets go of it, `getById()` no longer finds it, its shortcut stops
@@ -184,8 +250,17 @@ the menu is open, e.g. from a timer:
 - A top-level menu left without items closes, and doesn't open again until it
   has some.
 - Removing a group's checked item leaves the group with none checked.
+- `setItems()` keeps the menu open, unless it is given no items: the
+  highlight is cleared, the menu scrolls back to its top, and a submenu
+  open beside one of the old items closes. So a menu can open at once
+  with a disabled "Loading..." and get its items when a worker thread has
+  them (see [Filling a menu late](breadcrumb-bar.md#filling-a-menu-late)).
+  `clearItems()` and then `addItem()` would close it in between.
+- An open menu is laid out again for its new items: it grows or shrinks
+  where it is, and moves if it no longer fits there.
 
-Context menus have the same `insertItem()`, `removeItem()` and `clearItems()`.
+Context menus have the same `insertItem()`, `removeItem()`, `setItems()` and
+`clearItems()`.
 
 ## A widget after the menus
 
@@ -306,4 +381,10 @@ blocks (e.g. a native dialog) never shows over a stale dropdown. Items are
 - The menu bar's top-level menus can't be removed or reordered.
 - The row holds one widget after the menus, none before them; put several in
   a panel. There is no keyboard path from the menu bar's keyboard mode to it.
-- A dropdown taller than the screen doesn't scroll.
+- A long menu scrolls with arrows at its ends, without a scroll bar to drag,
+  and its width settles only once all its items are measured.
+- Typing finds an item by ASCII letters, digits and punctuation, not by
+  other characters, as it follows the keys rather than the text they type.
+- Where dropdowns are drawn inside the window (no popup window could be
+  created), the menu bar's aren't cut to the window and don't scroll.
+

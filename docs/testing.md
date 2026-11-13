@@ -25,6 +25,15 @@ ctest --test-dir build --output-on-failure
   - the title bar: caption buttons, drag area, resize-edge hit testing
   - the menu bar: markup, shortcut parsing, dropdown layout, mouse and
     keyboard navigation
+  - long menus: a menu cut to its area scrolling with the wheel, the
+    arrows at its ends (held, and pressed) and the keys, where a dropdown
+    goes when it fits neither below nor above its anchor, items changing
+    under a scrolled menu, `setItems()` on an open menu and submenu,
+    literal texts and bold items, typing to find an item, the callbacks for
+    the pointer outside and unused keys, a menu bar dropdown; in windows a
+    menu of 20,000 items opening and scrolling to its end by wheel and by
+    End, the rest of a long menu measured while it is open, a submenu far
+    down a long menu
   - context menus: markup and its errors, which menu opens for a
     right-click and for Shift+F10 and the Menu key, placement at the area's
     edges, mouse and keys while open, right-clicking elsewhere, shortcuts,
@@ -67,6 +76,17 @@ ctest --test-dir build --output-on-failure
     small image at 24 px and below, `resource:` icons drawn from the
     `.ico`'s image of each size (the test program has one), the title bar
     drawing the icon for the scale
+  - breadcrumb bars: markup and its errors, the crumbs' and chevrons'
+    layout, the overflow button taking crumbs from the left as the bar
+    narrows and its menu listing them, the last crumb cut with its text as
+    a tooltip; in windows clicks, a chevron's menu filled when it opens and
+    again while open, hovering and Left/Right moving between menus, a
+    second press closing one, `setCrumbs()` with a menu open, editing begun
+    by a click on the empty room and by `beginEdit()`, Enter submitting and
+    staying, `endEdit()`, Esc, a click elsewhere, Tab and the app's
+    `setFocus()` cancelling, deactivating the window keeping the edit, the
+    text box's own keys and menu, the bar's keys, `contextCrumb()`, every
+    theme and 150%
   - sliders: markup and its errors, size, range and snapping, track presses
     and thumb drags (also outside the window), keys, vertical sliders,
     disabling mid-drag
@@ -137,6 +157,28 @@ ctest --test-dir build --output-on-failure
 The tests share a tiny harness, `tests/support/check.h`, and
 `tests/support/sdl_events.h` provides an offscreen app fixture and synthetic
 SDL input for the window tests.
+
+### Menus in tests
+
+SDL's dummy and offscreen drivers can't create popup windows, so there a
+menu is drawn inside its window and cut to it: a menu taller than the
+window scrolls, as one taller than the screen does on a desktop.
+
+- Click an item at its `bounds`, which are where it shows now, scrolled or
+  not; read the menu from `Window::openContextMenu()` (or the menu bar),
+  and its scrolling from `scrollOffset()` and `maxScrollOffset()`.
+- The wheel scrolls the menu under the pointer the event names
+  (`wheelAt(window, notches, x, y)` in `sdl_events.h`), or the innermost
+  open menu if that is over none, as with plain `wheel(window, notches)`.
+- The arrows at a cut menu's ends follow the clock: move the pointer onto
+  one (within `MenuLevels::kScrollArrowHeight` of the end), then
+  `SDL_Delay()` and `processEvents()`. A bare `ContextMenu` or `MenuBar`
+  takes the time as an argument instead: `tick(nextTick())`.
+- Typing to find an item goes by the key events' timestamps; events
+  pushed without one get the time they are pushed.
+- A [breadcrumb bar](breadcrumb-bar.md#where-things-are) tells where its
+  crumbs, chevrons and overflow button are, and which crumb's menu is
+  open; resize the window to drive its overflow.
 
 ### Dragging tabs between windows in tests
 

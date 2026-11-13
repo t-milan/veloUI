@@ -7,6 +7,8 @@ add_executable(velo_tests
     main.cpp
     test_application.cpp
     test_border.cpp
+    test_breadcrumb.cpp
+
     test_combobox.cpp
     test_contextmenu.cpp
     test_custom_elements.cpp
@@ -22,6 +24,8 @@ add_executable(velo_tests
     test_listview.cpp
     test_markup.cpp
     test_menu.cpp
+    test_menuscroll.cpp
+
     test_moving.cpp
     test_overlap.cpp
     test_remove.cpp

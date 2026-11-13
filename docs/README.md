@@ -10,7 +10,8 @@ Start with the [README](../README.md) for building VeloUI and a first program.
   `Border`, `GridSplitter`, margins, wrapping text and custom containers
 - [Scrolling](scrolling.md): `ScrollViewer`, scroll bars, the wheel and keys,
   smooth scrolling, following the scroll position and zooming
-- [Menus](menus.md): the menu bar, access keys and shortcuts
+- [Menus](menus.md): the menu bar, access keys and shortcuts, submenus,
+  long menus that scroll, bold items and typing to find an item
 - [Context menus](context-menus.md): right-click menus, which one opens
   where, and the text box's standard menu
 - [Windows and dialogs](windows-and-dialogs.md): several windows, modal
@@ -38,6 +39,8 @@ Start with the [README](../README.md) for building VeloUI and a first program.
   the drop highlight and label, right-button drags
 - [Icon buttons, images and sliders](toolbars.md): toolbar buttons with PNG,
   BMP or SVG icons, button groups and `Slider`
+- [Breadcrumb bars](breadcrumb-bar.md): `BreadcrumbBar`, an address bar of
+  crumbs with dropdown menus that turns into a text box to type a path
 - [Themes](themes.md): the built-in themes and making your own
 - [High DPI](high-dpi.md): scaling, logical pixels and `VELO_SCALE`
 - [Window chrome](window-chrome.md): the custom title bar
@@ -52,6 +55,7 @@ Most guides end with what isn't supported yet in their area.
 velo/include/velo/
   Application.h          SDL lifetime, fonts and the event loop; creates windows; post() to the UI thread
   Border.h               Border: a background, border and rounded corners behind its content, with padding
+  BreadcrumbBar.h        BreadcrumbBar and Crumb: a path as buttons with dropdown menus, edited as text
   ComboBox.h             drop-down list
   Document.h             UIDocument and UIFactory (markup -> widget tree)
   Grid.h                 Grid panel and GridLength track sizes
@@ -63,7 +67,8 @@ velo/include/velo/
                          the app for the rows in view; RowSelection and RowRange
   DragDrop.h             drag and drop: DropEffect, DragData, DragOver, DropFeedback, DropResult
   Markup.h               XAML-lite parser
-  Menu.h                 MenuBar, MenuItem, ContextMenu and keyboard Shortcut parsing
+  Menu.h                 MenuBar, MenuItem, ContextMenu and keyboard Shortcut parsing; menus that
+                         scroll, and MenuLevels, which they share while open
   MessageBox.h           showMessageBox(): modal message box with buttons
   ScrollViewer.h         scrolling container with scroll bars; scrollIntoView() for the viewers around a widget
   SingleInstance.h       claim(): later launches hand their command line to the running instance
@@ -78,7 +83,7 @@ velo/include/velo/
                          tooltips and context menus (setToolTip(), setContextMenu()),
                          addChild() and removeChild(), setEnabled() and setVisible(),
                          notify() for callbacks during layout, notifyLater() for
-                         those raised while the window moves the focus,
+                         those raised while the window moves the focus, focusLeft(),
                          TextStyle and the contexts' fontFor() (also italic), ellipsize(),
                          focus/text input/tick/popup hooks, drawing helpers (incl. rounded
                          rectangles, glyphs and ClipScope),

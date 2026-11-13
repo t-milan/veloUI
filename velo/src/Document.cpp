@@ -1,6 +1,7 @@
 #include "velo/Document.h"
 
 #include "velo/Border.h"
+#include "velo/BreadcrumbBar.h"
 #include "velo/ComboBox.h"
 #include "velo/Grid.h"
 #include "velo/GridSplitter.h"
@@ -357,7 +358,7 @@ constexpr std::string_view kBuiltInElements[] = {
     "Window", "Menu", "MenuItem", "Separator", "ContextMenu", "DropdownMenu", "StackPanel", "Grid", "GridSplitter",
     "Border", "ScrollViewer", "Label", "Button", "IconButton", "Slider", "TextBox", "CheckBox", "RadioButton",
     "ComboBox", "Item", "TabControl", "TabItem", "TabStrip", "TreeView", "TreeViewItem", "ListView",
-    "ListViewColumn",
+    "ListViewColumn", "BreadcrumbBar", "Crumb",
 };
 
 void checkNoChildren(const MarkupNode& node) {
@@ -830,6 +831,35 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
         registerId(*list, node, doc);
         addContextMenu(*list, node, doc);
         return list;
+    } else if (node.tag == "BreadcrumbBar") {
+        // Its children are its crumbs, not widgets; code usually sets them
+        checkAttributes(node, {"edittext", "monochromeicons"});
+        auto bar = std::make_unique<BreadcrumbBar>();
+        std::vector<Crumb> crumbs;
+        for (const auto& child : node.children) {
+            if (isContextMenu(child)) continue;
+            if (child.tag != "Crumb") {
+                fail(child, "<BreadcrumbBar> can contain only <Crumb>s and a <ContextMenu>, found " + element(child));
+            }
+            checkAttributes(child, {"text", "icon", "hasmenu"}, false);
+            checkNoChildren(child);
+            const Attributes crumbAttrs(child);
+            Crumb crumb;
+            crumb.text             = crumbAttrs.text("text");
+            const std::string icon = crumbAttrs.text("icon");
+            if (!icon.empty()) crumb.icon = iconAt(child, icon);
+            crumb.hasMenu = crumbAttrs.flag("hasmenu", true);
+            crumbs.push_back(std::move(crumb));
+        }
+        bar->setCrumbs(std::move(crumbs));
+        bar->setEditText(attrs.text("edittext"));
+        bar->setMonochromeIcons(attrs.flag("monochromeicons", false));
+        applyCommonAttributes(*bar, node);
+        registerId(*bar, node, doc);
+        addContextMenu(*bar, node, doc);
+        return bar;
+    } else if (node.tag == "Crumb") {
+        fail(node, "<Crumb> must be inside a <BreadcrumbBar>");
     } else if (node.tag == "ListViewColumn") {
         fail(node, "<ListViewColumn> must be inside a <ListView>");
     } else if (node.tag == "TabItem") {
@@ -980,10 +1010,12 @@ std::unique_ptr<ContextMenu> UIFactory::buildContextMenu(const MarkupNode& node,
 }
 
 std::unique_ptr<MenuItem> UIFactory::buildMenuItem(const MarkupNode& node, UIDocument& doc, bool topLevel) {
-    checkAttributes(node, {"id", "header", "shortcut", "enabled", "checkable", "checked", "group"}, false);
+    checkAttributes(node, {"id", "header", "shortcut", "enabled", "checkable", "checked", "group", "bold"}, false);
     const Attributes attrs(node);
     auto item       = std::make_unique<MenuItem>(attrs.text("header"));
     item->setEnabled(attrs.flag("enabled", true));
+    item->setBold(attrs.flag("bold", false));
+
     item->group = attrs.text("group");
     if (topLevel && !item->group.empty()) {
         fail(node, "a top-level <MenuItem> can't be in a group, only the items inside a menu");

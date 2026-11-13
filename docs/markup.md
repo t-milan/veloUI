@@ -30,6 +30,8 @@ one `Menu` (see [Menus](menus.md)), before or after the content.
 | `ComboBox`   | `placeholder`, `selectedindex` (-1: none); contains `Item`s. As wide as its widest item; at least 32 px tall. |
 | `Item`       | `text`: an entry of a `ComboBox`                             |
 | `IconButton` | `icon` (a PNG, BMP or SVG file; none), `iconsize` (16), `monochrome` (`false`), `checkable` (`false`), `checked` (`false`), `group` (none); can contain a `DropdownMenu`. The icon plus 4 px on every side; left-aligned and vertically centered by default. See [Icon buttons](toolbars.md#icon-buttons). |
+| `BreadcrumbBar` | `edittext` (what its text box starts with), `monochromeicons` (`false`); can contain `Crumb`s, though code usually sets them. 160 px wide unless stretched or given a `width`; at least 32 px tall, as a `TextBox`. See [Breadcrumb bars](breadcrumb-bar.md). |
+| `Crumb`      | `text`, `icon` (none), `hasmenu` (`true`), and none of the common attributes: a crumb of a `BreadcrumbBar` |
 | `Slider`     | `orientation` (`horizontal` or `vertical`), `minimum` (0), `maximum` (100), `value` (the minimum), `step` (1; 0: any value), `pagestep` (10), `tickfrequency` (0: none), `ticks` (values such as `25,50`). Wants 120 px along and 32 px across. See [Sliders](toolbars.md#sliders). |
 | `TabControl` | `placement` (`top`, `bottom`, `left` or `right`), `tabstyle` (`folder` or `selector`), `compact` (`false`), `strip` (`always`, `multiple` or `never`), `selectedindex` (0), `allowreorder` (`false`), `allowrename` (`false`), `allowtearoff` (`false`), `draggroup` (empty: tabs stay in this control; see [Between windows](tabs.md#between-windows)), `closebuttons` (`false`), `maxtabwidth` (`0`: no limit; longer headers are cut with an ellipsis, see [Long headers](tabs.md#long-headers)); contains `TabItem`s |
 | `TabItem`    | `header`, `closable` (`true`); contains the page's content. Can't take `visible`. |
@@ -39,13 +41,13 @@ one `Menu` (see [Menus](menus.md)), before or after the content.
 | `ListViewColumn` | `header`, `width` (120), `minwidth` (32), `align` (`left`, `center` or `right`), `resizable` (`true`), `visible` (`true`), and none of the common attributes: a column of a `ListView` |
 | `TreeViewItem` | `text`, `icon` (none), `expanded` (`false`), `selected` (`false`), `hasunrealizedchildren` (`false`), `bold` (`false`), `italic` (`false`), `color` (the theme's: `#RRGGBB` fixes one), and only `id`, `enabled` and `tooltip` of the common attributes; contains `TreeViewItem`s |
 | `Menu`       | Menu bar: `id`, `bottomline` (`false`: `true` draws a line along the bottom of the row; see [Menus](menus.md#a-line-under-the-row)), `menusvisible` (`true`: `false` hides the top-level menus but keeps the row for the widget after them; see [Menus](menus.md#hiding-just-the-menus)), `visible` (`true`: `false` hides it, keeping no row but its shortcuts; see [Menus](menus.md#hiding-the-menu-bar)); contains top-level `MenuItem`s, and at most one widget element for the rest of the row (see [Menus](menus.md#a-widget-after-the-menus)) |
-| `MenuItem`   | `header`, `shortcut`, `enabled` (`true`), `checkable` (`false`), `checked` (`false`), `group` (none: items of one menu with the same group are exclusive; see [Menus](menus.md#exclusive-items)); inside a menu, can contain `MenuItem`s and `Separator`s of its own, a submenu (see [Menus](menus.md#submenus)), and then has no `shortcut`, `checkable`, `checked` or `group` |
+| `MenuItem`   | `header`, `shortcut`, `enabled` (`true`), `checkable` (`false`), `checked` (`false`), `group` (none: items of one menu with the same group are exclusive; see [Menus](menus.md#exclusive-items)), `bold` (`false`); inside a menu, can contain `MenuItem`s and `Separator`s of its own, a submenu (see [Menus](menus.md#submenus)), and then has no `shortcut`, `checkable`, `checked` or `group` |
 | `Separator`  | Line between items of a dropdown or context menu              |
 | `ContextMenu` | `id`; contains `MenuItem`s and `Separator`s. Goes inside any widget element, at most one each (see [Context menus](context-menus.md)) |
 | `DropdownMenu` | `id`; contains `MenuItem`s and `Separator`s. Goes inside an `IconButton`, at most one, which then opens it instead of clicking (see [Dropdown menus](toolbars.md#dropdown-menus)) |
 
 Every widget element (all but `Window`, `Menu`, `MenuItem`, `Separator`,
-`Item`, `ContextMenu`, `DropdownMenu`, `TreeViewItem` and `ListViewColumn`) also accepts:
+`Item`, `Crumb`, `ContextMenu`, `DropdownMenu`, `TreeViewItem` and `ListViewColumn`) also accepts:
 
 | Attribute            | Meaning                                                |
 | -------------------- | ------------------------------------------------------ |
@@ -156,7 +158,8 @@ Mistakes in markup are errors: `UIFactory::loadFromMarkup()`, and so
 markup (an unclosed or mismatched tag, an unquoted value), an unknown element
 or attribute, an attribute value that doesn't parse or is out of range, an
 element in the wrong place (a `TabItem` outside a `TabControl`, a
-`TreeViewItem` outside a `TreeView`, a `ListViewColumn` outside a `ListView`, children of a
+`TreeViewItem` outside a `TreeView`, a `ListViewColumn` outside a `ListView`, a `Crumb`
+outside a `BreadcrumbBar`, children of a
 `Button` other than a `ContextMenu`, two `ContextMenu`s in one element, a
 `DropdownMenu` outside an `IconButton`, two
 widget elements in a `Menu`) or an `id` used twice, an icon that doesn't load,

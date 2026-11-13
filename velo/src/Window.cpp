@@ -585,7 +585,7 @@ void Window::dispatch(const SDL_Event& input) {
     SDL_Event event = input;
     if (popupShown_ && !popupHoldsToolTip_ &&
         (event.type == SDL_EVENT_MOUSE_MOTION || event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
-         event.type == SDL_EVENT_MOUSE_BUTTON_UP)) {
+         event.type == SDL_EVENT_MOUSE_BUTTON_UP || event.type == SDL_EVENT_MOUSE_WHEEL)) {
         // SDL can't tell reliably which of the window and the popup the pointer is
         // over: moving from one to the other also makes the first report that it
         // left, and SDL then takes the pointer to be over neither. The menu works in
@@ -600,6 +600,10 @@ void Window::dispatch(const SDL_Event& input) {
             event.motion.x        = x;
             event.motion.y        = y;
             event.motion.windowID = SDL_GetWindowID(window_);
+        } else if (event.type == SDL_EVENT_MOUSE_WHEEL) { // Scrolls the menu under the pointer
+            event.wheel.mouse_x  = x;
+            event.wheel.mouse_y  = y;
+            event.wheel.windowID = SDL_GetWindowID(window_);
         } else {
             event.button.x        = x;
             event.button.y        = y;
@@ -619,6 +623,11 @@ void Window::dispatch(const SDL_Event& input) {
             event.button.x += static_cast<float>(rect.x);
             event.button.y += static_cast<float>(rect.y);
             event.button.windowID = windowID;
+        } else if (event.type == SDL_EVENT_MOUSE_WHEEL) {
+            const SDL_Rect& rect = *popupRectOf(event.wheel.windowID);
+            event.wheel.mouse_x += static_cast<float>(rect.x);
+            event.wheel.mouse_y += static_cast<float>(rect.y);
+            event.wheel.windowID = windowID;
         }
     }
 
@@ -853,7 +862,8 @@ bool Window::setFocus(Widget* widget) {
 bool Window::focusOn(Widget* widget) {
     if (widget && (!widget->acceptsFocus() || !widget->isEnabled() || !widget->isVisible())) return false;
     if (widget == focus_) return true;
-    if (focus_) focus_->setFocused(false);
+    Widget* old = focus_;
+    if (old) old->setFocused(false);
     focus_ = widget;
     if (focus_) {
         focus_->setPopupArea(popupArea_);
@@ -861,6 +871,7 @@ bool Window::focusOn(Widget* widget) {
     }
     updateTextInput();
     dirty_ = true;
+    if (old) old->focusLeft(); // Last: it may hide itself, as a breadcrumb bar's edit box does
     return true;
 }
 
@@ -1268,7 +1279,7 @@ bool Window::openContextMenuFor(Widget& target, const SDL_Rect& anchor, bool byK
     ensurePopup(); // Before placing the menu: without a popup window, it stays inside this one
     hideToolTip(false);
     ContextMenu* menu = dropdown ? owner->dropdownMenu() : contextMenuOf(*owner);
-    if (!menu->open(target, anchor, popupArea_, layoutCtx_, byKeyboard)) return false;
+    if (!menu->open(target, anchor, popupArea_, layoutCtx_, byKeyboard, dropdown)) return false;
     contextOwner_  = owner;
     ownerDropdown_ = dropdown;
     addCommandOwner(*owner);
@@ -1753,7 +1764,9 @@ void Window::paint() {
     checkContextMenu(); // Or the widget with the open context menu
     checkToolTip();     // Or hidden the widget with the tooltip
     checkFocus();       // Or switched tabs, disabled or hid the focused widget
+    if (!later_.empty()) runLater(); // What the focus leaving a widget raised, before the repaint
     if (layoutDirty_) layoutWindow(laidOutSize_.x, laidOutSize_.y); // Moving the focus ended a tab rename
+
     updateTextInput();  // The text box may have moved (e.g. scrolled), or the focus started or stopped wanting text
     renderFrame();
     dirty_ = false;

@@ -164,6 +164,11 @@ Items behave as in a menu bar's dropdown:
   activates the item with that access key (or cycles through several with the
   same key), and Esc or Alt closes the menu. Opened from the keyboard, the
   menu highlights its first item and underlines access keys.
+- **Long menus** are cut to the screen's work area and scroll, with the
+  wheel, the arrows at their ends and the keys (PgUp and PgDn too), and in
+  a menu without access keys, typing finds an item: see
+  [Long menus](menus.md#long-menus) and
+  [Typing to find an item](menus.md#typing-to-find-an-item).
 - The menu takes every key while it is open: nothing else in the window,
   menu bar shortcuts included, sees them.
 - It closes when the window loses focus or opens a dialog, and when its
@@ -176,6 +181,8 @@ A menu that is still empty afterwards doesn't open. Items can also be inserted
 and removed with `insertItem()`, `removeItem()` and `clearItems()`, also while
 the menu is open, as for a menu bar's menus (see
 [Changing items](menus.md#changing-items)); a menu left without items closes.
+`setItems()` replaces them all and keeps the menu open, e.g. to fill it once
+a worker thread has what it shows.
 Commands run once the closed menu has been repainted, as menu bar commands do,
 and a command disabled before its turn doesn't run. `Window::openContextMenu()`
 returns the open menu, if any; `ContextMenu::isOpen()`, `highlightedItem()`
@@ -216,6 +223,16 @@ control's selected tab, a tree view's selected row, a list view's focused row), 
 `takesFocusOnRightClick()` makes a right-click focus the widget, as a text box
 does. A widget can offer a menu without one being set by overriding
 `standardContextMenu()`.
+
+A widget that drops menus down from several places, as a
+[breadcrumb bar](breadcrumb-bar.md) does from its chevrons, can move between
+them as a menu bar moves between its menus. While the menu is open,
+`ContextMenu::onPointerOutside(x, y)` runs when the pointer moves away from
+the menu and its submenus, and `onUnusedKey(key)` for a key press the menu
+has no use for: Left in the menu itself, Right on an item without a submenu,
+and keys such as Tab (not Esc and Alt, which close it). Either may open the
+menu again elsewhere with `Window::showDropdownMenu()`, and returns true if
+it did something.
 
 ## Limitations
 

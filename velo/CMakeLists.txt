@@ -1,7 +1,9 @@
 add_library(velo STATIC
     src/Application.cpp
     src/Border.cpp
+    src/BreadcrumbBar.cpp
     src/ComboBox.cpp
+
     src/Document.cpp
     src/DragSession.cpp
     src/Grid.cpp

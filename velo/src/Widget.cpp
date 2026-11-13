@@ -185,6 +185,7 @@ void drawGlyph(SDL_Renderer* renderer, Glyph glyph, const SDL_Rect& rect, SDL_Co
     static constexpr SDL_FPoint kCross[]       = {{0.05f, 0.05f}, {0.95f, 0.95f}, {0.95f, 0.05f}, {0.05f, 0.95f}};
     static constexpr SDL_FPoint kChevronRight[] = {{0.32f, 0.12f}, {0.7f, 0.5f}, {0.7f, 0.5f}, {0.32f, 0.88f}};
     static constexpr SDL_FPoint kChevronUp[]    = {{0.12f, 0.68f}, {0.5f, 0.3f}, {0.5f, 0.3f}, {0.88f, 0.68f}};
+    static constexpr SDL_FPoint kChevronLeft[]  = {{0.68f, 0.12f}, {0.3f, 0.5f}, {0.3f, 0.5f}, {0.68f, 0.88f}};
     const SDL_FPoint* points = kCheckMark;
     int count                = SDL_arraysize(kCheckMark);
     float stroke             = 0.14f;
@@ -204,7 +205,12 @@ void drawGlyph(SDL_Renderer* renderer, Glyph glyph, const SDL_Rect& rect, SDL_Co
         points = kChevronUp;
         count  = SDL_arraysize(kChevronUp);
         stroke = 0.11f;
+    } else if (glyph == Glyph::ChevronLeft) {
+        points = kChevronLeft;
+        count  = SDL_arraysize(kChevronLeft);
+        stroke = 0.11f;
     }
+
     const float halfStroke = std::max(std::min(rect.w, rect.h) * stroke, 1.0f) / 2;
 
     char name[48];

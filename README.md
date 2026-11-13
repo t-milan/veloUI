@@ -69,6 +69,10 @@ without a window.
   grouped like radio buttons or dropping down a menu, and a Windows 11
   style `Slider`; see
   [Icon buttons, images and sliders](docs/toolbars.md).
+- **Address bars.** A `BreadcrumbBar` shows a path as crumbs, as Windows
+  Explorer does: click one to go there, its chevron for a menu the app
+  fills (20,000 subfolders scroll), or beside them to type a path; see
+  [Breadcrumb bars](docs/breadcrumb-bar.md).
 - **Margins and scrolling.** Any widget can have a `margin`, and a
   `ScrollViewer` scrolls its content with Windows 11 style scroll bars, the
   wheel and the keyboard (optionally gliding smoothly), follows the
@@ -270,8 +274,9 @@ The [docs](docs/README.md) cover each part of the library in depth:
 - Widgets: [Disabled widgets](docs/disabled-widgets.md),
   [Tooltips](docs/tooltips.md), [Text styles](docs/text-styles.md), [Text boxes](docs/text-boxes.md),
   [Check boxes, radio buttons and combo boxes](docs/choices.md),
-  [Tabs](docs/tabs.md), [Tree views](docs/tree-view.md), [List views](docs/list-view.md) and
-  [Icon buttons, images and sliders](docs/toolbars.md)
+  [Tabs](docs/tabs.md), [Tree views](docs/tree-view.md), [List views](docs/list-view.md),
+  [Icon buttons, images and sliders](docs/toolbars.md) and
+  [Breadcrumb bars](docs/breadcrumb-bar.md)
 - [Themes](docs/themes.md), [High DPI](docs/high-dpi.md) and
   [Window chrome](docs/window-chrome.md)
 - [Benchmarks](docs/benchmarks.md) and [Testing](docs/testing.md)
@@ -280,7 +285,7 @@ The [docs](docs/README.md) cover each part of the library in depth:
 
 - Widgets: `StackPanel`, `Grid`, `ScrollViewer`, `Label`, `Button`, `TextBox`,
   `CheckBox`, `RadioButton`, `ComboBox`, `TabControl`, `TabStrip`, `TreeView`, `ListView`,
-  `IconButton` and `Slider`. Only labels wrap their text.
+  `IconButton`, `Slider` and `BreadcrumbBar`. Only labels wrap their text.
 - One font family, with text sizes and weights limited to five label styles.
 - Only Windows has been tested: the build, custom chrome (on Windows 11) and
   high DPI.

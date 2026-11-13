@@ -33,6 +33,24 @@ struct Shortcut {
 // any part is unknown.
 Shortcut parseShortcut(std::string_view text);
 
+namespace detail {
+
+// A dropdown's place, and what is known of its items' sizes: part of MenuItem
+// and ContextMenu (Menu.cpp)
+struct MenuBox {
+    SDL_Rect rect  = {0, 0, 0, 0}; // Where it shows, in window coordinates: less tall than its items when cut to fit
+    SDL_Point size = {0, 0};       // What its items take, border and padding included
+    int scroll     = 0;            // Pixels of its items scrolled out at the top
+    size_t measured = 0;           // Its first items, measured so far; the rest follow while it is open
+    size_t wanted   = 0;           // How many to have measured by the next layout
+    size_t shownFirst = 0, shownLast = 0; // The items last drawn, which hold textures
+    bool sweep        = true;             // Others may hold textures too
+
+    int maxScroll() const { return size.y > rect.h ? size.y - rect.h : 0; }
+};
+
+} // namespace detail
+
 // --- MenuItem: a top-level menu (File, Help) or a command inside one ---
 // The header marks its access key with an underscore, as in "_File" or "E_xit";
 // "__" is a literal underscore.
@@ -51,7 +69,10 @@ Shortcut parseShortcut(std::string_view text);
 // group with none checked.
 //
 // The items can change at any time, also while their menu is open: see
-// insertItem() and removeItem().
+// insertItem(), removeItem() and setItems().
+//
+// A menu taller than the screen scrolls, and a menu of any number of items
+// opens at once: see MenuLevels.
 class MenuItem : public Widget {
 public:
     std::function<void()> onClick;
@@ -71,6 +92,16 @@ public:
     void setHeader(std::string_view header);
     const std::string& getText() const { return text_; } // Header without the access key marker
     char accessKey() const { return accessKey_; }        // Lowercase ASCII; 0 if none
+
+    // The text as it is, underscores and all, with no access key: for names
+    // that aren't the program's own, such as files and folders. In a menu
+    // whose items have no access keys, typing finds an item (see MenuLevels).
+    void setText(std::string_view text);
+
+    // Drawn in a heavier font (TextStyle::CaptionStrong), e.g. the default
+    // command, or the item that is the current one
+    bool isBold() const { return bold_; }
+    void setBold(bool bold) { setField(bold_, bold); }
 
     // Shown right-aligned in the dropdown and, if parseShortcut understands it,
     // activates the item from the keyboard
@@ -95,10 +126,18 @@ public:
     // (hasSubmenu() turns false); a top-level menu or context menu left
     // without items closes. Removing a group's checked item leaves the group
     // with none checked.
+    //
+    // setItems() replaces them all at once, the old ones leaving as with
+    // removeItem(): the way to fill a menu again while it is open, e.g. with
+    // what a worker thread found, as the menu stays open unless items is
+    // empty; its highlight is cleared and it scrolls back to its top.
+    // clearItems() is setItems() with none. Both take 20,000 items in their
+    // stride, where removing them one by one would not.
     MenuItem* addItem(std::unique_ptr<MenuItem> item);
     MenuItem* insertItem(size_t index, std::unique_ptr<MenuItem> item);
     std::unique_ptr<MenuItem> removeItem(size_t index);
-    void clearItems(); // Removes every item, as removeItem() does
+    void setItems(std::vector<std::unique_ptr<MenuItem>> items);
+    void clearItems();
     const std::vector<std::unique_ptr<MenuItem>>& items() const { return items_; }
     bool hasSubmenu() const { return !items_.empty(); } // Inside a menu: opens its items as a submenu
 
@@ -116,11 +155,13 @@ private:
     void uncheckGroup(); // The others of its group in its menu
     // owner's items changed (owner is an item or a context menu): tells the
     // menu bar or context menu owner belongs to, as MenuLevels::itemsChanged()
-    // describes
+    // describes. With index -1 they were all replaced, and removed holds the
+    // old ones.
     static void itemsChanged(Widget& owner, const std::vector<std::unique_ptr<MenuItem>>& items, int index,
-                             bool inserted, const MenuItem* removed);
+                             bool inserted, const Widget* removed);
 
     bool checked_ = false;
+    bool bold_    = false;
     std::string text_;
     char accessKey_   = 0;
     int accessIndex_  = -1; // Byte offset of the access key in text_
@@ -134,7 +175,7 @@ private:
     SDL_Point shortcutSize_ = {0, 0};
     int accessX_            = 0; // Access key underline, relative to the text
     int accessW_            = 0;
-    SDL_Rect dropdown_      = {0, 0, 0, 0}; // Rect of its dropdown: a top-level menu's, or a submenu's
+    detail::MenuBox box_;                   // Its dropdown: a top-level menu's, or a submenu's
     TextMeasureCache measuredText_, measuredShortcut_, measuredPrefix_, measuredKey_;
     CachedText textCache_, shortcutCache_;
 };
@@ -153,19 +194,46 @@ private:
 // item of a lower level highlights it at once but waits as long before closing
 // the submenu, so the pointer can cross other items on its way into it.
 // Coming back to the open submenu, or to its item, in time keeps it.
+//
+// Scrolling: a level whose items need more height than its box has (the
+// owner cuts the box to the screen) scrolls. An arrow shows at each end that
+// has more, kScrollArrowHeight tall: the pointer held over one scrolls that
+// way, faster the longer it stays, and a press on it scrolls a page. The
+// wheel scrolls the level under the pointer (the top one, away from them)
+// kWheelItems items a notch, and moving the highlight with the keys brings it
+// into view. Scrolling a level closes the submenus beyond it. Only the items
+// in view are drawn and hold textures.
+//
+// Measuring: a level's first kMeasureFirst items are measured when it opens
+// and the rest while it is open, kMeasureBatch with each tick, so a menu of
+// any number of items opens at once; it widens if a later item needs it.
+//
+// Typing: in a level none of whose items has an access key, such as a menu of
+// file names, typing highlights the next item whose text starts with what was
+// typed in the last kTypeAheadTime (ASCII letters in either case), from the
+// item after the highlighted one; a letter typed again goes on to the next
+// item starting with it. Space is part of the text while one is being typed.
 class MenuLevels {
 public:
     using Items = std::vector<std::unique_ptr<MenuItem>>;
 
     static constexpr Uint64 kHoverDelay = 400; // Milliseconds, Windows' default menu show delay
+    static constexpr int kScrollArrowHeight = 16;   // Logical pixels
+    static constexpr int kWheelItems        = 3;
+    static constexpr Uint64 kScrollInterval = 50;   // Milliseconds between steps under a held arrow
+    static constexpr Uint64 kScrollSpeedUp  = 800;  // The step doubles each time the arrow was held this long
+    static constexpr size_t kMeasureFirst   = 512;
+    static constexpr size_t kMeasureBatch   = 1024;
+    static constexpr Uint64 kTypeAheadTime  = 1000; // Milliseconds
 
     bool isOpen() const { return !levels_.empty(); }
-    // Opens items at box as the only level; highlightFirst highlights the
-    // first selectable item, as when opened from the keyboard
-    void open(const Items& items, const SDL_Rect& box, bool highlightFirst);
+    // Opens items at box as the only level, scrolled to its top;
+    // highlightFirst highlights the first selectable item, as when opened
+    // from the keyboard
+    void open(const Items& items, detail::MenuBox& box, bool highlightFirst);
     void close() {
         levels_.clear();
-        due_ = 0;
+        due_ = scrollDue_ = 0;
     }
 
     // Where submenus go: inside area, sized for scale; constrainY keeps them
@@ -175,30 +243,47 @@ public:
     void placeSubmenus();
 
     int count() const { return static_cast<int>(levels_.size()); } // Open levels: 0 while closed
-    const SDL_Rect& box(int level) const { return *levels_[level].box; }
+    const SDL_Rect& box(int level) const { return levels_[level].box->rect; }
     int highlighted(int level = 0) const; // The level's highlighted item; -1 if none or not open
     bool contains(int x, int y) const;    // Over an open level
+    int scrollOffset(int level = 0) const;    // Pixels of the level's items scrolled out at its top; 0 if not open
+    int maxScrollOffset(int level = 0) const; // As far as it scrolls: 0 unless its box was cut
 
     // Highlights the selectable item under the pointer, in the deepest level
     // there, none away from the levels, and starts the delay to open or close
     // a submenu; true if a highlight changed
     bool hover(int x, int y);
-    // A press on an item with a submenu opens it at once; true if it did
+    // A press on an item with a submenu opens it at once, and one on a scroll
+    // arrow scrolls a page; true if it did
     bool press(int x, int y);
+    // The wheel turned notches away from the user (towards: negative) with
+    // the pointer at x, y; true if a level scrolled
+    bool wheel(int x, int y, int notches);
     // The command a release there chooses: a selectable item without a
     // submenu; null if none (an item with a submenu stays open)
     MenuItem* commandAt(int x, int y) const;
 
-    // A hover's delay: when tick() should run (SDL_GetTicks() milliseconds),
-    // 0 for never; tick() opens or closes the submenu if now is past it, true if it did
-    Uint64 nextTick() const { return due_; }
+    // A hover's delay, an arrow held or items left to measure: when tick()
+    // should run (SDL_GetTicks() milliseconds), 0 for never; tick() opens or
+    // closes the submenu, or scrolls, if now is past it, true if it did
+    Uint64 nextTick() const;
     bool tick(Uint64 now);
 
+    // Items of an open level are still to be measured: asks for the next
+    // batch, which the owner's next layout measures; true if so (the owner
+    // then invalidates its layout). measureSubmenus() is for that layout:
+    // it measures the open submenus, whose items the owner's own pass may
+    // not have reached.
+    bool measureMore();
+    void measureSubmenus(const LayoutContext& ctx, float scale);
+
     // Keys act on the top level: Up/Down/Home/End move the highlight
-    // (skipping separators and disabled items), Enter/Space choose the
+    // (skipping separators and disabled items) and PgUp/PgDn move it by what
+    // the box shows, Enter/Space choose the
     // highlighted item (not on a repeat, so Enter held on whatever opened the
     // menu doesn't choose for it), a letter chooses the item with that access
-    // key or, if several have it, moves the highlight to the next of them.
+    // key or, if several have it, moves the highlight to the next of them; in
+    // a level without access keys, typing finds an item (see above).
     // Choosing an item with a submenu opens it with its first item
     // highlighted, as Right does; Left and Esc close a submenu. Returns false
     // for any other key, a letter with Ctrl or on a repeat, Right on an item
@@ -215,6 +300,9 @@ public:
     // its item, a removed item's open submenu closes, and so does a submenu
     // left without items. The owner closes level 0 if that is left empty.
     void itemsChanged(const Items& items, int index, bool inserted);
+    // All of items were replaced: an open level of them loses its highlight
+    // and scrolls to its top, and its submenu closes
+    void itemsReplaced(const Items& items);
 
     // Draws one level, or with level -1 every level, with origin, in window
     // coordinates, at the target's top-left; cues underlines access keys,
@@ -224,13 +312,21 @@ public:
 private:
     struct Level {
         const Items* items;
-        const SDL_Rect* box;
+        detail::MenuBox* box;
         int highlighted;
         int parent; // Its item in the level below; -1 for level 0
     };
 
     int levelAt(int x, int y) const; // The deepest open level there; -1 if none
     int selectableAt(int level, int x, int y) const;
+    int arrowAt(int level, int x, int y) const;   // -1 on its up arrow, 1 on its down arrow, else 0
+    bool scrollTo(int level, int offset);         // Clamped; closes the submenus beyond it; true if it moved
+    void reveal(int level, int item);             // Scrolls the item into view, clear of the arrows
+    void scrollIntoView(int level, int item);     // reveal() for a level that scrolls
+    void holdArrow(int level, int arrow);         // The pointer is over that arrow (0: over none)
+    int pageItem(int level, int direction) const; // The item PgUp (-1) or PgDn (1) highlights
+    bool typeAhead(int level, char c, Uint64 now);
+    bool typing(Uint64 now) const { return !typed_.empty() && now - typedAt_ <= kTypeAheadTime * 1000000; }
     bool opensSubmenu(int level, int item) const;
     // Level becomes the top one with item highlighted, opening its submenu if
     // it has one; an item's submenu that is open already stays
@@ -250,6 +346,15 @@ private:
     Uint64 due_       = 0; // A hover's pending switchTo(dueLevel_, dueItem_), at this time
     int dueLevel_     = 0;
     int dueItem_      = -1;
+    SDL_Point pointer_  = {0, 0}; // Where hover() last saw it over or beside a level that scrolls, or submenus
+    bool hasPointer_    = false;  // Since the menu opened
+
+    int scrollLevel_    = -1;     // The level whose arrow the pointer is held over
+    int scrollArrow_    = 0;      // Which: -1 up, 1 down
+    Uint64 scrollSince_ = 0;
+    Uint64 scrollDue_   = 0;      // Its next step; 0 while over no arrow
+    std::string typed_;           // Type-ahead: what was typed, in lowercase
+    Uint64 typedAt_ = 0;          // Nanoseconds
 };
 
 // --- MenuCommands: the commands chosen from a menu bar or context menu, run later ---
@@ -261,7 +366,7 @@ public:
     bool run() { return !pending_.empty() && runQueued(); }
     // removed is leaving its menu: it and the items inside it don't run, also
     // when a run is in progress
-    void forget(const MenuItem& removed);
+    void forget(const Widget& removed);
 
 private:
     bool runQueued();
@@ -360,6 +465,10 @@ public:
     int openLevels() const { return levels_.count(); }
     // A level's rect, in window coordinates; null if it isn't open
     const SDL_Rect* levelRect(int level) const { return level < levels_.count() ? &levels_.box(level) : nullptr; }
+    // How far a level is scrolled, in pixels, and how far it can be: 0 unless
+    // its items need more height than the dropdown area has (see MenuLevels)
+    int scrollOffset(int level = 0) const { return levels_.scrollOffset(level); }
+    int maxScrollOffset(int level = 0) const { return levels_.maxScrollOffset(level); }
 
     // True while a menu is open or the bar has keyboard focus: all input then
     // belongs to the menu, and nothing else should react to it
@@ -388,11 +497,13 @@ public:
 
     // Where dropdowns may appear, in window coordinates (may extend beyond the
     // window). Dropdowns stay inside it, shifted left at its right edge, and open
-    // upwards when there is no room below, like native menus.
+    // upwards when there is no room below, like native menus. One whose
+    // items need more height than the area has is cut to it and scrolls: below
+    // the bar, or above it, whichever has more room.
     void setDropdownArea(const SDL_Rect& area);
 
     // The open dropdown, in window coordinates; null if no menu is open
-    const SDL_Rect* openDropdown() const { return isOpen() ? &menus_[openIndex_]->dropdown_ : nullptr; }
+    const SDL_Rect* openDropdown() const { return isOpen() ? &menus_[openIndex_]->box_.rect : nullptr; }
 
     // Draws the open dropdown with origin, in window coordinates, at the
     // target's top-left: {0, 0} for the window itself, the dropdown's own
@@ -402,9 +513,10 @@ public:
     void renderDropdown(RenderContext& ctx, SDL_Point origin);
     void renderLevel(RenderContext& ctx, int level, SDL_Point origin);
 
-    // A hover's delay before a submenu opens or closes
+    // A hover's delay before a submenu opens or closes, a scroll arrow held,
+    // and items left to measure
     Uint64 nextTick() const override { return levels_.nextTick(); }
-    bool tick(Uint64 now) override { return levels_.tick(now); }
+    bool tick(Uint64 now) override;
 
     bool handleEvent(const SDL_Event& e) override;
     void layout(const SDL_Rect& rect) override;
@@ -417,7 +529,7 @@ private:
     friend class MenuItem; // Tells it when items change (itemsChanged())
 
     void itemsChanged(const std::vector<std::unique_ptr<MenuItem>>& items, int index, bool inserted,
-                      const MenuItem* removed);
+                      const Widget* removed);
     bool handleKeyDown(const SDL_KeyboardEvent& key);
     bool handleKeyUp(const SDL_KeyboardEvent& key);
     bool handleMouseMotion(int x, int y);
@@ -470,6 +582,9 @@ enum class MenuInvocation {
 //    access keys.
 //  - Submenus open beside their item as in a menu bar (see MenuLevels); Left
 //    and Esc close one, and Window shows each in a popup of its own.
+//  - A menu whose items need more height than the area has is cut to it and
+//    scrolls, with the wheel, the arrows at its ends and the keys, and typing
+//    finds an item in a menu without access keys (see MenuLevels).
 // While the menu is closed, Window activates an item whose shortcut is pressed
 // if the menu is the one Shift+F10 would open, or belongs to a widget around
 // that (see Window); onOpening runs first, so the items fit the target.
@@ -483,12 +598,28 @@ public:
     // added here count: a menu that is still empty afterwards doesn't open.
     std::function<void(Widget& target)> onOpening;
 
+    // For a widget that drops menus down from several places, as a
+    // BreadcrumbBar's chevrons do, and moves between them as a menu bar moves
+    // between its menus. While the menu is open:
+    //  - onPointerOutside runs when the pointer moves, away from the menu and
+    //    its submenus, with where it is in window coordinates;
+    //  - onUnusedKey runs for a key press the menu has no use for: Left in
+    //    the menu itself, Right on an item without a submenu, and keys such
+    //    as Tab and the function keys (not Esc and Alt, which close it).
+    // Either may open the menu again elsewhere (Window::showDropdownMenu())
+    // or close it, and returns true if it did something.
+    std::function<bool(int x, int y)> onPointerOutside;
+    std::function<bool(const SDL_KeyboardEvent& key)> onUnusedKey;
+
     // A command, MenuItem::separator() or an item with a submenu. The items
-    // can change while the menu is open, as MenuItem::insertItem() and
-    // removeItem() describe; a menu left without items closes.
+    // can change while the menu is open, as MenuItem::insertItem(),
+    // removeItem() and setItems() describe; a menu left without items closes,
+    // so setItems() is the way to fill an open menu again: it then grows or
+    // shrinks where it is, and moves if it must to fit.
     MenuItem* addItem(std::unique_ptr<MenuItem> item);
     MenuItem* insertItem(size_t index, std::unique_ptr<MenuItem> item);
     std::unique_ptr<MenuItem> removeItem(size_t index);
+    void setItems(std::vector<std::unique_ptr<MenuItem>> items);
     void clearItems();
     const std::vector<std::unique_ptr<MenuItem>>& items() const { return items_; }
 
@@ -514,21 +645,29 @@ public:
     bool isOpen() const { return levels_.isOpen(); }
     int highlightedItem(int level = 0) const { return levels_.highlighted(level); } // In the menu or a submenu; -1 if none
     bool accessKeysVisible() const { return keyboardCues_; }
-    const SDL_Rect* openRect() const { return isOpen() ? &box_ : nullptr; } // In window coordinates; null while closed
+    const SDL_Rect* openRect() const { return isOpen() ? &box_.rect : nullptr; } // In window coordinates; null while closed
 
     // Open levels: 0 while closed, 1 for the menu, one more per open submenu
     int openLevels() const { return levels_.count(); }
     // A level's rect, in window coordinates; null if it isn't open
     const SDL_Rect* levelRect(int level) const { return level < levels_.count() ? &levels_.box(level) : nullptr; }
+    // How far a level is scrolled, in pixels, and how far it can be: 0 unless
+    // its items need more height than the area has (see MenuLevels)
+    int scrollOffset(int level = 0) const { return levels_.scrollOffset(level); }
+    int maxScrollOffset(int level = 0) const { return levels_.maxScrollOffset(level); }
 
     // Window opens it: runs onOpening, then measures the menu and places it
     // within area, below anchor's bottom-left corner, or above its top when
     // there's no room below, and ending at anchor's right edge when there's no
     // room to the right (a right-click's anchor is the pointer, with no size).
+    // Where it fits neither below nor above, it goes as low as it fits,
+    // covering the anchor; a menu taller than the area is cut to the area and
+    // scrolls. A dropdown never covers its anchor: it is cut to the room below
+    // or above, whichever is more, and scrolls there.
     // byKeyboard highlights the first item. Returns false, leaving the menu
     // closed, if it has no items or is disabled.
     bool open(Widget& target, const SDL_Rect& anchor, const SDL_Rect& area, const LayoutContext& ctx,
-              bool byKeyboard);
+              bool byKeyboard, bool dropdown = false);
     void close();
 
     // Measures and places the open menu again, after its items changed
@@ -557,9 +696,10 @@ public:
     bool handleKey(const SDL_KeyboardEvent& key) override;
     void render(RenderContext&) override {} // Its window draws the open menu with renderMenu()
 
-    // A hover's delay before a submenu opens or closes
+    // A hover's delay before a submenu opens or closes, a scroll arrow held,
+    // and items left to measure
     Uint64 nextTick() const override { return levels_.nextTick(); }
-    bool tick(Uint64 now) override { return levels_.tick(now); }
+    bool tick(Uint64 now) override;
 
     // Draws the open menu with origin, in window coordinates, at the target's
     // top-left. inWindow draws its open submenus too, and a shadow, which a
@@ -576,9 +716,12 @@ private:
     friend class MenuItem; // Tells it when items change (itemsChanged())
 
     void itemsChanged(const std::vector<std::unique_ptr<MenuItem>>& items, int index, bool inserted,
-                      const MenuItem* removed);
+                      const Widget* removed);
     void place(); // box_ for anchor_ and area_, and the items in it
     void choose(MenuItem& item);
+    bool pointerOutside(int x, int y);            // Runs onPointerOutside
+    void unusedKey(const SDL_KeyboardEvent& key); // Runs onUnusedKey
+
 
     std::vector<std::unique_ptr<MenuItem>> items_;
     MenuCommands commands_;
@@ -588,7 +731,8 @@ private:
     MenuLevels levels_; // The open menu
     SDL_Rect anchor_   = {0, 0, 0, 0};
     SDL_Rect area_     = {0, 0, 0, 0};
-    SDL_Rect box_      = {0, 0, 0, 0};
+    bool dropdown_     = false; // Drops down from anchor_, which it never covers
+    detail::MenuBox box_;
 };
 
 } // namespace velo

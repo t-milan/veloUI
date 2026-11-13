@@ -92,7 +92,9 @@ enum class Glyph {
     Cross,       // Close button, corner to corner
     ChevronRight, // Tree view's collapsed item
     ChevronUp,   // List view's ascending sort arrow
+    ChevronLeft, // Breadcrumb bar's overflow button, drawn twice
 };
+
 void drawGlyph(SDL_Renderer* renderer, Glyph glyph, const SDL_Rect& rect, SDL_Color color);
 
 // The pixel containing a float mouse coordinate (-0.5 is outside, not pixel 0)
@@ -585,6 +587,15 @@ protected:
 
     // Called when isFocused() changes, e.g. to cancel a key press in progress
     virtual void focusChanged(bool) {}
+
+    // Called when the widget stops being its window's focused widget
+    // (Window::focusedWidget()): the focus moved to another widget or to
+    // none, by a click, Tab or code, also while the window isn't active.
+    // Unlike focusChanged(false), not when the window is only deactivated,
+    // which keeps its focused widget for when it is active again. The window
+    // is in the middle of moving the focus: leave it where it is, and raise
+    // callbacks with notifyLater().
+    virtual void focusLeft() {}
 
     // The context menu the widget has while none was set with
     // setContextMenu(), such as a text box's Cut, Copy and Paste; null for none
