@@ -138,10 +138,13 @@ private:
 //  - Mouse: a press selects only that row; Ctrl+press toggles it; Shift+press
 //    selects from the anchor to it, Ctrl+Shift+press adds those rows. A press
 //    on a row that is already selected keeps the selection until the
-//    release, which then selects only that row. A press below the last row
-//    selects nothing. A double-click calls onItemInvoked.
+//    release, which then selects only that row. A press on the background,
+//    below the last row or right of the last column, selects nothing, and
+//    dragged from there it draws a rectangle that selects the rows it
+//    touches (see "Selecting by dragging a rectangle" below). A double-click
+//    on a row calls onItemInvoked.
 //  - A right press selects only the row under it unless it is selected
-//    already, or nothing below the last row; the context menu then opens on
+//    already, or nothing on the background; the context menu then opens on
 //    release, and contextRow() tells which row it is for.
 //  - Keys while focused: Up/Down, PgUp/PgDn and Home/End move the focused
 //    row and select it; with Shift they select from the anchor to it; with
@@ -231,8 +234,9 @@ public:
 
     // --- What the user did ---
 
-    // After the user changed which rows are selected; not after changes from
-    // code (setSelection(), refresh()...)
+    // After the user changed which rows are selected, also at each move of
+    // a rectangle that takes rows in or gives them back; not after changes
+    // from code (setSelection(), refresh()...)
     std::function<void()> onSelectionChanged;
 
     // Enter on the focused row, or a double-click on a row
@@ -272,7 +276,7 @@ public:
     // While it is set, a press on a selected row keeps the selection also
     // with Ctrl (the release then unselects the row, unless a drag began),
     // so all of it can be dragged; a press on an unselected row selects it
-    // first, as ever, and a press below the last row starts no drag.
+    // first, as ever, and a press on the background starts no drag.
     std::function<std::optional<DragData>(bool rightButton)> onDragStarting;
 
     // That drag ended: what the target did, none after Esc, the other button
@@ -374,9 +378,45 @@ public:
     void setSingleSelect(bool single);
 
     // The row the context menu is for, for its onOpening and commands: the
-    // row last right-pressed (nullopt below the last row), or, opened by
+    // row last right-pressed (nullopt on the background), or, opened by
     // Shift+F10, the Menu key or a shortcut of the menu, the focused row
     std::optional<size_t> contextRow() const { return contextRow_; }
+
+    // --- Selecting by dragging a rectangle ---
+    // A left press on the background (below the last row, or right of the
+    // last column) that moves further than the system's drag distance draws
+    // a rectangle from where it went down to the pointer, and the rows the
+    // rectangle touches are selected while it is drawn: alone, or with Ctrl
+    // held at the press toggled against the selection it started with, or
+    // with Shift (or Ctrl+Shift) added to it. Rows that leave it again go
+    // back to what they were. The corner at the press stays with its row and
+    // column as the list scrolls; holding the pointer past an edge of the
+    // rows scrolls on, faster the further past it, and the wheel scrolls as
+    // ever. The focused row follows the pointer's end of the rectangle.
+    // onSelectionChanged runs at each change. Not in a single-select list
+    // view, and never from a press on a row.
+    //
+    // It goes when the button is released, and when the window is
+    // deactivated, the focus leaves, a menu or dialog opens, another button
+    // is pressed or the list view is disabled or hidden: the selection stays
+    // as drawn. Esc takes the selection, the focused row and the anchor back
+    // to what the rectangle started with. setItemCount() and refresh() end
+    // it too, clearing the selection as they do. The selection calls
+    // (setSelection()...) leave it be: what they set is what the rectangle
+    // goes on from, at its next move.
+
+    // True from the move that starts a rectangle until it has gone
+    bool isSelectingRect() const { return rectActive_; }
+
+    // The rectangle, in window coordinates: the part of it in the viewport.
+    // nullopt while none is drawn.
+    std::optional<SDL_Rect> selectionRect() const;
+
+    // The rectangle has gone, however it ended, and isSelectingRect() is
+    // false: the app may change the rows now (setItemCount()) if it held
+    // that back. After the focus left, or a menu or dialog opened, it runs
+    // once the window has dealt with that input.
+    std::function<void()> onSelectionRectEnded;
 
     // --- Editing a cell in place ---
     // What beginEdit() starts with
@@ -455,7 +495,9 @@ public:
     // In window coordinates, from the last layout: a row (empty while it is
     // out of view; it may reach past the viewport), a column's header (empty
     // while hidden), a cell, and the row at x, y (nullopt if none, as over
-    // the header or below the last row)
+    // the header and on the background). A row is as wide as the shown
+    // columns: right of the last one is the background, as below the last
+    // row.
     SDL_Rect rowRect(size_t row) const;
     SDL_Rect headerRect(int column) const;
     SDL_Rect cellRect(size_t row, int column) const;
@@ -566,6 +608,20 @@ private:
     bool editKey(const SDL_KeyboardEvent& key);
     bool pressedEditing(const SDL_MouseButtonEvent& button);
 
+    // Selecting by a rectangle
+    enum class RectMode { Replace, Toggle, Add }; // What its rows do to the selection it started with
+    void armRect(int x, int y, bool ctrl, bool shift); // A left press on the background
+    bool rectMotion(int x, int y);         // While one is armed or drawn; true if it took the move
+    void startRect();
+    void updateRect();                     // Its rows from where it is now: the selection, the focused row, scrolling
+    void rebaseRect();                     // The app set the selection: it goes on from that
+    bool closeRect();                      // It goes, and an armed press; no callbacks. True if one was drawn
+    void endRect(bool restore, Tell when); // With callbacks; restore takes back what it selected
+    void rectEnded(Tell when);
+    bool rectKey(const SDL_KeyboardEvent& key);
+    SDL_Rect rectInWindow() const;         // Reaching at most a little past the viewport
+    SDL_FPoint rectScrollSpeed() const;    // Window pixels a second, for where the pointer is past the rows' edges
+
     // Selection, by the user: with callbacks
     void selectionChanged();              // Repaints and calls onSelectionChanged
     void moveFocus(size_t row, Move how); // A navigation key, or type-ahead
@@ -627,6 +683,23 @@ private:
     bool editPressed_   = false; // A left press in the box is held: it gets the mouse until release
     std::string editInitial_;    // What the box started with: committing that tells nobody
     unsigned dataVersion_ = 0;   // Counts setItemCount() and refresh(): row numbers mean something else since
+
+    // Selecting by a rectangle
+    bool rectArmed_        = false;  // A left press on the background is held that may become one
+    bool rectActive_       = false;  // One is being drawn
+    RectMode rectMode_     = RectMode::Replace; // From the modifier keys at the press
+    SDL_Point rectFrom_    = {0, 0}; // Where the press went down, in window coordinates
+    int rectAnchorX_       = 0;      // And in the rows: from their left edge
+    long long rectAnchorY_ = 0;      // and from the first row's top
+    SDL_Point rectPointer_ = {0, 0}; // Its other corner, in window coordinates; also outside the viewport
+    RowSelection rectBase_;          // The selection it started with, or the app set since
+    size_t rectFocused_    = kNone;  // The focused row and the anchor it started with
+    size_t rectAnchorRow_  = kNone;
+    size_t rectFirst_      = kNone;  // The rows it touches, as applied to the selection; kNone for none
+    size_t rectLast_       = kNone;
+    Uint64 rectScrollDue_  = 0;      // When it next scrolls, the pointer being past an edge; 0: it isn't
+    Uint64 rectScrollLast_ = 0;      // When it last did; 0: not yet
+    SDL_FPoint rectCarry_  = {0, 0}; // Fractions of a pixel left over
 
     std::string tip_;    // The tooltip toolTipAt() last found, for part tipPart_ (0: none)
     Uint64 tipPart_ = 0;

@@ -29,7 +29,7 @@ files->onHeaderClicked = [&](int column) {
     files->setSortIndicator(column, model.ascending());
     files->refresh(); // Everything shows something else now
 };
-files->onSelectionChanged = [&] { showCount(files->selectedCount()); };
+files->onSelectionChanged = [&] { showCount(files->selectedCount()); }; // Also while a rectangle is dragged
 files->onColumnResized    = [&](int column, int width) { settings.saveWidth(column, width); };
 ```
 
@@ -37,7 +37,8 @@ A `ListView` is a details view like Windows 11's Explorer: one row per item,
 a cell under each column's header, a 16 px icon before the first cell's text,
 and a header that stays in place while the rows scroll. Rows are 32 px tall,
 or 20 px in a [compact](#compact) list view. Any number of rows can be
-selected; a selected row is shaded and marked with an accent bar, and the
+selected, also by [dragging a rectangle](#selecting-by-dragging-a-rectangle)
+over them; a selected row is shaded and marked with an accent bar, and the
 row under the pointer is shaded too.
 
 ## Rows come from the app
@@ -150,6 +151,26 @@ window's content. Don't put it in a `ScrollViewer` to scroll it.
 - `rowRect(row)`, `cellRect(row, column)`, `headerRect(column)` and
   `rowAt(x, y)` say where things are, in window coordinates.
 
+### Rows and the background
+
+A row is as wide as the shown columns, as in Explorer's details view: it
+ends at the right edge of its last column, and so do its shading, its focus
+ring and its drop highlight. Whatever the viewport shows right of the last
+column, and below the last row, is the list view's **background**:
+
+- `rowAt()` returns nothing there and `rowRect()` is as wide as the columns,
+  so a drop there goes to the folder being shown rather than to a row;
+- the pointer there shades no row and shows the list view's own tooltip;
+- a press there selects nothing and drags no rows; dragged, it
+  [draws a rectangle](#selecting-by-dragging-a-rectangle);
+- a right press there opens the menu for the background (`contextRow()`
+  is empty).
+
+Once the rows fill the view from top to bottom, the room right of the
+columns is the only background left, so leave some: a rectangle can't start
+from a row. While the columns are wider than the view, the rows reach across
+all of it.
+
 ## Compact
 
 `compact="true"` (`setCompact(true)`) uses the 13 px caption font and
@@ -183,9 +204,11 @@ Mouse:
 - A press on a row that is already selected keeps the selection until the
   release, which then selects only that row (unless the pointer left the
   row), so that a drag can take the whole selection.
-- A press below the last row selects nothing (with Ctrl or Shift held, the
-  selection stays).
-- A double-click calls `onItemInvoked(row)`.
+- A press on the [background](#rows-and-the-background), below the last row
+  or right of the last column, selects nothing (with Ctrl or Shift held, the
+  selection stays). Dragged from there, it
+  [draws a rectangle](#selecting-by-dragging-a-rectangle).
+- A double-click on a row calls `onItemInvoked(row)`.
 
 Keys, while the list view has the focus:
 
@@ -220,13 +243,93 @@ and scrolls to it; `selectRange(first, last)` selects those rows, and with
 `selectAll()` and `clearSelection()` do what they say, and
 `setFocusedRow(row)` moves the focused row without selecting. Rows past the
 last are left out. `onSelectionChanged` runs after the user's changes only,
-not after these or after `refresh()` and `setItemCount()`.
+at each move of a rectangle that changes the selection too, and not after
+these calls or after `refresh()` and `setItemCount()`.
 
 While a cell is [being edited](#editing-a-cell-in-place), the keys are the
 edit box's.
 
 `singleselect="true"` (`setSingleSelect(true)`) keeps it to one row: Shift
-and Ctrl+A no longer select more, Ctrl+press still deselects.
+and Ctrl+A no longer select more, Ctrl+press still deselects, and no
+rectangle is drawn.
+
+### Selecting by dragging a rectangle
+
+A left press on the [background](#rows-and-the-background) that moves
+further than the system's drag distance (4 px on Windows by default) draws a
+rectangle from where the press went down to the pointer, as in Explorer. The
+rows it touches are selected while it is drawn:
+
+| Held at the press    | The selection is                                        |
+| -------------------- | ------------------------------------------------------- |
+| Nothing              | The rows in the rectangle (the press cleared the rest)  |
+| **Ctrl**             | What it was, with the rows in the rectangle toggled: a selected row in it is unselected |
+| **Shift**, **Ctrl+Shift** | What it was, and the rows in the rectangle         |
+
+- **A row is in the rectangle** if the rectangle overlaps it, up and down
+  and across: a rectangle that stays right of the last column touches no
+  row. Rows that leave it again go back to what they were. The keys count
+  as they were at the press, as in Explorer.
+- **It is anchored in the rows**: the corner at the press stays with its row
+  and column while the list scrolls, out of view if need be; the other
+  corner follows the pointer, no further than the viewport's edges.
+- **Holding the pointer past an edge scrolls**: above the rows (over the
+  header, or outside the window) up, below them down, and past the sides
+  sideways while the columns are wider than the view; at 120 px a second
+  just past the edge, up to 1800 px a second 64 px past it and beyond. The
+  rows that scroll in are taken, also while the pointer stays still. The
+  wheel scrolls as ever, and so do the scroll keys; the rectangle grows with
+  them.
+- **The focused row**, and the anchor that Shift selects from, go to the row
+  under the pointer's end of the rectangle, or back to where they were while
+  it touches no row.
+- `onSelectionChanged` runs at every move or scroll that changes the
+  selection, not only at the release, so a status bar can count the rows as
+  they are taken in. The rectangle's rows are kept as one range: toggling or
+  adding a million of them takes what Shift+End does.
+- It is drawn over the rows, under the header and the scroll bars: the
+  theme's selection color, translucent, outlined in the accent color.
+- While it is drawn no row is shaded as under the pointer, no tooltip shows,
+  and the list view's own keys (arrows, Space, Ctrl+A, type-ahead) wait.
+- A press on a row never starts one (it selects, and may
+  [drag the rows](#drag-and-drop)), nor does the right button.
+
+It ends in one of these ways:
+
+| What happens                                     | The selection |
+| ------------------------------------------------ | ------------- |
+| The left button is released, anywhere            | Stays as drawn |
+| **Esc**                                          | Is what the rectangle started with again: what the press left, or what the app set since. The focused row and the anchor too |
+| The window is deactivated, the focus leaves the list view, a menu or a dialog opens, the list view is disabled or hidden, another button is pressed (which then does what it does), `beginEdit()` | Stays as drawn |
+| `setItemCount()`, `refresh()`                    | Is cleared, as those calls do |
+| `setSingleSelect(true)`                          | Keeps its first row, as that call does |
+
+After it has gone the button is free again: the moves until the release, and
+the release, do nothing more. `refreshRows()` leaves the rectangle alone. So
+do `setSelection()` and the other selection calls: the selection is what the
+app set, and the rectangle goes on from that at its next move.
+
+An app that reloads its rows from time to time (a folder that another
+program writes to) would end the rectangle with every `setItemCount()`. It
+can hold that back while one is drawn:
+
+```cpp
+void refreshIfStale() {
+    if (!stale || files->isSelectingRect() || files->isEditing()) return; // Later
+    reload();
+}
+files->onSelectionRectEnded = [&] { refreshIfStale(); };
+```
+
+- `isSelectingRect()` is true from the move that starts a rectangle until it
+  has gone.
+- `selectionRect()` is the rectangle in window coordinates, the part of it
+  in the viewport; `std::nullopt` while none is drawn.
+- `onSelectionRectEnded` runs once the rectangle has gone, however it ended,
+  after the list view is done with it: `isSelectingRect()` is false, and the
+  app may call `setItemCount()` and `setSelection()`. Where the rectangle
+  ended in the middle of the window's own work (the focus moving, a menu
+  opening), it runs as soon as the window has dealt with that input.
 
 ### Type-ahead
 
@@ -337,7 +440,7 @@ box; keys it doesn't use (F5, Ctrl+S) work as usual and leave the edit open.
 | ---------------------------------------------- | -------------- |
 | **Enter**, `commitEdit()`                      | Is committed   |
 | The focus leaves the list view: a click on another widget, Tab, `setFocus()` | Is committed |
-| A press outside the box: on another row, a header, below the rows, elsewhere in the window | Is committed, and the press does what it does anyway (selects that row) |
+| A press outside the box: on another row, a header, the background, elsewhere in the window | Is committed, and the press does what it does anyway (selects that row, or may draw a rectangle) |
 | A menu or a dialog opens (not the box's own menu); the window is deactivated | Is committed |
 | **Esc**, `cancelEdit()`                        | Is cancelled   |
 | `setItemCount()`, `refresh()`                  | Is cancelled: the row's number may mean another item now |
@@ -385,7 +488,8 @@ list->onDrop         = [&](const velo::DragOver& drag, velo::DropEffect effect) 
   selected row drags the whole selection, and the release after a drag
   leaves the selection alone. While `onDragStarting` is set, Ctrl+press on a
   selected row unselects it on the release rather than on the press. A press
-  below the last row starts no drag.
+  on the background starts no drag of rows: it may
+  [draw a rectangle](#selecting-by-dragging-a-rectangle).
 - `onDragOver` answers with the effect and, in `row`, the row that shows the
   drop highlight (an accent outline); `dropRow()` tells which has it.
   `setItemCount()` and `refresh()` clear it until the drag is asked again.
@@ -395,9 +499,9 @@ list->onDrop         = [&](const velo::DragOver& drag, velo::DropEffect effect) 
 
 The list view's [context menu](context-menus.md) is for its rows and its
 background alike. A right press selects first, as in Explorer: on a row that
-isn't selected, only that row; on a selected row, the selection stays; below
-the last row, nothing stays selected. The menu opens on release, and
-`contextRow()` tells which case it is:
+isn't selected, only that row; on a selected row, the selection stays; on the
+[background](#rows-and-the-background), nothing stays selected. The menu
+opens on release, and `contextRow()` tells which case it is:
 
 ```cpp
 files->contextMenu()->onOpening = [&](velo::Widget&) {
@@ -479,12 +583,12 @@ window sleeps as any other.
   slow second click on a name. Tab doesn't move on to the next row's edit,
   the text isn't checked while it is typed, and the box edits one line of
   plain text from the left, also in a right-aligned column.
-- No drag and drop of rows, and no dragging a rectangle to select: dragging
-  from a row selects nothing more, and the list doesn't scroll while a
-  button is held past its edge.
+- A rectangle is drawn with the left button only, from the background only,
+  and not in a single-select list view. Rows always end at their last
+  column: there is no option for rows across the whole view.
 - Columns can't be reordered by dragging their headers, and the header has
   no context menu of its own: a right-click on it opens the list view's,
-  with `contextRow()` empty, as below the rows.
+  with `contextRow()` empty, as on the background.
 - A double-click on a column's border fits it to the rows in view, not to
   all rows.
 - Type-ahead takes the keys' unshifted ASCII characters: letters, digits and

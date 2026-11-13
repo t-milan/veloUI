@@ -22,6 +22,8 @@ constexpr int kArrowGap       = 6;   // Between a header's text and its sort arr
 constexpr int kEditSlack      = 8;   // Room in the edit box after its text, for what is typed next
 constexpr int kEditMinWidth   = 32;  // Of the edit box, where its cell leaves it less
 constexpr float kFarAway      = -1.0e9f; // Where the edit box is told the pointer is while it isn't over it
+constexpr Uint8 kRectAlpha    = 70;  // The most a selection rectangle's fill covers the rows under it
+constexpr int kGone           = -100000000; // A pointer further left or up than this is nowhere (Widget::letGo())
 constexpr char kEllipsis[]    = "\xE2\x80\xA6"; // U+2026
 constexpr size_t kEllipsisLen = sizeof kEllipsis - 1;
 
@@ -52,6 +54,60 @@ SDL_Event pointerFarAway() {
     e.type     = SDL_EVENT_MOUSE_MOTION;
     e.motion.x = e.motion.y = kFarAway;
     return e;
+}
+
+// Scrolling while a rectangle's pointer is held past an edge of the rows:
+// from the slowest speed at the edge to the fastest this far past it and
+// beyond, in logical pixels a second and logical pixels; the speeds of a
+// drag held near an edge (DragSession)
+constexpr float kRectScrollSlowest = 120.0f;
+constexpr float kRectScrollFastest = 1800.0f;
+constexpr int kRectScrollReach     = 64;
+constexpr Uint64 kRectScrollFrame  = 16; // Milliseconds between steps
+
+// The rows of a that aren't in b, into out: none, one range or two. Null is
+// no rows.
+int rowsOutside(const RowRange* a, const RowRange* b, RowRange out[2]) {
+    if (!a) return 0;
+    if (!b || b->last < a->first || b->first > a->last) {
+        out[0] = *a;
+        return 1;
+    }
+    int count = 0;
+    if (a->first < b->first) out[count++] = {a->first, b->first - 1};
+    if (a->last > b->last) out[count++] = {b->last + 1, a->last};
+    return count;
+}
+
+// The parts of range that are in set or, inverted, that aren't, ascending
+void partsOf(const RowSelection& set, RowRange range, bool inverted, std::vector<RowRange>& out) {
+    const std::vector<RowRange>& ranges = set.ranges();
+    auto it = std::lower_bound(ranges.begin(), ranges.end(), range.first,
+                               [](const RowRange& r, size_t first) { return r.last < first; });
+    size_t next = range.first; // The first row not looked at yet
+    for (; it != ranges.end() && it->first <= range.last; ++it) {
+        const size_t first = std::max(it->first, range.first), last = std::min(it->last, range.last);
+        if (!inverted) {
+            out.push_back({first, last});
+        } else if (first > next) {
+            out.push_back({next, first - 1});
+        }
+        next = last + 1;
+    }
+    if (inverted && next <= range.last) out.push_back({next, range.last});
+}
+
+// Makes the rows of range in to what they are in from or, inverted, what
+// they aren't there. Returns true if that changed any. Takes as long as there
+// are ranges within range, however many rows those hold.
+bool copyRows(RowSelection& to, const RowSelection& from, RowRange range, bool inverted) {
+    std::vector<RowRange> wanted, has;
+    partsOf(from, range, inverted, wanted);
+    partsOf(to, range, false, has);
+    if (wanted == has) return false;
+    to.remove(range);
+    for (const RowRange& part : wanted) to.add(part);
+    return true;
 }
 
 } // namespace
@@ -384,7 +440,9 @@ std::optional<RowRange> ListView::visibleRows() const {
 size_t ListView::rowIndexAt(int x, int y) const {
     if (!contains(viewport(), x, y)) return kNone;
     const long long row = (static_cast<long long>(y) - viewport().y + offset().y) / rowHeight();
-    return row >= 0 && static_cast<size_t>(row) < count_ ? static_cast<size_t>(row) : kNone;
+    if (row < 0 || static_cast<size_t>(row) >= count_) return kNone;
+    // A row ends with the last column: right of it is the background
+    return x - (viewport().x - offset().x) < columnsWidth() ? static_cast<size_t>(row) : kNone;
 }
 
 std::optional<size_t> ListView::rowAt(int x, int y) const {
@@ -397,7 +455,7 @@ SDL_Rect ListView::rowRect(size_t row) const {
     const long long top = rowTop(row);
     const int height    = rowHeight();
     if (top + height <= viewport().y || top >= viewport().y + viewport().h) return {0, 0, 0, 0};
-    return {viewport().x - offset().x, static_cast<int>(top), std::max(columnsWidth(), viewport().w), height};
+    return {viewport().x - offset().x, static_cast<int>(top), columnsWidth(), height};
 }
 
 SDL_Rect ListView::cellRect(size_t row, int column) const {
@@ -412,20 +470,24 @@ void ListView::setItemCount(size_t count) {
     const size_t editedRow = editRow_;
     const int editedColumn = editColumn_;
     if (editedRow != kNone) closeEdit();
+    const bool rect = closeRect(); // Its rows are others now
     count_ = std::min(count, kMaxItemCount);
     dataChanged();
     relayout(); // The bars, and the scroll position if the rows no longer reach it
     invalidate(false);
     if (editedRow != kNone) editCancelled(editedRow, editedColumn);
+    if (rect) rectEnded(Tell::Now);
 }
 
 void ListView::refresh() {
     const size_t editedRow = editRow_;
     const int editedColumn = editColumn_;
     if (editedRow != kNone) closeEdit();
+    const bool rect = closeRect();
     dataChanged();
     invalidate(false);
     if (editedRow != kNone) editCancelled(editedRow, editedColumn);
+    if (rect) rectEnded(Tell::Now);
 }
 
 void ListView::refreshRows(size_t first, size_t last) {
@@ -557,6 +619,7 @@ std::optional<size_t> ListView::focusedRow() const {
 
 void ListView::setFocusedRow(std::optional<size_t> row) {
     const size_t to = row && *row < count_ ? *row : kNone;
+    if (rectActive_) rectFocused_ = rectAnchorRow_ = to; // Where it is while the rectangle touches no row
     if (to == focused_) return;
     focused_ = anchor_ = to;
     invalidate(false);
@@ -575,6 +638,7 @@ void ListView::setSelection(const std::vector<RowRange>& ranges) {
         selection_.add(range);
     }
     pendingSelect_ = kNone;
+    rebaseRect();
     invalidate(false);
 }
 
@@ -583,6 +647,8 @@ void ListView::selectRow(size_t row) {
     selection_.set({row, row});
     focused_ = anchor_ = row;
     pendingSelect_     = kNone;
+    if (rectActive_) rectFocused_ = rectAnchorRow_ = row;
+    rebaseRect();
     scrollToRow(row);
     invalidate(false);
 }
@@ -599,6 +665,7 @@ void ListView::selectRange(size_t first, size_t last, bool add) {
         selection_.set({first, last});
     }
     pendingSelect_ = kNone;
+    rebaseRect();
     invalidate(false);
 }
 
@@ -609,10 +676,12 @@ void ListView::selectAll() {
 void ListView::clearSelection() {
     pendingSelect_ = kNone;
     if (selection_.clear()) invalidate(false);
+    rebaseRect();
 }
 
 void ListView::setSingleSelect(bool single) {
     if (single == single_) return;
+    if (single) endRect(false, Tell::Now); // No rectangles in it
     single_ = single;
     if (single && selection_.count() > 1) {
         const size_t first = selection_.ranges().front().first;
@@ -721,6 +790,213 @@ void ListView::scrollToRow(size_t row, Scroll how) {
 void ListView::offsetChanged() {
     placeEditor(); // It scrolls with its row
     updateHot();
+    if (rectActive_) updateRect(); // Rows scrolled into the rectangle, or out of it
+}
+
+// --- Selecting by a rectangle ---
+
+VELO_NOINLINE void ListView::armRect(int x, int y, bool ctrl, bool shift) {
+    if (single_) return;
+    rectArmed_   = true;
+    rectMode_    = shift ? RectMode::Add : ctrl ? RectMode::Toggle : RectMode::Replace;
+    rectFrom_    = {x, y};
+    rectAnchorX_ = x - (viewport().x - offset().x);
+    rectAnchorY_ = static_cast<long long>(y) - viewport().y + offset().y;
+}
+
+VELO_NOINLINE bool ListView::rectMotion(int x, int y) {
+    if (x < kGone || y < kGone) return rectActive_; // Told the pointer is nowhere: the rectangle stays as it is
+    if (!rectActive_) {
+        const SDL_Point distance = detail::dragDistance();
+        if (std::abs(x - rectFrom_.x) <= distance.x && std::abs(y - rectFrom_.y) <= distance.y) return false;
+        startRect();
+        if (!rectActive_) return false;
+    }
+    pointer_ = rectPointer_ = {x, y};
+    updateRect();
+    return true;
+}
+
+VELO_NOINLINE void ListView::startRect() {
+    rectArmed_ = false;
+    if (single_ || isEditing()) return;
+    rectActive_    = true;
+    rectBase_      = selection_; // As the press left it
+    rectFocused_   = focused_;
+    rectAnchorRow_ = anchor_;
+    rectFirst_ = rectLast_ = kNone;
+    rectScrollDue_ = rectScrollLast_ = 0;
+    rectCarry_     = {0, 0};
+    pendingSelect_ = kNone;
+    dragArmed_     = false;
+    updateHot(); // No row is under the pointer while it is drawn
+    invalidate(false);
+}
+
+SDL_Rect ListView::rectInWindow() const {
+    const SDL_Rect& view = viewport();
+    if (view.w <= 0 || view.h <= 0) return {view.x, view.y, 0, 0};
+    // The corner at the press is where its row and column are now, and the
+    // other one where the pointer is; either just outside the viewport if it
+    // is further out, the one scrolled there, the other held past the edge:
+    // that edge of the rectangle isn't drawn
+    const int past    = px(2);
+    const auto inView = [past](long long at, int start, int length) {
+        return static_cast<int>(std::clamp<long long>(at, start - past, start + length - 1 + past));
+    };
+    const int ax = inView(static_cast<long long>(view.x) - offset().x + rectAnchorX_, view.x, view.w);
+    const int ay = inView(view.y + rectAnchorY_ - offset().y, view.y, view.h);
+    const int bx = inView(rectPointer_.x, view.x, view.w);
+    const int by = inView(rectPointer_.y, view.y, view.h);
+    return {std::min(ax, bx), std::min(ay, by), std::abs(ax - bx) + 1, std::abs(ay - by) + 1};
+}
+
+std::optional<SDL_Rect> ListView::selectionRect() const {
+    if (!rectActive_) return std::nullopt;
+    const SDL_Rect rect = rectInWindow();
+    SDL_Rect shown;
+    if (!SDL_GetRectIntersection(&rect, &viewport(), &shown)) return SDL_Rect{viewport().x, viewport().y, 0, 0};
+    return shown;
+}
+
+// Only called while one is drawn: its callers check, as it is too heavy to
+// enter for nothing at every layout and scroll
+VELO_NOINLINE void ListView::updateRect() {
+    if (!rectActive_) return;
+    const SDL_Rect& view = viewport();
+
+    // The rows it touches: those between its top and bottom, if it reaches
+    // into the columns. Its far corner is the pointer, no further than the
+    // viewport's edge: rows past that are taken in as they scroll into view.
+    size_t first = kNone, last = kNone, under = kNone;
+    if (count_ > 0 && view.w > 0 && view.h > 0) {
+        const int height   = rowHeight();
+        const int x        = std::clamp(rectPointer_.x, view.x, view.x + view.w - 1) - (view.x - offset().x);
+        const long long y  = static_cast<long long>(std::clamp(rectPointer_.y, view.y, view.y + view.h - 1)) - view.y + offset().y;
+        const long long top = std::min(rectAnchorY_, y), bottom = std::max(rectAnchorY_, y);
+        const size_t topRow = static_cast<size_t>(std::max<long long>(top, 0) / height);
+        if (std::min(rectAnchorX_, x) < columnsWidth() && std::max(rectAnchorX_, x) >= 0 && topRow < count_) {
+            first = topRow;
+            last  = std::min(static_cast<size_t>(std::max<long long>(bottom, 0) / height), count_ - 1);
+            under = std::clamp(static_cast<size_t>(std::max<long long>(y, 0) / height), first, last);
+        }
+    }
+
+    // Applied to the selection it started with. Outside the rows it touched
+    // at the last move, the selection is that one still, so only the rows
+    // that came in or left since change: adding or toggling a rectangle of a
+    // million rows is one range.
+    bool changed = false;
+    if (rectMode_ == RectMode::Replace) {
+        changed = first == kNone ? selection_.clear() : selection_.set({first, last});
+    } else if (first != rectFirst_ || last != rectLast_) {
+        const RowRange now = {first, last}, was = {rectFirst_, rectLast_};
+        const RowRange* in  = first != kNone ? &now : nullptr;
+        const RowRange* out = rectFirst_ != kNone ? &was : nullptr;
+        RowRange parts[2];
+        for (int i = 0, n = rowsOutside(out, in, parts); i < n; ++i) { // Left it: back to what they were
+            changed |= copyRows(selection_, rectBase_, parts[i], false);
+        }
+        for (int i = 0, n = rowsOutside(in, out, parts); i < n; ++i) { // Came in
+            changed |= rectMode_ == RectMode::Add ? selection_.add(parts[i]) : copyRows(selection_, rectBase_, parts[i], true);
+        }
+    }
+    rectFirst_ = first;
+    rectLast_  = last;
+
+    // The focused row goes with the pointer's end of it, and Shift goes on from there
+    focused_ = under != kNone ? under : rectFocused_;
+    anchor_  = under != kNone ? under : rectAnchorRow_;
+
+    const SDL_FPoint speed = rectScrollSpeed();
+    if (speed.x == 0.0f && speed.y == 0.0f) {
+        rectScrollDue_ = 0;
+    } else {
+        if (!rectScrollDue_) {
+            rectScrollDue_  = std::max<Uint64>(SDL_GetTicks(), 1); // At once: it is past the edge to scroll
+            rectScrollLast_ = 0;
+            rectCarry_      = {0, 0};
+        }
+        startTicking();
+    }
+    invalidate(false);
+    if (changed) {
+        // Last: it may end the rectangle. After a layout, if this is one.
+        notify([this] {
+            if (onSelectionChanged) onSelectionChanged();
+        });
+    }
+}
+
+SDL_FPoint ListView::rectScrollSpeed() const {
+    const SDL_Rect& view = viewport();
+    const SDL_Point most = maxOffset(), at = offset();
+    const float reach    = static_cast<float>(px(kRectScrollReach));
+    const float ratio    = scale();
+    // How far the pointer is past the rows' edge on one axis, where they can still scroll that way
+    const auto speed = [reach, ratio](int pointer, int start, int length, int offset, int end) {
+        const int past = pointer < start ? pointer - start : pointer >= start + length ? pointer - (start + length) + 1 : 0;
+        if (past == 0 || (past < 0 ? offset <= 0 : offset >= end)) return 0.0f;
+        const float share = std::min(static_cast<float>(std::abs(past)) / reach, 1.0f);
+        const float fast  = (kRectScrollSlowest + (kRectScrollFastest - kRectScrollSlowest) * share) * ratio;
+        return past < 0 ? -fast : fast;
+    };
+    if (view.w <= 0 || view.h <= 0) return {0.0f, 0.0f};
+    return {speed(rectPointer_.x, view.x, view.w, at.x, most.x), speed(rectPointer_.y, view.y, view.h, at.y, most.y)};
+}
+
+void ListView::rebaseRect() {
+    if (!rectActive_) return;
+    rectBase_  = selection_;
+    rectFirst_ = rectLast_ = kNone; // Applied again at the next move
+}
+
+bool ListView::closeRect() {
+    rectArmed_ = false;
+    if (!rectActive_) return false;
+    rectActive_    = false;
+    rectScrollDue_ = 0;
+    rectBase_.clear();
+    updateHot(); // The pointer is over a row again
+    invalidate(false);
+    return true;
+}
+
+VELO_NOINLINE void ListView::endRect(bool restore, Tell when) {
+    rectArmed_ = false;
+    if (!rectActive_) return;
+    bool changed = false;
+    if (restore) {
+        changed = selection_.ranges() != rectBase_.ranges();
+        if (changed) selection_ = rectBase_;
+        focused_ = rectFocused_ < count_ ? rectFocused_ : kNone;
+        anchor_  = rectAnchorRow_ < count_ ? rectAnchorRow_ : kNone;
+    }
+    closeRect();
+    if (changed) selectionChanged();
+    rectEnded(when);
+}
+
+VELO_NOINLINE void ListView::rectEnded(Tell when) {
+    if (when == Tell::Now) {
+        if (const auto callback = onSelectionRectEnded) callback(); // A copy: it may set another
+        return;
+    }
+    notifyLater([this] {
+        if (const auto callback = onSelectionRectEnded) callback();
+    });
+}
+
+VELO_NOINLINE bool ListView::rectKey(const SDL_KeyboardEvent& key) {
+    if (!key.down) return false;
+    contextRow_ = focusedRow();
+    if (key.key == SDLK_ESCAPE && !(key.mod & (SDL_KMOD_CTRL | SDL_KMOD_SHIFT | SDL_KMOD_ALT | SDL_KMOD_GUI))) {
+        endRect(true, Tell::Now);
+        return true;
+    }
+    // The list view's own keys wait: they select too. Shortcuts work, and the
+    // scroll keys scroll, the rectangle growing as with the wheel.
+    return false;
 }
 
 // --- Editing ---
@@ -747,6 +1023,7 @@ bool ListView::beginEdit(size_t row, int column, const EditOptions& options) {
     std::string oldText;
     if (hadChanged) oldText = editor_.getText();
     closeEdit();
+    const bool rect = closeRect(); // A rectangle being drawn goes: the mouse is the box's now
 
     editRow_    = row;
     editColumn_ = column;
@@ -765,6 +1042,7 @@ bool ListView::beginEdit(size_t row, int column, const EditOptions& options) {
     invalidate(false);
 
     if (hadChanged) editCommitted(oldRow, oldColumn, std::move(oldText), Tell::Now);
+    if (rect) rectEnded(Tell::Now);
     return true;
 }
 
@@ -920,19 +1198,39 @@ SDL_Rect ListView::textInputArea() const {
 
 Uint64 ListView::nextTick() const {
     const Uint64 glide = ScrollViewer::nextTick();
-    if (!isEditing()) return glide;
-    const Uint64 blink = editor_.nextTick(); // 0 is never
-    return !glide || (blink && blink < glide) ? blink : glide;
+    // The edit box's caret, or a rectangle held past an edge; 0 is never
+    const Uint64 other = isEditing() ? editor_.nextTick() : rectActive_ ? rectScrollDue_ : 0;
+    return !glide || (other && other < glide) ? other : glide;
 }
 
 bool ListView::tick(Uint64 now) {
     bool dirty = ScrollViewer::tick(now);
     if (isEditing()) dirty |= editor_.tick(now);
+    if (rectActive_ && rectScrollDue_ && now >= rectScrollDue_) {
+        const SDL_FPoint speed = rectScrollSpeed();
+        if (speed.x == 0.0f && speed.y == 0.0f) {
+            rectScrollDue_ = 0; // As far as it goes; a move starts it again
+        } else {
+            const Uint64 elapsed = rectScrollLast_ ? std::min<Uint64>(now - rectScrollLast_, 100) : kRectScrollFrame;
+            rectCarry_.x += speed.x * static_cast<float>(elapsed) / 1000.0f;
+            rectCarry_.y += speed.y * static_cast<float>(elapsed) / 1000.0f;
+            const int dx = static_cast<int>(rectCarry_.x), dy = static_cast<int>(rectCarry_.y);
+            rectCarry_.x -= static_cast<float>(dx);
+            rectCarry_.y -= static_cast<float>(dy);
+            rectScrollLast_ = now;
+            rectScrollDue_  = now + kRectScrollFrame;
+            // Last: the rows that scroll in are selected (offsetChanged()), and
+            // onSelectionChanged may end the rectangle
+            if (dx || dy) dirty |= scrollBy(dx, dy);
+        }
+    }
     return dirty;
 }
 
 void ListView::focusChanged(bool focused) {
     invalidate(false);
+    // The window is deactivated or the focus moved on: the release may never come
+    if (!focused && (rectArmed_ || rectActive_)) endRect(false, Tell::Later);
     if (!isEditing()) return;
     if (focused) {
         setFocusOf(editor_, true); // The window is active again, with an edit begun meanwhile
@@ -944,6 +1242,7 @@ void ListView::focusChanged(bool focused) {
 void ListView::closePopup() {
     // A menu or a dialog opens, unless it is the box's own menu
     if (isEditing() && !editor_.isMenuOpen()) endEdit(true, Tell::Later);
+    if (rectArmed_ || rectActive_) endRect(false, Tell::Later);
 }
 
 Widget* ListView::contextTargetAt(int x, int y) {
@@ -1011,6 +1310,7 @@ VELO_NOINLINE bool ListView::typeAhead(char c, Uint64 now) {
 // --- Keys ---
 
 bool ListView::handleKey(const SDL_KeyboardEvent& key) {
+    if (rectActive_) return rectKey(key); // Esc gives up the rectangle
     if (isEditing()) {
         if (key.down) contextRow_ = focusedRow();
         return editKey(key);
@@ -1081,7 +1381,7 @@ bool ListView::handleKey(const SDL_KeyboardEvent& key) {
 // --- Mouse ---
 
 bool ListView::updateHot() {
-    const bool free    = resizing_ < 0 && !overBar(pointer_.x, pointer_.y) && !draggingBar();
+    const bool free    = resizing_ < 0 && !rectActive_ && !overBar(pointer_.x, pointer_.y) && !draggingBar();
     const int divider  = free ? dividerAt(pointer_.x, pointer_.y) : -1;
     const int header   = free && divider < 0 ? headerAt(pointer_.x, pointer_.y) : -1;
     const size_t row   = free ? rowIndexAt(pointer_.x, pointer_.y) : kNone;
@@ -1107,6 +1407,7 @@ bool ListView::handleEvent(const SDL_Event& e) {
                 return true; // The drag has the pointer from here on
             }
         }
+        if ((rectArmed_ || rectActive_) && rectMotion(x, y)) return true; // The rectangle has it
         pointer_ = {x, y};
         if (isEditing()) {
             // The I-beam over the box, and a selection being dragged
@@ -1122,10 +1423,19 @@ bool ListView::handleEvent(const SDL_Event& e) {
         return updateHot() || dirty;
     }
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        // Another press ends a rectangle, as it is drawn, and does what it does
+        if (rectActive_ && (e.button.button == SDL_BUTTON_LEFT || e.button.button == SDL_BUTTON_RIGHT)) {
+            endRect(false, Tell::Now);
+        }
         return isEditing() ? pressedEditing(e.button) : pressed(e.button);
     case SDL_EVENT_MOUSE_BUTTON_UP: {
         if (e.button.button == (dragRight_ ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT)) dragArmed_ = false;
         if (e.button.button != SDL_BUTTON_LEFT) return false;
+        rectArmed_ = false;
+        if (rectActive_) {
+            endRect(false, Tell::Now); // Wherever it is released: the selection stays as drawn
+            return true;
+        }
         if (editPressed_) {
             editPressed_ = false;
             editor_.handleEvent(e); // Ends its drag
@@ -1152,6 +1462,7 @@ VELO_NOINLINE bool ListView::pressed(const SDL_MouseButtonEvent& button) {
         return ScrollViewer::handleEvent(event);
     }
     if (!left && button.button != SDL_BUTTON_RIGHT) return false;
+    rectArmed_ = false;
     if (!left) contextRow_.reset(); // Unless it is on a row: the menu is for none
 
     if (inHeader(x, y)) {
@@ -1206,9 +1517,10 @@ VELO_NOINLINE bool ListView::pressed(const SDL_MouseButtonEvent& button) {
         return true;
     }
     if (row == kNone) {
-        // Below the last row
+        // The background, below the last row or right of the last column
         pendingSelect_ = lastPressed_ = kNone;
         if (!ctrl && !shift && selection_.clear()) selectionChanged();
+        armRect(x, y, ctrl, shift); // Dragged from here, it draws a rectangle
         return true;
     }
     const bool again = button.clicks == 2 && lastPressed_ == row;
@@ -1330,6 +1642,10 @@ const std::string& ListView::toolTipAt(int x, int y, Uint64& part) {
     // Parts: 1 + column for a header, and from 1024 on a row, plus 1 + column
     // for one of its cells
     part = 0;
+    if (rectActive_) {
+        static const std::string none; // Nothing shows while a rectangle is drawn
+        return none;
+    }
     if (overEditor(x, y)) return toolTip(); // Not the cell's under it
     if (inHeader(x, y)) {
         const int column = dividerAt(x, y) < 0 ? columnAt(x) : -1;
@@ -1402,7 +1718,8 @@ void ListView::layout(const SDL_Rect& rect) {
         scrollToRow(row);
     }
     placeEditor();
-    updateHot(); // The rows may have moved under the pointer
+    updateHot();  // The rows may have moved under the pointer
+    if (rectActive_) updateRect(); // And under a rectangle being drawn
 }
 
 void ListView::render(RenderContext& ctx) {
@@ -1425,6 +1742,24 @@ void ListView::render(RenderContext& ctx) {
     if (isEditing() && editor_.bounds.w > 0) {
         ClipScope clip(renderer, view); // Under the header and the bars, as its row
         if (!clip.empty()) editor_.render(ctx);
+    }
+    if (rectActive_) {
+        // The rectangle being drawn, over the rows and under the header and
+        // the bars: the selection color, outlined in the accent color
+        ClipScope clip(renderer, view);
+        const SDL_Rect rect = rectInWindow();
+        if (!clip.empty() && rect.w > 0 && rect.h > 0) {
+            const int line = std::min(px(1), std::min(rect.w, rect.h));
+            SDL_Color fill = theme.selectionBg; // Opaque in some themes, where it is drawn behind text
+            fill.a         = std::min(fill.a, kRectAlpha);
+            setColor(renderer, fill);
+            fillRect(renderer, rect);
+            setColor(renderer, enabled ? theme.accentNormal : theme.accentDisabled);
+            fillRect(renderer, {rect.x, rect.y, rect.w, line});
+            fillRect(renderer, {rect.x, rect.y + rect.h - line, rect.w, line});
+            fillRect(renderer, {rect.x, rect.y + line, line, rect.h - 2 * line});
+            fillRect(renderer, {rect.x + rect.w - line, rect.y + line, line, rect.h - 2 * line});
+        }
     }
 
     // The header, over whatever the rows left at its place
@@ -1516,8 +1851,9 @@ void ListView::renderRows(RenderContext& ctx, TTF_Font* font, int originX, int f
     const int padding = px(size.cellPadding), iconSize = px(kIconSize);
     const int radius = px(theme.cornerRadius), barHeight = px(size.barHeight);
     const int insetX = px(size.shadeInsetX), insetY = px(size.shadeInsetY);
-    const int rowsWidth = std::max(columnsWidth(), view.w);
+    const int rowsWidth = columnsWidth(); // A row ends with its last column, as in Explorer
     const int columns   = columnCount();
+    const bool shaded   = rowsWidth > 2 * insetX; // There is a row to shade
     for (size_t row = first; row <= last; ++row) {
         RowSlot& slot = *slotFor(row);
         if (!slot.asked) {
@@ -1530,15 +1866,15 @@ void ListView::renderRows(RenderContext& ctx, TTF_Font* font, int originX, int f
 
         // As in the tree view: a selected row is shaded and marked with an
         // accent bar, the hovered one shaded on top
-        const bool selected = selection_.contains(row);
+        const bool selected = shaded && selection_.contains(row);
         if (selected) fillRoundedRect(renderer, face, radius, theme.menuHighlight);
-        if (row == hotRow_ && enabled) fillRoundedRect(renderer, face, radius, theme.menuHighlight);
+        if (row == hotRow_ && enabled && shaded) fillRoundedRect(renderer, face, radius, theme.menuHighlight);
         if (selected) {
             fillRoundedRect(renderer, {face.x, cy - barHeight / 2, px(3), barHeight}, px(1),
                             enabled ? theme.accentNormal : theme.accentDisabled);
         }
-        if (row == ring) strokeRoundedRect(renderer, face, radius, theme.focusRing, px(1));
-        if (row == dropRow_) {
+        if (row == ring && shaded) strokeRoundedRect(renderer, face, radius, theme.focusRing, px(1));
+        if (row == dropRow_ && shaded) {
             // Where a drag would drop: shaded and outlined in the accent color, selected or not
             fillRoundedRect(renderer, face, radius, theme.toolChecked);
             strokeRoundedRect(renderer, face, radius, theme.accentNormal, px(1));

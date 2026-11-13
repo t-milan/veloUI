@@ -90,9 +90,13 @@ ctest --test-dir build --output-on-failure
     scrolling, 5,000,000 and 10,000,000 rows at 300%; in windows that only
     the rows in view are asked for (and nothing for an unchanged repaint),
     a glide 150,000,000 pixels down, the context menu's row and the
-    tooltips of cut cells and rows
+    tooltips of cut cells and rows; rows ending with their last column, and
+    a rectangle dragged from the background: the rows it touches, growing
+    and shrinking, Ctrl, Shift and Ctrl+Shift, the focused row, scrolling
+    past each edge and with the wheel, Esc, what ends it and its callback,
+    1,000,000 rows, 150%, after an edit
   - drag and drop: starting a drag from a list view (one row, a kept
-    selection, Ctrl, none below the last row or when refused) and from a
+    selection, Ctrl, none from the background or when refused) and from a
     tree view (no selection on the press, a click still selecting), the
     highlight, effect and label following the answers, modifier keys and
     the right button, a drop calling back once, Esc, the other button and
@@ -184,3 +188,25 @@ real one (see [Drag and drop](drag-and-drop.md)):
 - Scrolling and expanding under a held drag follow the clock, as tooltips
   do: shorten the waits with `Application::setDragTimes({scrollDelay,
   expandDelay})`, then `SDL_Delay()` and `processEvents()`.
+
+### Selection rectangles in tests
+
+A list view's [rectangle](list-view.md#selecting-by-dragging-a-rectangle) is
+driven by queued events too:
+
+- Press the left button on the background (right of the last column, or
+  below the last row; `rowAt()` returns nothing there) and move further than
+  the drag distance (12 px is safe): `isSelectingRect()` is true from then
+  on. Plain motion events do; no button state is needed.
+- Ctrl and Shift are read at the press, from `SDL_SetModState()`.
+- After each move, read `selectedRanges()`, `focusedRow()` and
+  `selectionRect()`.
+- Send the moves and the release to the list view's window, also for points
+  outside it (negative, or past its edges), as SDL does while a button is
+  held. Release the button, or tap Esc, to end it.
+- Scrolling past an edge follows the clock, without a delay: move the
+  pointer past the viewport's edge, then `SDL_Delay()` and
+  `processEvents()` until `offset()` is where the test wants it.
+- The wheel and the scroll keys scroll during the drag. On these drivers the
+  pointer stays where the last motion event put it, also when the window
+  hovers again what scrolled under it.

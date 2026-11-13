@@ -83,7 +83,10 @@ it isn't asked again for that press, and the press goes on as a press.
   click. With `onDragStarting` set, a Ctrl+press on a selected row keeps it
   selected too, and unselects it on the release instead, unless a drag
   began.
-- A press below the last row starts no drag.
+- A press on a list view's background, below the last row or right of the
+  last column, starts no drag: it may
+  [draw a rectangle](list-view.md#selecting-by-dragging-a-rectangle) that
+  selects rows.
 
 **Tree view** (`onDragStarting(item, rightButton)`): while it is set, a left
 press on a row neither selects the item nor calls `onItemClicked`; the

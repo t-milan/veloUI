@@ -1,8 +1,8 @@
 // ListView: the set of selected rows, markup and its errors, columns and the
 // header (resizing, fitting, hiding, clicks), selecting with the mouse and
 // the keys, type-ahead, scrolling, a million rows and more, then in windows:
-// asking only for the rows in view, context menus and tooltips, and editing
-// a cell in place.
+// asking only for the rows in view, context menus and tooltips, editing a
+// cell in place, and selecting by dragging a rectangle from the background.
 #include <velo/Application.h>
 #include <velo/Document.h>
 #include <velo/ListView.h>
@@ -2067,4 +2067,786 @@ TEST_CASE(list_view_edit_box_has_the_text_boxes_menu) {
     Uint64 part = 7;
     CHECK(t.list.toolTipAt(box.x + 5, box.y + 5, part).empty());
     CHECK_EQ(part, Uint64{0});
+}
+
+// --- Rows end with their last column; selecting by dragging a rectangle ---
+
+namespace {
+
+constexpr SDL_Keymod kCtrlShift = static_cast<SDL_Keymod>(SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT);
+
+// The list fixture 500 wide: the columns end at x 390, with background right
+// of them, and what the rectangle's callback was told
+struct RectFixture : ListFixture {
+    static constexpr int kBeside = 450; // Right of the last column, at 100%
+    int ended = 0;
+
+    explicit RectFixture(size_t count = 20, float atScale = 1.0f) : ListFixture(count, atScale) {
+        layOut(500);
+        list.onSelectionRectEnded = [this] { ++ended; };
+    }
+
+    // A press on the background beside a row in view, with the keys held at the press only
+    void pressBeside(size_t row, SDL_Keymod mod = SDL_KMOD_NONE) {
+        SDL_SetModState(mod);
+        press(kBeside, at(row).y);
+        SDL_SetModState(SDL_KMOD_NONE);
+    }
+    void moveTo(size_t row, int x = 300) { move(x, at(row).y); } // A row in view
+    void releaseAt(size_t row) { release(300, at(row).y); }
+    std::string rect() const {
+        const std::optional<SDL_Rect> r = list.selectionRect();
+        if (!r) return "(none)";
+        return std::to_string(r->x) + "," + std::to_string(r->y) + "," + std::to_string(r->w) + "," + std::to_string(r->h);
+    }
+    // Runs the ticks that are due, up to count of them, as the window would
+    void ticks(int count) {
+        for (int i = 0; i < count; ++i) {
+            const Uint64 due = list.nextTick();
+            if (!due) return;
+            list.tick(due);
+        }
+    }
+};
+
+} // namespace
+
+TEST_CASE(list_view_rows_end_with_their_last_column) {
+    RectFixture t(20);
+    CHECK_EQ(t.list.rowRect(2).x, 10);
+    CHECK_EQ(t.list.rowRect(2).w, 380); // The columns', not the viewport's 488
+    const int y = t.at(2).y;
+    CHECK(t.list.rowAt(389, y) == std::optional<size_t>(2));
+    CHECK(!t.list.rowAt(390, y));
+
+    // A press there is a press on the background, as below the last row
+    t.click(1);
+    t.click(3, SDL_KMOD_LCTRL);
+    SDL_SetModState(SDL_KMOD_LCTRL);
+    t.press(450, y);
+    t.release(450, y);
+    SDL_SetModState(SDL_KMOD_NONE);
+    CHECK_EQ(t.selected(), std::string("1,3"));
+    t.selections = 0;
+    t.press(450, y);
+    t.release(450, y);
+    CHECK_EQ(t.selected(), std::string("(none)"));
+    CHECK_EQ(t.focused(), std::string("3"));
+    CHECK_EQ(t.selections, 1);
+    t.press(450, y, 2); // A double-click does nothing
+    t.release(450, y);
+    CHECK(t.log.empty());
+    CHECK(!t.list.isSelectingRect());
+
+    // A right press is for the background's menu
+    t.click(1);
+    t.rightPress(450, y);
+    CHECK(!t.list.contextRow());
+    CHECK_EQ(t.selected(), std::string("(none)"));
+
+    // No row's tooltip
+    Uint64 part = 7;
+    t.list.rowToolTip = [](size_t) -> std::string_view { return "A row"; };
+    t.list.setToolTip("Files");
+    CHECK_EQ(t.list.toolTipAt(389, y, part), std::string("A row"));
+    CHECK_EQ(t.list.toolTipAt(390, y, part), std::string("Files"));
+    CHECK_EQ(part, Uint64{0});
+
+    // The edge scrolls with the columns: wider than the view, the rows fill it
+    t.layOut(300);
+    CHECK_EQ(t.list.viewport().w, 288);
+    CHECK(t.list.rowAt(297, y) == std::optional<size_t>(2));
+    t.list.scrollTo(92, 0);
+    CHECK_EQ(t.list.rowRect(2).x, 10 - 92);
+    CHECK(t.list.rowAt(297, y) == std::optional<size_t>(2));
+
+    // Without a column there is no row to press
+    t.list.clearColumns();
+    CHECK(!t.list.rowAt(50, y));
+    CHECK_EQ(t.list.rowRect(2).w, 0);
+}
+
+TEST_CASE(list_view_rectangle_selects_the_rows_it_touches) {
+    RectFixture t(20);
+    t.click(7);
+    t.selections = 0;
+    const int y2 = t.at(2).y; // 212
+    t.pressBeside(2);
+    CHECK_EQ(t.selected(), std::string("(none)")); // The press, as ever
+    CHECK_EQ(t.selections, 1);
+    CHECK_EQ(t.focused(), std::string("7"));
+    CHECK(!t.list.isSelectingRect());
+    CHECK(!t.list.selectionRect());
+    t.move(448, y2 + 2); // Not past the drag distance
+    CHECK(!t.list.isSelectingRect());
+
+    t.move(430, y2);
+    CHECK(t.list.isSelectingRect());
+    CHECK_EQ(t.rect(), std::string("430,212,21,1"));
+    CHECK_EQ(t.selected(), std::string("(none)")); // Only right of the last column
+    CHECK_EQ(t.selections, 1);
+    CHECK_EQ(t.focused(), std::string("7"));
+
+    t.moveTo(2);
+    CHECK_EQ(t.rect(), std::string("300,212,151,1"));
+    CHECK_EQ(t.selected(), std::string("2"));
+    CHECK_EQ(t.focused(), std::string("2"));
+    CHECK_EQ(t.selections, 2);
+    t.moveTo(5);
+    CHECK_EQ(t.selected(), std::string("2-5"));
+    CHECK_EQ(t.focused(), std::string("5")); // The row under the pointer
+    CHECK_EQ(t.selections, 3);
+    t.move(200, t.at(5).y + 3); // The same rows: nobody is told
+    CHECK_EQ(t.selections, 3);
+
+    t.moveTo(3); // Shrinking gives rows back
+    CHECK_EQ(t.selected(), std::string("2-3"));
+    CHECK_EQ(t.selections, 4);
+    t.moveTo(0); // Above the press
+    CHECK_EQ(t.selected(), std::string("0-2"));
+    CHECK_EQ(t.focused(), std::string("0"));
+    CHECK_EQ(t.rect(), std::string("300,148,151,65"));
+    t.move(389, t.at(0).y); // The last pixel of the last column
+    CHECK_EQ(t.selected(), std::string("0-2"));
+    t.move(390, t.at(0).y); // Past it: no row is touched
+    CHECK_EQ(t.selected(), std::string("(none)"));
+    CHECK_EQ(t.focused(), std::string("7")); // Where it was
+    CHECK_EQ(t.selections, 6);
+
+    t.moveTo(4);
+    CHECK_EQ(t.ended, 0);
+    t.releaseAt(4);
+    CHECK(!t.list.isSelectingRect());
+    CHECK(!t.list.selectionRect());
+    CHECK_EQ(t.ended, 1);
+    CHECK_EQ(t.selected(), std::string("2-4"));
+    CHECK_EQ(t.focused(), std::string("4"));
+    CHECK_EQ(t.selections, 7);
+
+    // The button is free again
+    t.moveTo(8);
+    CHECK_EQ(t.selected(), std::string("2-4"));
+    CHECK_EQ(t.ended, 1);
+
+    // Shift goes on from the row the rectangle left focused
+    t.click(9, SDL_KMOD_LSHIFT);
+    CHECK_EQ(t.selected(), std::string("4-9"));
+}
+
+TEST_CASE(list_view_rectangle_from_below_the_last_row) {
+    RectFixture t(4); // The rows end at y 260
+    t.press(50, 300);
+    t.move(50, 280);
+    CHECK(t.list.isSelectingRect());
+    CHECK_EQ(t.selected(), std::string("(none)"));
+    t.move(60, 250);
+    CHECK_EQ(t.selected(), std::string("3"));
+    CHECK_EQ(t.focused(), std::string("3"));
+    t.move(60, 140);
+    CHECK_EQ(t.selected(), std::string("0-3"));
+    CHECK_EQ(t.focused(), std::string("0"));
+    t.move(60, 200);
+    CHECK_EQ(t.selected(), std::string("2-3"));
+    t.move(60, 270);
+    CHECK_EQ(t.selected(), std::string("(none)"));
+    CHECK_EQ(t.focused(), std::string("(none)"));
+    t.move(60, 200);
+
+    // Released far outside: it ends all the same, and the selection stays
+    t.release(-2000, 5000);
+    CHECK(!t.list.isSelectingRect());
+    CHECK_EQ(t.ended, 1);
+    CHECK_EQ(t.selected(), std::string("2-3"));
+    CHECK_EQ(t.focused(), std::string("2"));
+}
+
+TEST_CASE(list_view_rectangle_toggles_with_ctrl_and_adds_with_shift) {
+    RectFixture t(20);
+    const auto select = [&] { t.list.setSelection({{1, 3}, {6, 6}}); };
+
+    // Ctrl: its rows are toggled against the selection before it
+    select();
+    t.selections = 0;
+    t.pressBeside(2, SDL_KMOD_LCTRL); // The keys count as they are at the press
+    CHECK_EQ(t.selected(), std::string("1-3,6"));
+    t.moveTo(7);
+    CHECK_EQ(t.selected(), std::string("1,4-5,7"));
+    t.moveTo(4);
+    CHECK_EQ(t.selected(), std::string("1,4,6")); // Rows 5 to 7 are back as they were
+    t.move(RectFixture::kBeside, t.at(4).y);
+    CHECK_EQ(t.selected(), std::string("1-3,6"));
+    t.moveTo(6);
+    CHECK_EQ(t.selected(), std::string("1,4-5"));
+    t.releaseAt(6);
+    CHECK_EQ(t.selected(), std::string("1,4-5"));
+    CHECK_EQ(t.selections, 4);
+
+    // Shift: added to it
+    select();
+    t.pressBeside(2, SDL_KMOD_LSHIFT);
+    CHECK_EQ(t.selected(), std::string("1-3,6"));
+    t.moveTo(7);
+    CHECK_EQ(t.selected(), std::string("1-7"));
+    t.moveTo(4);
+    CHECK_EQ(t.selected(), std::string("1-4,6"));
+    t.releaseAt(4);
+
+    // Ctrl+Shift too
+    select();
+    t.selections = 0;
+    t.pressBeside(8, kCtrlShift);
+    t.moveTo(5);
+    CHECK_EQ(t.selected(), std::string("1-3,5-8"));
+    t.moveTo(6); // Row 5 leaves, 6 was selected anyway
+    CHECK_EQ(t.selected(), std::string("1-3,6-8"));
+    t.releaseAt(6);
+    CHECK_EQ(t.selections, 2);
+    CHECK_EQ(t.ended, 3);
+}
+
+TEST_CASE(list_view_rectangle_starts_only_from_the_background) {
+    RectFixture t(20);
+
+    // Not from a row
+    const SDL_Point p = t.at(2);
+    t.press(p.x, p.y);
+    t.move(p.x + 40, p.y + 100);
+    CHECK(!t.list.isSelectingRect());
+    CHECK_EQ(t.selected(), std::string("2"));
+    t.release(p.x + 40, p.y + 100);
+
+    // A press and a release without much of a move is a press
+    t.selections = 0;
+    t.pressBeside(3);
+    t.move(RectFixture::kBeside + 2, t.at(3).y + 1);
+    t.release(RectFixture::kBeside + 2, t.at(3).y + 1);
+    CHECK(!t.list.isSelectingRect());
+    CHECK_EQ(t.selected(), std::string("(none)"));
+    CHECK_EQ(t.selections, 1);
+    t.moveTo(6); // The press is over
+    CHECK(!t.list.isSelectingRect());
+
+    // Not with the right button, nor from the header
+    t.rightPress(RectFixture::kBeside, t.at(3).y);
+    t.moveTo(6);
+    CHECK(!t.list.isSelectingRect());
+    t.press(RectFixture::kBeside, 110);
+    t.moveTo(6);
+    CHECK(!t.list.isSelectingRect());
+    t.release(300, t.at(6).y);
+
+    // Not in a single-select list view
+    t.list.setSingleSelect(true);
+    t.click(1);
+    t.pressBeside(3);
+    t.moveTo(6);
+    CHECK(!t.list.isSelectingRect());
+    CHECK_EQ(t.selected(), std::string("(none)"));
+    t.releaseAt(6);
+    CHECK_EQ(t.ended, 0);
+
+    // Turning that on ends one
+    t.list.setSingleSelect(false);
+    t.pressBeside(3);
+    t.moveTo(6);
+    CHECK_EQ(t.selected(), std::string("3-6"));
+    t.list.setSingleSelect(true);
+    CHECK(!t.list.isSelectingRect());
+    CHECK_EQ(t.selected(), std::string("3"));
+    CHECK_EQ(t.ended, 1);
+}
+
+TEST_CASE(list_view_rectangle_scrolls_past_the_top_and_bottom) {
+    RectFixture t(100);
+    const SDL_Rect view = t.list.viewport(); // 10,132 488x320
+    t.pressBeside(2);
+    t.move(300, view.y + 100);
+    CHECK_EQ(t.list.nextTick(), Uint64{0}); // Nothing to scroll for inside
+    t.move(300, view.y + view.h + 200); // Far below: the rows in view for now
+    CHECK_EQ(t.selected(), std::string("2-9"));
+    CHECK(t.list.nextTick() != 0);
+    t.selections = 0;
+
+    // The pointer stays still, the rows scroll in and are taken
+    t.ticks(1);
+    CHECK_EQ(t.list.offset().y, 28); // 1800 px a second, 16 ms
+    t.ticks(9);
+    const int down = t.list.offset().y;
+    CHECK(down >= 250 && down <= 300);
+    CHECK_EQ(t.selected(), "2-" + std::to_string((down + view.h - 1) / kRow));
+    CHECK_EQ(t.focused(), std::to_string((down + view.h - 1) / kRow));
+    CHECK(t.selections >= 5);
+    // The corner at the press went out of view with its row
+    CHECK_EQ(t.rect(), std::string("300,132,151,320"));
+
+    // Just past the edge it is slow
+    t.move(300, view.y + view.h);
+    t.ticks(10);
+    const int slow = t.list.offset().y - down;
+    CHECK(slow > 0 && slow < 60);
+
+    // Up, over the header, until the top
+    t.move(300, view.y - 80);
+    t.ticks(1000);
+    CHECK_EQ(t.list.offset().y, 0);
+    CHECK_EQ(t.list.nextTick(), Uint64{0});
+    CHECK_EQ(t.selected(), std::string("0-2"));
+    CHECK_EQ(t.focused(), std::string("0"));
+    CHECK_EQ(t.rect(), std::string("300,132,151,81"));
+
+    // It stops with the rectangle
+    t.move(300, view.y + view.h + 200);
+    CHECK(t.list.nextTick() != 0);
+    t.release(300, view.y + view.h + 200);
+    CHECK_EQ(t.list.nextTick(), Uint64{0});
+    const int stopped = t.list.offset().y;
+    t.list.tick(SDL_GetTicks() + 1000);
+    CHECK_EQ(t.list.offset().y, stopped);
+}
+
+TEST_CASE(list_view_rectangle_scrolls_past_the_sides) {
+    RectFixture t(4);
+    t.layOut(300); // Narrower than the columns: 80 px to scroll
+    const SDL_Rect view = t.list.viewport();
+    CHECK_EQ(t.list.maxOffset().x, 80);
+    t.press(50, 300); // Below the rows
+    t.move(view.x + view.w + 100, 200);
+    CHECK_EQ(t.selected(), std::string("2-3"));
+    t.ticks(100);
+    CHECK_EQ(t.list.offset().x, 80);
+    CHECK_EQ(t.list.nextTick(), Uint64{0}); // As far as it goes
+    CHECK_EQ(t.selected(), std::string("2-3"));
+    // The corner at the press scrolled out to the left, with its column
+    CHECK_EQ(t.rect(), std::string("10,200,300,101"));
+
+    t.move(view.x - 30, 200);
+    t.ticks(100);
+    CHECK_EQ(t.list.offset().x, 0);
+    CHECK_EQ(t.rect(), std::string("10,200,41,101"));
+    t.release(view.x - 30, 200);
+
+    // Where the columns fit, nothing scrolls sideways
+    t.layOut(500);
+    t.press(50, 300);
+    t.move(900, 200);
+    CHECK_EQ(t.list.nextTick(), Uint64{0});
+    CHECK_EQ(t.selected(), std::string("2-3"));
+    t.move(900, 140); // A rectangle wider than the columns takes their rows
+    CHECK_EQ(t.selected(), std::string("0-3"));
+}
+
+TEST_CASE(list_view_rectangle_grows_with_the_wheel) {
+    RectFixture t(100);
+    t.pressBeside(1);
+    t.moveTo(8);
+    CHECK_EQ(t.selected(), std::string("1-8"));
+    t.selections = 0;
+    t.wheel(-2.0f); // 96 px down
+    CHECK_EQ(t.list.offset().y, 96);
+    CHECK(t.list.isSelectingRect());
+    CHECK_EQ(t.selected(), std::string("1-11")); // The press stays with row 1
+    CHECK_EQ(t.focused(), std::string("11"));
+    CHECK_EQ(t.selections, 1);
+    CHECK_EQ(t.rect(), std::string("300,132,151,273"));
+    t.wheel(2.0f);
+    CHECK_EQ(t.selected(), std::string("1-8"));
+    t.list.scrollTo(0, 64); // From code as well
+    CHECK_EQ(t.selected(), std::string("1-10"));
+    t.release(300, 404);
+    CHECK_EQ(t.selected(), std::string("1-10"));
+}
+
+TEST_CASE(list_view_escape_takes_back_what_the_rectangle_selected) {
+    RectFixture t(20);
+    t.list.setSelection({{1, 3}});
+    t.list.setFocusedRow(3);
+    t.selections = 0;
+    t.pressBeside(5, SDL_KMOD_LCTRL);
+    t.moveTo(2);
+    CHECK_EQ(t.selected(), std::string("1,4-5"));
+    CHECK_EQ(t.focused(), std::string("2"));
+    CHECK_EQ(t.selections, 1);
+
+    // The list view's own keys wait until it is done
+    CHECK(!t.key(SDLK_DOWN));
+    CHECK(!t.key(SDLK_A, SDL_KMOD_LCTRL));
+    CHECK_EQ(t.selected(), std::string("1,4-5"));
+
+    CHECK(t.key(SDLK_ESCAPE));
+    CHECK(!t.list.isSelectingRect());
+    CHECK_EQ(t.ended, 1);
+    CHECK_EQ(t.selected(), std::string("1-3"));
+    CHECK_EQ(t.focused(), std::string("3"));
+    CHECK_EQ(t.selections, 2);
+
+    // The moves until the release do nothing, nor does the release
+    t.moveTo(7);
+    t.releaseAt(7);
+    CHECK_EQ(t.selected(), std::string("1-3"));
+    CHECK_EQ(t.selections, 2);
+    CHECK_EQ(t.ended, 1);
+    CHECK(!t.key(SDLK_ESCAPE)); // With none drawn, Esc isn't the list view's
+
+    // Without Ctrl, the press itself cleared the selection: that is what comes back
+    t.pressBeside(5);
+    t.moveTo(2);
+    CHECK_EQ(t.selected(), std::string("2-5"));
+    CHECK(t.key(SDLK_ESCAPE));
+    CHECK_EQ(t.selected(), std::string("(none)"));
+    CHECK_EQ(t.focused(), std::string("3"));
+    t.releaseAt(2);
+}
+
+TEST_CASE(list_view_changed_data_ends_a_rectangle) {
+    RectFixture t(20);
+    t.pressBeside(2);
+    t.moveTo(5);
+    t.list.refreshRows(0, 19); // The rows show something else: it goes on
+    CHECK(t.list.isSelectingRect());
+    CHECK_EQ(t.selected(), std::string("2-5"));
+
+    // A selection set from code stays until the rectangle next moves
+    t.list.setSelection({{9, 9}});
+    CHECK(t.list.isSelectingRect());
+    CHECK_EQ(t.selected(), std::string("9"));
+    t.selections = 0;
+    t.moveTo(4);
+    CHECK_EQ(t.selected(), std::string("2-4"));
+    CHECK_EQ(t.selections, 1);
+
+    t.list.refresh();
+    CHECK(!t.list.isSelectingRect());
+    CHECK_EQ(t.ended, 1);
+    CHECK_EQ(t.selected(), std::string("(none)"));
+    t.moveTo(6);
+    t.releaseAt(6);
+    CHECK_EQ(t.selected(), std::string("(none)"));
+    CHECK_EQ(t.ended, 1);
+
+    // With Ctrl, the rectangle's rows are applied to what the app set
+    t.pressBeside(2, SDL_KMOD_LCTRL);
+    t.moveTo(4);
+    CHECK_EQ(t.selected(), std::string("2-4"));
+    t.list.selectRange(3, 8);
+    CHECK_EQ(t.selected(), std::string("3-8"));
+    t.moveTo(4);
+    CHECK_EQ(t.selected(), std::string("2,5-8"));
+    t.list.clearSelection();
+    CHECK_EQ(t.selected(), std::string("(none)"));
+    t.moveTo(5);
+    CHECK_EQ(t.selected(), std::string("2-5"));
+    t.list.selectRow(12); // Also the focused row, for when it touches no row
+    t.move(RectFixture::kBeside, t.at(5).y);
+    CHECK_EQ(t.selected(), std::string("12"));
+    CHECK_EQ(t.focused(), std::string("12"));
+    t.moveTo(5);
+    CHECK_EQ(t.selected(), std::string("2-5,12"));
+
+    // The app may change the rows from the callback that says it has gone
+    t.list.onSelectionRectEnded = [&] {
+        ++t.ended;
+        CHECK(!t.list.isSelectingRect());
+        t.list.setItemCount(7);
+        t.list.setSelection({{1, 2}});
+    };
+    t.releaseAt(5);
+    CHECK_EQ(t.ended, 2);
+    CHECK_EQ(t.list.itemCount(), size_t{7});
+    CHECK_EQ(t.selected(), std::string("1-2"));
+
+    // setItemCount() ends one, and the callback runs once the count is set
+    size_t countThen             = 0;
+    t.list.onSelectionRectEnded = [&] {
+        ++t.ended;
+        countThen = t.list.itemCount();
+    };
+    t.pressBeside(2);
+    t.moveTo(4);
+    CHECK(t.list.isSelectingRect());
+    t.list.setItemCount(30);
+    CHECK(!t.list.isSelectingRect());
+    CHECK_EQ(t.ended, 3);
+    CHECK_EQ(countThen, size_t{30});
+    CHECK_EQ(t.selected(), std::string("(none)"));
+    t.release(300, 200);
+
+    // A press that didn't move yet is forgotten too
+    t.pressBeside(2);
+    t.list.refresh();
+    t.moveTo(4);
+    CHECK(!t.list.isSelectingRect());
+    CHECK_EQ(t.ended, 3);
+}
+
+TEST_CASE(list_view_rectangle_over_a_million_rows) {
+    RectFixture t(1000000);
+    std::vector<RowRange> even;
+    even.reserve(500000);
+    for (size_t row = 0; row < 1000000; row += 2) even.push_back({row, row});
+    t.list.setSelection(even);
+
+    // Ctrl: every row the rectangle scrolls over is toggled
+    t.pressBeside(0, SDL_KMOD_LCTRL);
+    t.moveTo(9);
+    CHECK_EQ(t.list.selectedCount(), size_t{500000});
+    CHECK(!t.list.isSelected(0) && t.list.isSelected(1) && t.list.isSelected(9) && t.list.isSelected(10) &&
+          !t.list.isSelected(11));
+    t.list.scrollTo(0, INT_MAX);
+    CHECK_EQ(t.list.selectedCount(), size_t{500000});
+    CHECK(t.list.isSelected(999999) && !t.list.isSelected(999998) && t.list.isSelected(1) && !t.list.isSelected(0));
+    CHECK_EQ(t.list.selectedRanges().size(), size_t{500000});
+    t.list.scrollTo(0, 0); // And given back
+    CHECK(t.list.isSelected(999998) && !t.list.isSelected(999999) && t.list.isSelected(9) && t.list.isSelected(10));
+    CHECK_EQ(t.list.selectedCount(), size_t{500000});
+    t.releaseAt(9);
+
+    // Shift: all of them are one range
+    t.pressBeside(0, SDL_KMOD_LSHIFT);
+    t.moveTo(9);
+    t.list.scrollTo(0, INT_MAX);
+    CHECK_EQ(t.selected(), std::string("0-999999"));
+    t.list.scrollTo(0, 0);
+    CHECK_EQ(t.list.selectedCount(), size_t{500005}); // Rows 0 to 9, and the even rows after them
+    CHECK(t.list.isSelected(8) && t.list.isSelected(9) && t.list.isSelected(10) && !t.list.isSelected(11));
+    CHECK(t.key(SDLK_ESCAPE));
+    CHECK_EQ(t.list.selectedCount(), size_t{500000});
+    CHECK(!t.list.isSelected(0) && t.list.isSelected(1) && t.list.isSelected(10));
+}
+
+TEST_CASE(list_view_rectangle_at_150_percent) {
+    RectFixture t(40, 1.5f); // 750 px wide: 48 px rows, the columns 570 px
+    const SDL_Rect view = t.list.viewport();
+    CHECK_EQ(t.list.rowRect(2).w, 570);
+    const int beside = view.x + 650, y2 = t.list.rowRect(2).y + 10;
+    CHECK(!t.list.rowAt(beside, y2));
+    t.press(beside, y2);
+    t.move(view.x + 100, t.list.rowRect(4).y + 10);
+    CHECK(t.list.isSelectingRect());
+    CHECK_EQ(t.selected(), std::string("2-4"));
+    CHECK_EQ(t.rect(), std::to_string(view.x + 100) + "," + std::to_string(y2) + ",551,97");
+
+    // Past the edge it scrolls as fast for the eye: 1800 logical pixels a second
+    t.move(view.x + 100, view.y + view.h + 500);
+    t.ticks(1);
+    CHECK_EQ(t.list.offset().y, 43);
+    t.release(view.x + 100, view.y + view.h + 500);
+    CHECK_EQ(t.ended, 1);
+}
+
+// --- Rectangles in a window ---
+
+TEST_CASE(list_view_rectangle_in_a_window) {
+    WindowFixture t(100);
+    int selections = 0, ended = 0, drags = 0;
+    t.list.onSelectionChanged   = [&] { ++selections; };
+    t.list.onSelectionRectEnded = [&] { ++ended; };
+    t.list.onDragStarting       = [&](bool) -> std::optional<velo::DragData> {
+        ++drags;
+        return std::nullopt;
+    };
+    const SDL_Rect view = t.list.viewport();
+    const int beside    = view.x + 420; // The columns are 350 wide
+    const auto draw     = [&](size_t from, size_t to) {
+        mouseButton(t.window, SDL_EVENT_MOUSE_BUTTON_DOWN, beside, t.at(from).y);
+        mouseMove(t.window, beside - 20, t.at(from).y);
+        mouseMove(t.window, t.at(to).x, t.at(to).y);
+        t.run();
+    };
+    const auto letGo = [&] {
+        mouseButton(t.window, SDL_EVENT_MOUSE_BUTTON_UP, beside, view.y + 10);
+        t.run();
+    };
+
+    draw(2, 5);
+    CHECK(t.list.isSelectingRect());
+    CHECK(t.window.focusedWidget() == &t.list);
+    CHECK_EQ(ranges(t.list.selectedRanges()), std::string("2-5"));
+    CHECK_EQ(selections, 1);
+    CHECK_EQ(drags, 0); // No drag of rows from the background
+    CHECK(!t.f.app.isDragging());
+
+    // No tooltip while it is drawn
+    Uint64 part = 0;
+    CHECK(t.list.toolTipAt(t.at(3).x, t.at(3).y, part).empty());
+    CHECK(!t.window.toolTipWidget());
+
+    // It is drawn over the rows: outlined in the accent color
+    {
+        const SDL_Rect rect = *t.list.selectionRect();
+        CHECK_EQ(rect.x, t.at(5).x);
+        CHECK_EQ(rect.w, beside - t.at(5).x + 1);
+        SDL_Surface* frame = SDL_RenderReadPixels(SDL_GetRenderer(t.window.sdlWindow()), nullptr);
+        CHECK(frame != nullptr);
+        if (frame) {
+            const SDL_Color accent = t.window.theme().accentNormal;
+            Uint8 r = 0, g = 0, b = 0, a = 0;
+            SDL_ReadSurfacePixel(frame, rect.x, rect.y + rect.h / 2, &r, &g, &b, &a); // Its left edge
+            CHECK(r == accent.r && g == accent.g && b == accent.b);
+            SDL_ReadSurfacePixel(frame, rect.x + rect.w - 1, rect.y + rect.h - 1, &r, &g, &b, &a); // A corner
+            CHECK(r == accent.r && g == accent.g && b == accent.b);
+            Uint8 r2 = 0, g2 = 0, b2 = 0;
+            SDL_ReadSurfacePixel(frame, beside - 10, rect.y + 5, &r, &g, &b, &a);  // Inside, on the background
+            SDL_ReadSurfacePixel(frame, beside + 10, rect.y + 5, &r2, &g2, &b2, &a); // Outside
+            CHECK(r != r2 || g != g2 || b != b2);
+            CHECK(!(r == accent.r && g == accent.g && b == accent.b)); // Translucent
+            SDL_DestroySurface(frame);
+        }
+    }
+
+    // The scroll keys scroll, as the wheel does, and the rectangle grows; the list view's own keys wait
+    const int pointerY = t.at(5).y; // Where draw() left the pointer
+    tap(t.window, SDLK_PAGEDOWN);
+    t.run();
+    CHECK(t.list.offset().y > 0);
+    CHECK(t.list.isSelectingRect());
+    CHECK_EQ(ranges(t.list.selectedRanges()),
+             "2-" + std::to_string((pointerY - view.y + t.list.offset().y) / kRow));
+    tap(t.window, SDLK_A, SDL_KMOD_LCTRL);
+    t.run();
+    CHECK(t.list.selectedCount() < 100);
+    t.list.scrollTo(0, 0);
+    t.run();
+    CHECK_EQ(ranges(t.list.selectedRanges()), std::string("2-5"));
+    selections = 1;
+
+    // Esc, through the window: the selection is back, and the button free
+    tap(t.window, SDLK_ESCAPE);
+    t.run();
+    CHECK(!t.list.isSelectingRect());
+    CHECK_EQ(ranges(t.list.selectedRanges()), std::string("(none)"));
+    CHECK_EQ(ended, 1);
+    mouseMove(t.window, t.at(7).x, t.at(7).y);
+    letGo();
+    CHECK_EQ(ranges(t.list.selectedRanges()), std::string("(none)"));
+    CHECK_EQ(ended, 1);
+
+    // Held past the bottom edge, it scrolls by the clock
+    mouseButton(t.window, SDL_EVENT_MOUSE_BUTTON_DOWN, beside, t.at(2).y);
+    mouseMove(t.window, t.at(2).x, view.y + view.h + 60);
+    t.run();
+    CHECK(t.list.isSelectingRect());
+    const Uint64 until = SDL_GetTicks() + 3000;
+    while (t.list.offset().y < 100 && SDL_GetTicks() < until) {
+        SDL_Delay(5);
+        t.run();
+    }
+    CHECK(t.list.offset().y >= 100);
+    CHECK_EQ(ranges(t.list.selectedRanges()), "2-" + std::to_string((t.list.offset().y + view.h - 1) / kRow));
+
+    // Released outside the window: it ends, and stays as drawn
+    const std::string drawn = ranges(t.list.selectedRanges());
+    mouseButton(t.window, SDL_EVENT_MOUSE_BUTTON_UP, -300, 2000);
+    t.run();
+    CHECK(!t.list.isSelectingRect());
+    CHECK_EQ(ended, 2);
+    const int stopped = t.list.offset().y;
+    SDL_Delay(40);
+    t.run();
+    CHECK_EQ(t.list.offset().y, stopped);
+    CHECK_EQ(ranges(t.list.selectedRanges()), drawn);
+    t.list.scrollTo(0, 0);
+    t.run();
+
+    // The window is deactivated
+    draw(1, 3);
+    CHECK(t.list.isSelectingRect());
+    windowEvent(t.window, SDL_EVENT_WINDOW_FOCUS_LOST);
+    t.run();
+    CHECK(!t.list.isSelectingRect());
+    CHECK_EQ(ended, 3);
+    CHECK_EQ(ranges(t.list.selectedRanges()), std::string("1-3"));
+    windowEvent(t.window, SDL_EVENT_WINDOW_FOCUS_GAINED);
+    letGo();
+
+    // A menu opens
+    draw(4, 6);
+    CHECK(t.list.isSelectingRect());
+    CHECK(t.window.showContextMenu(t.list));
+    t.run();
+    CHECK(!t.list.isSelectingRect());
+    CHECK_EQ(ended, 4);
+    CHECK_EQ(ranges(t.list.selectedRanges()), std::string("4-6"));
+    tap(t.window, SDLK_ESCAPE);
+    letGo();
+    CHECK(!t.window.openContextMenu());
+
+    // The right button pressed meanwhile ends it, and is a right press: on a row it took in
+    draw(4, 6);
+    mouseButton(t.window, SDL_EVENT_MOUSE_BUTTON_DOWN, t.at(5).x, t.at(5).y, SDL_BUTTON_RIGHT);
+    t.run();
+    CHECK(!t.list.isSelectingRect());
+    CHECK_EQ(ended, 5);
+    CHECK_EQ(ranges(t.list.selectedRanges()), std::string("4-6"));
+    CHECK(t.list.contextRow() == std::optional<size_t>(5));
+    mouseButton(t.window, SDL_EVENT_MOUSE_BUTTON_UP, t.at(5).x, t.at(5).y, SDL_BUTTON_RIGHT);
+    t.run();
+    tap(t.window, SDLK_ESCAPE); // Its menu
+    letGo();
+
+    // The list view is disabled, or hidden
+    draw(1, 2);
+    t.list.setEnabled(false);
+    CHECK(!t.list.isSelectingRect());
+    CHECK_EQ(ended, 6);
+    CHECK_EQ(ranges(t.list.selectedRanges()), std::string("1-2"));
+    t.list.setEnabled(true);
+    letGo();
+    draw(3, 4);
+    t.list.setVisible(false);
+    CHECK(!t.list.isSelectingRect());
+    CHECK_EQ(ended, 7);
+    CHECK_EQ(ranges(t.list.selectedRanges()), std::string("3-4"));
+    t.list.setVisible(true);
+    letGo();
+
+    // A dialog opens
+    draw(1, 2);
+    Window& dialog = t.window.openDialog(R"(<Window title="Dialog" width="200" height="100"><Label text="Hello" /></Window>)");
+    t.run();
+    CHECK(!t.list.isSelectingRect());
+    CHECK_EQ(ended, 8);
+    dialog.close();
+    t.run();
+}
+
+TEST_CASE(list_view_press_after_an_edit_commits_it_and_draws_a_rectangle) {
+    EditFixture t;
+    int ended                   = 0;
+    t.list.onSelectionRectEnded = [&] { ++ended; };
+    CHECK(t.list.beginEdit(2));
+    t.type("renamed");
+    const SDL_Rect view = t.list.viewport();
+    const int beside    = view.x + 420; // Right of the columns
+
+    mouseButton(t.window, SDL_EVENT_MOUSE_BUTTON_DOWN, beside, t.at(1).y);
+    t.run();
+    CHECK(!t.list.isEditing());
+    CHECK_EQ(t.commits(), std::string("2/0=renamed"));
+    CHECK(!t.list.isSelectingRect());
+    mouseMove(t.window, beside - 30, t.at(1).y);
+    mouseMove(t.window, t.at(4).x, t.at(4).y);
+    t.run();
+    CHECK(t.list.isSelectingRect());
+    CHECK_EQ(ranges(t.list.selectedRanges()), std::string("1-4"));
+
+    // An edit begun meanwhile takes the mouse: the rectangle goes
+    CHECK(t.list.beginEdit(3));
+    CHECK(t.list.isEditing());
+    CHECK(!t.list.isSelectingRect());
+    CHECK_EQ(ended, 1);
+    CHECK_EQ(ranges(t.list.selectedRanges()), std::string("1-4"));
+    mouseButton(t.window, SDL_EVENT_MOUSE_BUTTON_UP, t.at(4).x, t.at(4).y);
+    t.run();
+    t.list.cancelEdit();
+
+    // The focus moved elsewhere from code ends one too
+    mouseButton(t.window, SDL_EVENT_MOUSE_BUTTON_DOWN, beside, t.at(1).y);
+    mouseMove(t.window, t.at(3).x, t.at(3).y);
+    t.run();
+    CHECK(t.list.isSelectingRect());
+    CHECK(t.window.setFocus(&t.other));
+    t.run();
+    CHECK(!t.list.isSelectingRect());
+    CHECK_EQ(ended, 2);
+    CHECK_EQ(ranges(t.list.selectedRanges()), std::string("1-3"));
 }

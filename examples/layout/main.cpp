@@ -13,7 +13,8 @@
 // right-clicking it offers its compact rows. The Files tab holds a list view
 // of 100,000 rows that are made up as they scroll into view: click a header
 // to sort, drag a header's border to resize its column, type to find a name,
-// press F2 to rename a file in place.
+// press F2 to rename a file in place, and drag from beside the rows to select
+// them with a rectangle (Ctrl toggles them, Shift adds them).
 #include <velo/Application.h>
 #include <velo/ComboBox.h>
 #include <velo/Grid.h>
@@ -350,11 +351,15 @@ int main(int argc, char* argv[]) try {
         status->setText(count == 1 ? "Selected " + std::string(fileModel.cell(files->selectedRanges()[0].first, 0))
                                    : "Selected " + std::to_string(count) + " files");
     };
+    // A rectangle dragged from the background selects as it goes (onSelectionChanged); this is when it is done
+    files->onSelectionRectEnded = [&, files]() {
+        status->setText("Selected " + std::to_string(files->selectedCount()) + " files with a rectangle");
+    };
     files->onItemInvoked   = [&](size_t row) { status->setText("Opened " + std::string(fileModel.cell(row, 0))); };
     files->onColumnResized = [&, files](int column, int width) {
         status->setText(files->column(column)->header() + " is " + std::to_string(width) + " px wide");
     };
-    // Its context menu is for the row under the pointer, or for none below the rows
+    // Its context menu is for the row under the pointer, or for none on the background
     auto* openFile = window.getById<velo::MenuItem>("mnuOpenFile");
     files->contextMenu()->onOpening = [&window, files, openFile](velo::Widget&) {
         openFile->setEnabled(files->contextRow().has_value());

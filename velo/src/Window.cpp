@@ -11,6 +11,7 @@
 #include "velo/Widgets.h"
 
 #include <algorithm>
+#include <cstring>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -29,6 +30,13 @@ SDL_Event pointerOutside(SDL_WindowID windowID) {
     outside.motion.x        = -1.0f;
     outside.motion.y        = -1.0f;
     return outside;
+}
+
+// Drivers that know where the pointer is; without one (SDL's dummy and
+// offscreen drivers, in tests), it is where the last event said, as for drags
+bool hasGlobalPointer() {
+    const char* driver = SDL_GetCurrentVideoDriver();
+    return driver && std::strcmp(driver, "dummy") != 0 && std::strcmp(driver, "offscreen") != 0;
 }
 
 bool isTabStop(const Widget& widget) {
@@ -805,7 +813,13 @@ void Window::refreshHover() {
     const bool toRoot     = doc_.root && doc_.root->isEnabled() && doc_.root->isVisible();
     if (!toTrailing && !toRoot) return;
     SDL_Event motion = pointerOutside(SDL_GetWindowID(window_));
-    SDL_GetMouseState(&motion.motion.x, &motion.motion.y);
+    if (hasGlobalPointer()) {
+        SDL_GetMouseState(&motion.motion.x, &motion.motion.y);
+    } else {
+        // SDL's dummy and offscreen drivers, in tests: the pointer is where the last event said
+        motion.motion.x = static_cast<float>(tipPointer_.x);
+        motion.motion.y = static_cast<float>(tipPointer_.y);
+    }
     pointerInput(motion); // Another widget's tooltip may apply now
     if (toTrailing) dirty_ |= trailing->handleEvent(motion);
     if (toRoot) dirty_ |= doc_.root->handleEvent(motion);

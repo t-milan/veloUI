@@ -31,7 +31,8 @@ Start with the [README](../README.md) for building VeloUI and a first program.
   items loaded on demand, bold, italic and colored items
 - [List views](list-view.md): `ListView`, a details view of any number of
   rows that the app supplies as they come into view; columns, sorting
-  arrows, multiple selection, type-ahead, editing a cell in place
+  arrows, multiple selection, selecting by dragging a rectangle, type-ahead,
+  editing a cell in place
 - [Drag and drop](drag-and-drop.md): dragging rows of a list view and items
   of a tree view, within the app and to and from other programs; effects,
   the drop highlight and label, right-button drags
