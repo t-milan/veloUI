@@ -525,3 +525,117 @@ TEST_CASE(textbox_dialog_starts_with_text_input_and_enter_accepts) {
     CHECK_EQ(accepted, std::string("New"));
     CHECK(!window.hasDialog());
 }
+
+// --- Wrapping, as the box that renames an item under its icon ---
+
+namespace {
+
+// A wrapping box 96 px wide, with 80 px for text: ten 8 px characters a line
+struct WrapFixture {
+    TextBox box;
+    velo::LayoutContext ctx;
+
+    explicit WrapFixture(std::string text) : box(std::move(text)) {
+        ctx.measureText = [](const std::string& s) { return SDL_Point{static_cast<int>(s.size()) * kCharWidth, 16}; };
+        box.setWrapping(true);
+        box.measure(ctx);
+        place();
+    }
+    void place() { box.arrange({0, 0, 96, box.heightFor(96)}); }
+
+    bool key(SDL_Keycode code, SDL_Keymod mod = SDL_KMOD_NONE) {
+        SDL_KeyboardEvent e{};
+        e.type = SDL_EVENT_KEY_DOWN;
+        e.key  = code;
+        e.mod  = mod;
+        e.down = true;
+        return box.handleKey(e);
+    }
+    void clickAt(int x, int y) {
+        SDL_Event e{};
+        e.type          = SDL_EVENT_MOUSE_BUTTON_DOWN;
+        e.button.button = SDL_BUTTON_LEFT;
+        e.button.clicks = 1;
+        e.button.x      = static_cast<float>(x);
+        e.button.y      = static_cast<float>(y);
+        box.handleEvent(e);
+        e.type = SDL_EVENT_MOUSE_BUTTON_UP;
+        box.handleEvent(e);
+    }
+};
+
+} // namespace
+
+TEST_CASE(textbox_wraps_its_text_into_centered_lines) {
+    WrapFixture f("one two three four");
+    // "one two" (56 px) and "three four" (80 px): the space at the break is on neither
+    CHECK_EQ(f.box.lineCount(), 2);
+    // Its border (1 px each side), 2 px of padding each side, a line and a line skip
+    CHECK_EQ(f.box.heightFor(96), 2 + 4 + 16 + 16);
+    CHECK_EQ(f.box.heightFor(200), 2 + 4 + 16); // All on one line
+    CHECK_EQ(f.box.heightFor(56), 2 + 4 + 16 + 16 * 3); // "one", "two", "three", "four"
+    CHECK_EQ(f.box.heightFor(40), 2 + 4 + 16 + 16 * 5); // "thr", "ee", "fou", "r" too
+    CHECK_EQ(f.box.scrollOffset(), 0);
+
+    // Typing adds lines; the text stays one line of text
+    f.box.select(18, 18);
+    f.box.handleTextInput(" five");
+    CHECK_EQ(f.box.lineCount(), 3);
+    CHECK_EQ(f.box.getText(), std::string("one two three four five"));
+    f.box.handleTextInput("\nsix");
+    CHECK_EQ(f.box.getText(), std::string("one two three four five"));
+
+    // A word too wide for a line breaks between its characters
+    WrapFixture word("abcdefghijklmnopqrstuvwxy");
+    CHECK_EQ(word.box.lineCount(), 3);
+
+    // Off, it is one line, scrolled to the caret
+    f.box.setWrapping(false);
+    CHECK_EQ(f.box.lineCount(), 1);
+}
+
+TEST_CASE(textbox_wrapping_moves_the_caret_by_lines) {
+    WrapFixture f("one two three four");
+    f.box.select(18, 18); // At the end of "three four"
+    CHECK(f.key(SDLK_HOME));
+    CHECK_EQ(f.box.caret(), size_t(8)); // The start of its line
+    CHECK(f.key(SDLK_END));
+    CHECK_EQ(f.box.caret(), size_t(18));
+
+    // Up keeps where it is across: "four" ends at x 88; "one two" is
+    // centered, from 20 to 76, so its end is nearest
+    CHECK(f.key(SDLK_UP));
+    CHECK_EQ(f.box.caret(), size_t(7));
+    CHECK(f.key(SDLK_UP)); // The first line: taken, and nothing happens
+    CHECK_EQ(f.box.caret(), size_t(7));
+    // Down from x 76: 68 px into "three four", between "thre|e" and "three| four"
+    CHECK(f.key(SDLK_DOWN));
+    CHECK_EQ(f.box.caret(), size_t(16));
+    CHECK(f.key(SDLK_DOWN));
+    CHECK_EQ(f.box.caret(), size_t(16));
+
+    // Shift extends; Ctrl+Home and Ctrl+End go to the ends of the text
+    CHECK(f.key(SDLK_UP, SDL_KMOD_LSHIFT));
+    CHECK_EQ(f.box.selectedText(), std::string("o three fo"));
+    CHECK(f.key(SDLK_HOME, SDL_KMOD_LCTRL));
+    CHECK_EQ(f.box.caret(), size_t(0));
+    CHECK(f.key(SDLK_END, SDL_KMOD_LCTRL));
+    CHECK_EQ(f.box.caret(), size_t(18));
+
+    // Without wrapping, Up and Down are left to the window
+    f.box.setWrapping(false);
+    CHECK(!f.key(SDLK_UP));
+}
+
+TEST_CASE(textbox_wrapping_clicks_find_the_line) {
+    WrapFixture f("one two three four");
+    // The lines start 3 px down (38 px tall box, 32 px of lines), 16 px apart.
+    // "three four" starts at x 8: 28 px in is between "thr" and "thre".
+    f.clickAt(8 + 28, 3 + 16 + 5);
+    CHECK_EQ(f.box.caret(), size_t(8 + 3));
+    // "one two" starts at x 20
+    f.clickAt(20 + 8, 3 + 5);
+    CHECK_EQ(f.box.caret(), size_t(1));
+    f.clickAt(8, 36); // Below the lines, still in the box: the last line
+    CHECK_EQ(f.box.caret(), size_t(8));
+}

@@ -33,7 +33,8 @@ Start with the [README](../README.md) for building VeloUI and a first program.
 - [List views](list-view.md): `ListView`, a details view of any number of
   rows that the app supplies as they come into view; columns, sorting
   arrows, multiple selection, selecting by dragging a rectangle, type-ahead,
-  editing a cell in place
+  editing a cell in place; icons, list and tiles views, with icons and
+  thumbnails at any size
 - [Drag and drop](drag-and-drop.md): dragging rows of a list view and items
   of a tree view, within the app and to and from other programs; effects,
   the drop highlight and label, right-button drags
@@ -63,8 +64,9 @@ velo/include/velo/
   Icon.h                 WindowIcon: a window's icon at every size; the built-in app icon
   IconButton.h           flat toolbar button showing an image; checkable, grouped, dropdown menu
   Image.h                images from PNG, BMP and SVG files, SVG text or surfaces, drawn at any size
-  ListView.h             ListView and ListViewColumn: rows of cells under column headers, supplied by
-                         the app for the rows in view; RowSelection and RowRange
+  ListView.h             ListView and ListViewColumn: rows of cells under column headers, or icons,
+                         list and tiles views, supplied by the app for the rows in view; RowSelection
+                         and RowRange
   DragDrop.h             drag and drop: DropEffect, DragData, DragOver, DropFeedback, DropResult
   Markup.h               XAML-lite parser
   Menu.h                 MenuBar, MenuItem, ContextMenu and keyboard Shortcut parsing; menus that

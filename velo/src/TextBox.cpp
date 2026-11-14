@@ -2,7 +2,10 @@
 
 #include "velo/Menu.h"
 
+#include "TextWrap.h"
+
 #include <algorithm>
+#include <cstdlib>
 #include <utility>
 
 namespace velo {
@@ -97,8 +100,24 @@ void TextBox::setText(std::string_view newText) {
     undo_.clear();
     redo_.clear();
     lastEdit_ = Edit::None;
+    wrapLines();
     scrollToCaret();
     if (changed) invalidate(false); // The text doesn't size the box
+}
+
+void TextBox::setWrapping(bool wrap) {
+    if (wrap == wrapping_) return;
+    wrapping_ = wrap;
+    scrollX_  = 0;
+    wrapLines();
+    scrollToCaret();
+    invalidate(false);
+}
+
+int TextBox::heightFor(int width) const {
+    std::vector<Line> lines;
+    breakLines(width - 2 * px(paddingX_), lines);
+    return 2 * px(1) + 2 * px(kWrapPaddingY) + lineHeight_ + lineSkip() * (static_cast<int>(lines.size()) - 1);
 }
 
 std::string TextBox::selectedText() const {
@@ -135,12 +154,101 @@ SDL_Point TextBox::measureContent(const LayoutContext& ctx, SDL_Point) {
     font_        = styled_ ? ctx.fontFor(style_) : captionFont_ ? ctx.chromeFont() : ctx.font;
     measureText_ = ctx.measureText;
     lineHeight_  = ctx.textSize("Ag", font_).y;
+    lineSkip_    = ctx.lineSkip(font_);
     return {px(kDefaultWidth), std::max(lineHeight_ + px(kPaddingY) * 2, px(kMinHeight))};
 }
 
 void TextBox::layout(const SDL_Rect& rect) {
     bounds = rect;
+    wrapLines();     // Its lines may break elsewhere
     scrollToCaret(); // The visible width may have changed
+}
+
+// --- Wrapping ---
+
+int TextBox::spanWidth(size_t start, size_t end) const {
+    if (end <= start) return 0;
+    if (measureText_) return measureText_(text_.substr(start, end - start)).x;
+    int w = 0, h = 0;
+    if (font_) TTF_GetStringSize(font_, text_.c_str() + start, end - start, &w, &h);
+    return w;
+}
+
+void TextBox::breakLines(int width, std::vector<Line>& out) const {
+    out.clear();
+    if (width <= 0 || text_.empty()) { // Not laid out yet: one line
+        out.push_back({0, text_.size()});
+        return;
+    }
+    std::vector<std::string_view> views;
+    const std::string_view all(text_);
+    detail::wrapParagraph(all, width, [&](std::string_view part) {
+        const size_t start = static_cast<size_t>(part.data() - all.data());
+        return spanWidth(start, start + part.size());
+    }, views);
+    for (const std::string_view line : views) {
+        const size_t start = static_cast<size_t>(line.data() - all.data());
+        out.push_back({start, start + line.size()});
+    }
+    if (out.empty()) out.push_back({0, text_.size()});
+}
+
+void TextBox::wrapLines() {
+    if (!wrapping_) {
+        lines_.clear();
+        return;
+    }
+    breakLines(bounds.w - 2 * px(paddingX_), lines_);
+}
+
+size_t TextBox::lineOf(size_t index) const {
+    // The last line starting at or before it: a caret where a word was broken
+    // is at the start of the next line, one among the spaces of a break at
+    // the end of the line before
+    size_t line = 0;
+    while (line + 1 < lines_.size() && lines_[line + 1].start <= index) ++line;
+    return line;
+}
+
+int TextBox::lineLeft(size_t line) const {
+    const int padding = px(paddingX_);
+    const int room    = bounds.w - 2 * padding;
+    return bounds.x + padding + (room - spanWidth(lines_[line].start, lines_[line].end)) / 2;
+}
+
+int TextBox::linesTop() const {
+    const int height = lineHeight_ + lineSkip() * (static_cast<int>(lines_.size()) - 1);
+    return bounds.y + (bounds.h - height) / 2;
+}
+
+int TextBox::lineX(size_t index) const {
+    const size_t line = lineOf(index);
+    return lineLeft(line) + spanWidth(lines_[line].start, std::min(index, lines_[line].end));
+}
+
+size_t TextBox::indexOnLine(size_t line, int x) const {
+    const Line& on   = lines_[line];
+    const int target = x - lineLeft(line);
+    if (target <= 0) return on.start;
+    // The nearest boundary: widths only grow along the line
+    size_t best = on.start;
+    int bestDistance = target;
+    for (size_t i = on.start; i < on.end;) {
+        i                  = nextBoundary(text_, i);
+        const int distance = std::abs(spanWidth(on.start, i) - target);
+        if (distance >= bestDistance) break;
+        best         = i;
+        bestDistance = distance;
+    }
+    return best;
+}
+
+size_t TextBox::hitIndex(int x, int y) const {
+    if (!wrapping_ || lines_.empty()) return indexAt(x);
+    const int skip = std::max(lineSkip(), 1);
+    const int line = std::clamp((y - linesTop()) / skip - (y < linesTop() ? 1 : 0), 0,
+                                static_cast<int>(lines_.size()) - 1);
+    return indexOnLine(static_cast<size_t>(line), x);
 }
 
 int TextBox::textWidth(size_t bytes) const {
@@ -178,6 +286,10 @@ size_t TextBox::indexAt(int x) const {
 }
 
 void TextBox::scrollToCaret() {
+    if (wrapping_) {
+        scrollX_ = 0; // Every line fits across
+        return;
+    }
     const int view   = std::max(bounds.w - px(paddingX_) * 2, 1);
     const int caretW = px(1);
     const int caretX = textWidth(caret_);
@@ -246,6 +358,7 @@ void TextBox::replaceSelection(std::string_view replacement, Edit kind) {
 }
 
 void TextBox::textEdited() {
+    wrapLines();
     scrollToCaret();
     restartBlink();
     if (onTextChanged) onTextChanged();
@@ -401,11 +514,20 @@ bool TextBox::handleKey(const SDL_KeyboardEvent& key) {
         return true;
     }
     case SDLK_HOME:
-        moveCaret(0, shift);
+        moveCaret(wrapping_ && !ctrl ? lines_[lineOf(caret_)].start : 0, shift);
         return true;
     case SDLK_END:
-        moveCaret(text_.size(), shift);
+        moveCaret(wrapping_ && !ctrl ? lines_[lineOf(caret_)].end : text_.size(), shift);
         return true;
+    case SDLK_UP:
+    case SDLK_DOWN: {
+        if (!wrapping_ || ctrl) return false;
+        const size_t line = lineOf(caret_);
+        const bool up     = key.key == SDLK_UP;
+        if (up ? line == 0 : line + 1 >= lines_.size()) return true; // At the first or last line
+        moveCaret(indexOnLine(up ? line - 1 : line + 1, lineX(caret_)), shift);
+        return true;
+    }
     case SDLK_BACKSPACE:
         deleteBackward(ctrl);
         return true;
@@ -465,7 +587,7 @@ bool TextBox::handleEvent(const SDL_Event& e) {
             updateCursor();
         }
         if (!dragging_) return false;
-        const size_t to = indexAt(x);
+        const size_t to = hitIndex(x, y);
         if (to == caret_) return false;
         moveCaret(to, true);
         return true;
@@ -475,7 +597,7 @@ bool TextBox::handleEvent(const SDL_Event& e) {
         const bool inside = x >= bounds.x && x < bounds.x + bounds.w && y >= bounds.y && y < bounds.y + bounds.h;
         if (e.button.button == SDL_BUTTON_RIGHT && inside) {
             // For the context menu: outside the selection, the caret moves to the click
-            const size_t at = indexAt(x);
+            const size_t at = hitIndex(x, y);
             if (at < selectionStart() || at > selectionEnd() || !hasSelection()) moveCaret(at, false);
             return true;
         }
@@ -485,9 +607,9 @@ bool TextBox::handleEvent(const SDL_Event& e) {
         if (click == 3) {
             selectAll();
         } else if (click == 2) {
-            selectWordAt(indexAt(x));
+            selectWordAt(hitIndex(x, y));
         } else {
-            moveCaret(indexAt(x), (SDL_GetModState() & SDL_KMOD_SHIFT) != 0);
+            moveCaret(hitIndex(x, y), (SDL_GetModState() & SDL_KMOD_SHIFT) != 0);
             dragging_ = true;
         }
         return true;
@@ -528,6 +650,10 @@ void TextBox::render(RenderContext& ctx) {
     if (view.w <= 0 || view.h <= 0) return;
     ClipScope scope(renderer, view);
     if (scope.empty()) return;
+    if (wrapping_ && !lines_.empty()) {
+        renderWrapped(ctx, font, view);
+        return;
+    }
 
     const int originX = view.x - scrollX_;
     const int lineH   = lineHeight_ > 0 ? lineHeight_ : view.h;
@@ -559,6 +685,51 @@ void TextBox::render(RenderContext& ctx) {
     if (focused && caretOn_) {
         setDrawColor(renderer, theme.caret);
         fillRect(renderer, {originX + textWidth(caret_), lineY, px(1), lineH});
+    }
+}
+
+void TextBox::renderWrapped(RenderContext& ctx, TTF_Font* font, const SDL_Rect& view) {
+    const Theme& theme     = ctx.theme;
+    SDL_Renderer* renderer = ctx.renderer;
+    const bool focused     = isFocused();
+    const bool enabled     = isEnabled();
+    const int top          = linesTop();
+    const int skip         = lineSkip();
+    const int lineH        = lineHeight_ > 0 ? lineHeight_ : skip;
+
+    if (text_.empty()) {
+        if (!placeholder_.empty()) {
+            placeholderCache_.update(ctx, placeholder_, enabled ? theme.inputPlaceholder : theme.textDisabled, font);
+            if (placeholderCache_.texture) {
+                drawTexture(renderer, placeholderCache_.texture,
+                            {view.x + (view.w - placeholderCache_.width) / 2, top, placeholderCache_.width,
+                             placeholderCache_.height});
+            }
+        }
+    }
+    while (lineTexts_.size() < lines_.size()) lineTexts_.push_back(std::make_unique<CachedText>());
+    lineTexts_.resize(lines_.size());
+    for (size_t i = 0; i < lines_.size(); ++i) {
+        const Line& line = lines_[i];
+        const int y      = top + static_cast<int>(i) * skip;
+        const int left   = lineLeft(i);
+        if (focused && hasSelection()) { // Only while focused, as on one line
+            const size_t from = std::max(selectionStart(), line.start), to = std::min(selectionEnd(), line.end);
+            if (from < to) {
+                const int x = left + spanWidth(line.start, from);
+                setDrawColor(renderer, theme.selectionBg);
+                fillRect(renderer, {x, y, left + spanWidth(line.start, to) - x, lineH});
+            }
+        }
+        if (line.end <= line.start) continue;
+        CachedText& text = *lineTexts_[i];
+        text.update(ctx, text_.substr(line.start, line.end - line.start), enabled ? theme.textPrimary : theme.textDisabled,
+                    font);
+        if (text.texture) drawTexture(renderer, text.texture, {left, y + (lineH - text.height) / 2, text.width, text.height});
+    }
+    if (focused && caretOn_) {
+        setDrawColor(renderer, theme.caret);
+        fillRect(renderer, {lineX(caret_), top + static_cast<int>(lineOf(caret_)) * skip, px(1), lineH});
     }
 }
 

@@ -2,6 +2,7 @@
 
 #include "velo/Menu.h"
 #include "NoInline.h"
+#include "TextWrap.h"
 
 #include <algorithm>
 #include <utility>
@@ -299,72 +300,6 @@ SDL_Point TextMeasureCache::measure(const LayoutContext& ctx, const std::string&
     return size_;
 }
 
-namespace {
-
-bool isContinuationByte(char c) { return (static_cast<unsigned char>(c) & 0xC0) == 0x80; }
-
-// How many of candidates[first...] (ascending) fits() is true for, counting
-// from first: a binary search, as text gets no narrower when it gets longer
-template <typename Fits>
-size_t countFitting(const std::vector<size_t>& candidates, size_t first, Fits fits) {
-    size_t lo = first, hi = candidates.size(); // Fits before lo, doesn't from hi
-    while (lo < hi) {
-        const size_t mid = lo + (hi - lo) / 2;
-        if (fits(candidates[mid])) {
-            lo = mid + 1;
-        } else {
-            hi = mid;
-        }
-    }
-    return lo - first;
-}
-
-// Appends the lines of paragraph, which has no '\n', broken to fit maxWidth.
-// Returns true if it had to break it.
-template <typename Width>
-bool wrapParagraph(std::string_view paragraph, int maxWidth, Width width, std::vector<std::string_view>& lines) {
-    if (maxWidth == kUnbounded || width(paragraph) <= maxWidth) {
-        lines.push_back(paragraph);
-        return false;
-    }
-
-    // Where the words end: before each run of spaces, and at the end
-    std::vector<size_t> wordEnds;
-    for (size_t i = 1; i <= paragraph.size(); ++i) {
-        if (i == paragraph.size() || (paragraph[i] == ' ' && paragraph[i - 1] != ' ')) wordEnds.push_back(i);
-    }
-
-    size_t start = 0, word = 0; // The line's start, and the first word that ends after it
-    while (start < paragraph.size()) {
-        while (wordEnds[word] <= start) ++word;
-        auto fits = [&](size_t end) { return width(paragraph.substr(start, end - start)) <= maxWidth; };
-
-        // As many words as fit or, if even the first is too wide, as many of its
-        // characters, at least one
-        size_t end       = 0;
-        const size_t fit = countFitting(wordEnds, word, fits);
-        if (fit > 0) {
-            end = wordEnds[word + fit - 1];
-        } else {
-            std::vector<size_t> chars;
-            for (size_t i = start + 1; i <= wordEnds[word]; ++i) {
-                if (i == wordEnds[word] || !isContinuationByte(paragraph[i])) chars.push_back(i);
-            }
-            end = chars[std::max<size_t>(countFitting(chars, 0, fits), 1) - 1];
-        }
-        lines.push_back(paragraph.substr(start, end - start));
-
-        const bool wordEnded = fit > 0 || end == wordEnds[word];
-        start                = end;
-        if (wordEnded) {
-            while (start < paragraph.size() && paragraph[start] == ' ') ++start; // Spaces at the break
-        }
-    }
-    return true;
-}
-
-} // namespace
-
 // WrappedText::wrap() stays out of WrappedText::measure() (VELO_NOINLINE), so
 // a measure that changes nothing stays cheap
 
@@ -406,7 +341,7 @@ VELO_NOINLINE void WrappedText::wrap(const LayoutContext& ctx, const std::string
         const size_t end           = all.find('\n', start);
         std::string_view paragraph = all.substr(start, end == std::string_view::npos ? end : end - start);
         if (!paragraph.empty() && paragraph.back() == '\r') paragraph.remove_suffix(1);
-        broken_ |= wrapParagraph(paragraph, maxWidth, width, lines);
+        broken_ |= detail::wrapParagraph(paragraph, maxWidth, width, lines);
         if (end == std::string_view::npos) break;
         start = end + 1;
     }

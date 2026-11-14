@@ -61,7 +61,8 @@ ctest --test-dir build --output-on-failure
     Tab, the focus moving on, letting go of a press, Enter and Esc, radio
     groups, scroll viewers, combo boxes, disabled tabs and tab controls
   - text boxes: editing, UTF-8, selection, word movement, undo, mouse,
-    scrolling, caret blinking, text input routing, clipboard
+    scrolling, caret blinking, text input routing, clipboard; wrapping:
+    the lines and the height they take, Up/Down, Home/End and clicks by line
   - check boxes and radio buttons: markup, toggling, radio groups, their Tab
     order and arrow keys
   - images: PNG, BMP and SVG files told apart by their contents, SVG sizes
@@ -115,6 +116,20 @@ ctest --test-dir build --output-on-failure
     and shrinking, Ctrl, Shift and Ctrl+Shift, the focused row, scrolling
     past each edge and with the wheel, Esc, what ends it and its callback,
     1,000,000 rows, 150%, after an edit
+  - list view views: `view`, `iconsize` and `tilecolumns` in markup and
+    their errors; the Icons, List and Tiles views' cells at a few widths,
+    heights and scales, the background between them, the List view's
+    columns fitting their names up to 320 px and measured as they come into
+    view without moving what shows, the wheel scrolling it sideways; the
+    keys in two dimensions, the selection, focus and anchor kept across
+    views, flowing anew when resized and `onScrolled` for it, the rectangle
+    over cells (lines and columns, Ctrl, Shift, cells leaving it); in
+    windows `rowIcon` asked at the size drawn, again after `setIconSize()`,
+    `setViewMode()` and a new scale, with `onIconSizeChanged` and
+    `Window::onScaleChanged`, images let go of as items scroll out and after
+    refreshes, tiles' columns, renaming under an icon and beside it, the
+    focused item's whole name, drops on cells, Ctrl+wheel and a million
+    items in each view
   - drag and drop: starting a drag from a list view (one row, a kept
     selection, Ctrl, none from the background or when refused) and from a
     tree view (no selection on the press, a click still selecting), the

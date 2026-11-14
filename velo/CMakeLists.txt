@@ -12,6 +12,7 @@ add_library(velo STATIC
     src/IconButton.cpp
     src/Image.cpp
     src/ListView.cpp
+    src/ListViewViews.cpp
     src/Markup.cpp
     src/Menu.cpp
     src/MessageBox.cpp

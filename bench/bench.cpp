@@ -9,6 +9,7 @@
 #include <velo/Document.h>
 #include <velo/Grid.h>
 #include <velo/Icon.h>
+#include <velo/Image.h>
 #include <velo/ListView.h>
 #include <velo/Markup.h>
 #include <velo/TabControl.h>
@@ -326,6 +327,64 @@ void benchRendering(SDL_Renderer* renderer, TTF_Font* font, TTF_Font* captionFon
             SDL_RenderPresent(renderer);
         }));
     }
+
+    // The same 1,000,000 items in the other views, with a 256 px picture as
+    // every item's icon (drawn at the view's size; its textures made once)
+    SDL_Surface* pixels = SDL_CreateSurface(256, 192, SDL_PIXELFORMAT_RGBA32);
+    SDL_FillSurfaceRect(pixels, nullptr, SDL_MapSurfaceRGBA(pixels, 90, 140, 200, 255));
+    const std::shared_ptr<const velo::Image> picture = velo::Image::fromSurface(pixels);
+    SDL_DestroySurface(pixels);
+    list.rowIcon  = [&](size_t, int) { return picture; };
+    list.rowStyle = [](size_t) {
+        velo::ListView::RowStyle style;
+        style.thumbnail = true;
+        return style;
+    };
+    struct View {
+        const char* name;
+        velo::ListViewMode mode;
+        int icons;
+    };
+    for (const View view : {View{"icons view, 48 px", velo::ListViewMode::Icons, 48}, View{"icons view, 256 px", velo::ListViewMode::Icons, 256},
+                            View{"list view, List", velo::ListViewMode::List, 16}, View{"tiles view", velo::ListViewMode::Tiles, 48}}) {
+        list.clearSelection();
+        list.setViewMode(view.mode);
+        list.setIconSize(view.icons);
+        list.setItemCount(1000000);
+        list.measure(ttf);
+        list.arrange({0, 0, 800, 600});
+        list.scrollTo(0, 0);
+        drawList();
+        const bool across = view.mode == velo::ListViewMode::List;
+        const int step    = across ? list.viewport().w : list.viewport().h;
+        const int most    = across ? list.maxOffset().x : list.maxOffset().y;
+        auto scrollTo     = [&](int at) { across ? list.scrollTo(at, 0) : list.scrollTo(0, at); };
+        auto at           = [&] { return across ? list.offset().x : list.offset().y; };
+        char name[96];
+        size_t count = 1000000;
+        std::snprintf(name, sizeof name, "%s: set the count", view.name);
+        report(name, measureNs(2000, [&] { list.setItemCount(count ^= 1); }));
+        drawList();
+        std::snprintf(name, sizeof name, "%s: repaint, nothing changed", view.name);
+        report(name, measureNs(1000, drawList));
+        std::snprintf(name, sizeof name, "%s: select all + repaint", view.name);
+        report(name, measureNs(500, [&] {
+            list.selectAll();
+            drawList();
+        }));
+        list.clearSelection();
+        std::snprintf(name, sizeof name, "%s: scroll a page + repaint", view.name);
+        report(name, measureNs(100, [&] {
+            scrollTo((at() + step) % (most - step));
+            drawList();
+        }));
+        std::snprintf(name, sizeof name, "%s: far jump + repaint", view.name);
+        report(name, measureNs(100, [&] {
+            scrollTo((at() + 7777777) % (most - step));
+            drawList();
+        }));
+    }
+    list.setViewMode(velo::ListViewMode::Details);
 
     SDL_RenderClear(renderer);
     SDL_RenderPresent(renderer);

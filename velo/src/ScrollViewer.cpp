@@ -192,6 +192,19 @@ bool ScrollViewer::scrollTo(int x, int y, Scroll how) {
     return true;
 }
 
+void ScrollViewer::shiftOffset(int dx, int dy) {
+    if (dx == 0 && dy == 0) return;
+    offset_.x += dx;
+    offset_.y += dy;
+    target_.x += dx;
+    target_.y += dy;
+    glide_.x += dx;
+    glide_.y += dy;
+    if (dragging_ == Part::Horizontal) dragOffset_ += dx;
+    if (dragging_ == Part::Vertical) dragOffset_ += dy;
+    scrolled();
+}
+
 bool ScrollViewer::scrollBy(int dx, int dy, Scroll how) {
     const SDL_Point from = how == Scroll::Smooth && glides() ? target_ : offset_;
     return scrollTo(from.x + dx, from.y + dy, how);

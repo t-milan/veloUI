@@ -798,9 +798,21 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
     } else if (node.tag == "ListView") {
         // Its children are its columns, not widgets
         checkAttributes(node, {"compact", "singleselect", "vscroll", "hscroll", "scrollstep", "smoothscroll",
-                               "smoothscrolltime"});
+                               "smoothscrolltime", "view", "iconsize", "tilecolumns"});
         auto list = std::make_unique<ListView>();
         list->setCompact(attrs.flag("compact", false));
+        list->setViewMode(attrs.keyword("view", ListViewMode::Details,
+                                        {{"details", ListViewMode::Details}, {"icons", ListViewMode::Icons},
+                                         {"list", ListViewMode::List}, {"tiles", ListViewMode::Tiles}},
+                                        "'details', 'icons', 'list' or 'tiles'"));
+        list->setIconSize(attrs.number("iconsize", ListView::kDefaultIconSize, ListView::kMinIconSize, ListView::kMaxIconSize));
+        std::vector<int> tiles;
+        for (const double column : attrs.decimals("tilecolumns")) {
+            if (column < 0 || column != std::floor(column) || column > 10000) {
+                attrs.invalid("tilecolumns", attrs.text("tilecolumns"), "column indexes separated by commas, such as '2,3'");
+            }
+            tiles.push_back(static_cast<int>(column));
+        }
         list->setSingleSelect(attrs.flag("singleselect", false));
         list->setVerticalScrollBar(scrollBar(attrs, "vscroll", list->verticalScrollBar()));
         list->setHorizontalScrollBar(scrollBar(attrs, "hscroll", list->horizontalScrollBar()));
@@ -827,6 +839,7 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
             column.setResizable(columnAttrs.flag("resizable", true));
             column.setVisible(columnAttrs.flag("visible", true));
         }
+        list->setTileColumns(std::move(tiles)); // Of the columns now there
         applyCommonAttributes(*list, node);
         registerId(*list, node, doc);
         addContextMenu(*list, node, doc);

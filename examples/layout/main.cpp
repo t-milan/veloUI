@@ -234,8 +234,8 @@ int main(int argc, char* argv[]) try {
                             </TreeView>
                         </ScrollViewer>
                     </TabItem>
-                    <TabItem header="Files" tooltip="A list view of 100,000 rows">
-                        <ListView id="lstFiles" compact="true" margin="0,12,0,0" smoothscroll="true">
+                    <TabItem header="Files" tooltip="A list view of 100,000 rows: Ctrl+wheel changes the view">
+                        <ListView id="lstFiles" compact="true" margin="0,12,0,0" smoothscroll="true" tilecolumns="2,3">
                             <ListViewColumn header="Name" width="190" minwidth="80" />
                             <ListViewColumn header="Date modified" width="120" />
                             <ListViewColumn header="Type" width="110" />
@@ -245,6 +245,15 @@ int main(int argc, char* argv[]) try {
                                 <MenuItem id="mnuRenameFile" header="Rena_me" shortcut="F2" />
                                 <MenuItem id="mnuSelectAllFiles" header="Select _All" shortcut="Ctrl+A" />
                                 <Separator />
+                                <MenuItem header="_View">
+                                    <MenuItem id="mnuViewXL" header="E_xtra large icons" group="view" />
+                                    <MenuItem id="mnuViewLarge" header="_Large icons" group="view" />
+                                    <MenuItem id="mnuViewMedium" header="_Medium icons" group="view" />
+                                    <MenuItem id="mnuViewSmall" header="_Small icons" group="view" />
+                                    <MenuItem id="mnuViewList" header="L_ist" group="view" />
+                                    <MenuItem id="mnuViewDetails" header="_Details" group="view" checked="true" />
+                                    <MenuItem id="mnuViewTiles" header="_Tiles" group="view" />
+                                </MenuItem>
                                 <MenuItem id="mnuCompactFiles" header="_Compact" checked="true" />
                             </ContextMenu>
                         </ListView>
@@ -514,13 +523,61 @@ int main(int argc, char* argv[]) try {
     fileModel.sort();
     const std::shared_ptr<velo::Image> fileIcon = velo::Image::fromSvg(
         R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M3.5 1.5h6l3 3v10h-9z" fill="#fff" stroke="#7a7a7a"/><path d="M9.5 1.5v3h3" fill="none" stroke="#7a7a7a"/></svg>)");
+    // The PNG images have thumbnails, made up from the file's number at the
+    // size asked for. The list view holds them while it shows them; the demo
+    // keeps only a weak reference, so they go when the list view lets go.
+    struct Thumbnails {
+        std::unordered_map<Uint32, std::weak_ptr<const velo::Image>> made; // By file
+        int pixels = 0; // The size they were made at
+
+        std::shared_ptr<const velo::Image> get(Uint32 file, int size) {
+            if (size != pixels) {
+                made.clear();
+                pixels = size;
+            }
+            if (auto image = made[file].lock()) return image;
+            const Uint32 hash = Files::mix(file + 101);
+            const bool tall   = hash % 3 == 0; // A portrait now and then
+            const int w = tall ? size * 3 / 4 : size, h = tall ? size : size * 2 / 3;
+            SDL_Surface* surface = SDL_CreateSurface(std::max(w, 1), std::max(h, 1), SDL_PIXELFORMAT_RGBA32);
+            if (!surface) return nullptr;
+            // A sky over hills, in the file's own colors
+            const Uint8 r = static_cast<Uint8>(hash), g = static_cast<Uint8>(hash >> 8), b = static_cast<Uint8>(hash >> 16);
+            for (int y = 0; y < surface->h; ++y) {
+                Uint32* row = reinterpret_cast<Uint32*>(static_cast<Uint8*>(surface->pixels) + y * surface->pitch);
+                for (int x = 0; x < surface->w; ++x) {
+                    const int hill = surface->h * 2 / 3 + static_cast<int>(surface->h / 8 * SDL_sin(x * 6.28 / surface->w + hash % 7));
+                    const int t    = 255 * y / std::max(surface->h, 1);
+                    row[x] = y < hill ? SDL_MapSurfaceRGBA(surface, static_cast<Uint8>((r + 2 * 140) / 3), static_cast<Uint8>((g + 2 * 190) / 3), static_cast<Uint8>(255 - t / 4), 255)
+                                      : SDL_MapSurfaceRGBA(surface, static_cast<Uint8>(r / 2), static_cast<Uint8>(120 + g / 3), static_cast<Uint8>(b / 4), 255);
+                }
+            }
+            std::shared_ptr<const velo::Image> image = velo::Image::fromSurface(surface);
+            SDL_DestroySurface(surface);
+            made[file] = image;
+            if (made.size() > 4096) { // Forget the ones gone
+                for (auto it = made.begin(); it != made.end();) it = it->second.expired() ? made.erase(it) : std::next(it);
+            }
+            return image;
+        }
+    };
+    auto thumbnails = std::make_shared<Thumbnails>();
     auto* files     = window.getById<velo::ListView>("lstFiles");
     files->cellText = [&fileModel](size_t row, int column) { return fileModel.cell(row, column); };
-    files->rowIcon  = [fileIcon](size_t) -> const velo::Image* { return fileIcon.get(); };
-    files->rowStyle = [&fileModel](size_t row) {
+    auto isPicture  = [&fileModel](size_t row) { return Files::mix(fileModel.order[row]) % 4 == 1; }; // The PNG images
+    files->rowIcon  = [&fileModel, fileIcon, thumbnails, isPicture](size_t row, int pixels) -> std::shared_ptr<const velo::Image> {
+        if (pixels < 32 || !isPicture(row)) return fileIcon; // Thumbnails only show from 32 px
+        return thumbnails->get(fileModel.order[row], pixels);
+    };
+    files->rowStyle = [&fileModel, files, isPicture](size_t row) {
         velo::ListView::RowStyle style;
-        style.dimmed = fileModel.order[row] % 23 == 22; // A "hidden" file now and then
+        style.dimmed    = fileModel.order[row] % 23 == 22; // A "hidden" file now and then
+        style.thumbnail = isPicture(row) && files->iconPixels() >= 32;
         return style;
+    };
+    // A new size: the thumbnails made for the old one go once the list view lets go of them
+    files->onIconSizeChanged = [&](int pixels) {
+        status->setText("Icons are " + std::to_string(pixels) + " px now");
     };
     files->setItemCount(kFiles);
     files->setSortIndicator(0, true);
@@ -587,6 +644,59 @@ int main(int argc, char* argv[]) try {
     };
     auto* compactFiles    = window.getById<velo::MenuItem>("mnuCompactFiles");
     compactFiles->onClick = [files, compactFiles]() { files->setCompact(compactFiles->isChecked()); };
+
+    // Views, as Explorer's View menu, and Ctrl+wheel through them: details,
+    // list, small icons, then icons growing to 256 px, and tiles last
+    struct View {
+        const char* item;
+        velo::ListViewMode mode;
+        int size;
+    };
+    static const View kViews[] = {
+        {"mnuViewDetails", velo::ListViewMode::Details, 16}, {"mnuViewList", velo::ListViewMode::List, 16},
+        {"mnuViewTiles", velo::ListViewMode::Tiles, 48},     {"mnuViewSmall", velo::ListViewMode::Icons, 16},
+        {"mnuViewMedium", velo::ListViewMode::Icons, 48},    {"mnuViewLarge", velo::ListViewMode::Icons, 96},
+        {"mnuViewXL", velo::ListViewMode::Icons, 256},
+    };
+    auto showView = [&window, files](velo::ListViewMode mode, int size) {
+        files->setViewMode(mode);
+        if (mode == velo::ListViewMode::Icons) files->setIconSize(size);
+        for (const View& view : kViews) { // The menu shows the view, or none between the named sizes
+            const bool shown = view.mode == mode && (mode != velo::ListViewMode::Icons || view.size == size);
+            window.getById<velo::MenuItem>(view.item)->setChecked(shown);
+        }
+    };
+    for (const View& view : kViews) {
+        window.getById<velo::MenuItem>(view.item)->onClick = [showView, view]() { showView(view.mode, view.size); };
+    }
+    files->onZoom = [files, showView](float notches, SDL_Point) {
+        // Larger icons away from you: through tiles, list and details below 16 px, as Explorer
+        using Mode    = velo::ListViewMode;
+        const int dir = notches > 0 ? 1 : notches < 0 ? -1 : 0;
+        if (dir == 0) return;
+        if (files->viewMode() == Mode::Icons) {
+            const int size = files->iconSize();
+            const int step = size < 48 ? 8 : size < 96 ? 16 : 32; // Finer steps at small sizes
+            if (dir < 0 && size <= velo::ListView::kMinIconSize) {
+                showView(Mode::List, 16);
+            } else {
+                showView(Mode::Icons, std::clamp(size + dir * step, velo::ListView::kMinIconSize, velo::ListView::kMaxIconSize));
+            }
+            return;
+        }
+        static const Mode kSmaller[] = {Mode::Details, Mode::List, Mode::Tiles}; // Up to small icons
+        int at = 0;
+        while (at < 3 && kSmaller[at] != files->viewMode()) ++at;
+        if (dir > 0) {
+            if (at + 1 < 3) {
+                showView(kSmaller[at + 1], 16);
+            } else {
+                showView(Mode::Icons, velo::ListView::kMinIconSize);
+            }
+        } else if (at > 0) {
+            showView(kSmaller[at - 1], 16);
+        }
+    };
 
     // The system summary's context menu copies it, a line per row of its grid
     window.getById<velo::MenuItem>("mnuCopySummary")->onClick = [&]() {

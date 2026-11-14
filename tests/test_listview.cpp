@@ -394,7 +394,7 @@ TEST_CASE(list_view_double_click_on_a_border_fits_the_column) {
     CHECK(t.log.empty()); // From code: no callback
 
     // With icons, the first column holds one before its text
-    t.list.rowIcon = [](size_t) -> const velo::Image* { return nullptr; };
+    t.list.rowIcon = [](size_t, int) -> std::shared_ptr<const velo::Image> { return nullptr; };
     t.list.scrollToRow(0);
     t.list.autoSizeColumn(0);
     CHECK_EQ(t.list.column(0)->width(),
@@ -940,6 +940,7 @@ struct WindowFixture {
     std::vector<size_t> asked;      // Rows asked for their texts
     std::vector<size_t> askedIcons; // And for their icons and styles
     std::vector<size_t> askedStyles;
+    std::vector<int> iconPixels;    // The sizes asked for
 
     explicit WindowFixture(size_t count) : window(create(f)), list(*window.getById<ListView>("list")) {
         list.cellText = [this](size_t row, int column) -> std::string_view {
@@ -947,8 +948,9 @@ struct WindowFixture {
             text = column == 0 ? "A file with quite a long name " + std::to_string(row) : column == 1 ? "1 KB" : "File";
             return text;
         };
-        list.rowIcon = [this](size_t row) -> const velo::Image* {
+        list.rowIcon = [this](size_t row, int pixels) -> std::shared_ptr<const velo::Image> {
             askedIcons.push_back(row);
+            iconPixels.push_back(pixels);
             return nullptr;
         };
         list.rowStyle = [this](size_t row) {
@@ -1869,7 +1871,7 @@ TEST_CASE(list_view_edit_box_covers_the_cells_text) {
         for (const bool compact : {false, true}) {
             for (const bool icons : {false, true}) {
                 t.list.setCompact(compact);
-                t.list.rowIcon = icons ? std::function<const velo::Image*(size_t)>([](size_t) { return nullptr; }) : nullptr;
+                t.list.rowIcon = icons ? decltype(t.list.rowIcon)([](size_t, int) { return nullptr; }) : nullptr;
                 t.list.refresh();
                 CHECK(t.list.beginEdit(3));
                 t.run();

@@ -54,6 +54,25 @@ A `TextBox` edits one line of UTF-8 text and behaves like a native edit box:
   text, and `isMenuOpen()` and `closeMenu()` are for a widget that owns the
   box.
 
+## Wrapping
+
+`setWrapping(true)` breaks the text into lines that fit the box, before a
+word that doesn't fit and between the characters of a word too wide for a
+line, and centers each line, as the box that renames an item under its icon
+in a [list view](list-view.md#views). The text is still one line of text:
+typing and pasting take no line breaks, and the box doesn't scroll sideways.
+
+- **Up** and **Down** move the caret a line, keeping where it is across; at
+  the first and last line they do nothing, and the box takes them all the
+  same. **Home** and **End** go to the ends of the caret's line, and with
+  Ctrl to the ends of the text. Clicks and drags find the line under the
+  pointer.
+- The box doesn't size itself: its owner gives it a height.
+  `heightFor(width)` says how tall a box that wide must be to show all its
+  lines (its border, 2 px of padding above and below, and the lines a line
+  skip apart), and `lineCount()` how many lines the text takes as laid out.
+  `onTextChanged` is the time to ask again.
+
 While a text box is focused, its window turns on SDL text input, so typed
 characters (including those from input methods) arrive as text rather than
 key presses. Text from a key press that the menu bar used, such as an access
@@ -61,8 +80,9 @@ key, is never typed into the box.
 
 ## Limitations
 
-- Text boxes are single-line, with no password mode, read-only mode or
-  length limit.
+- Text boxes edit one line of text (wrapped onto several, with wrapping),
+  with no password mode, read-only mode or length limit. A wrapping box
+  doesn't scroll: it shows every line, and its owner makes room for them.
 - Input method (IME) composition isn't drawn inside the box; only the
   system's own composition window is positioned at it, which is untested.
 - The caret moves by code point, not by grapheme cluster (an emoji with a

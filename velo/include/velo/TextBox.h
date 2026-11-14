@@ -70,6 +70,27 @@ public:
     // last measure: its text is drawn that tall, centered in the box
     int lineHeight() const { return lineHeight_; }
 
+    // Wrapping, off by default: the text breaks into lines that fit the box,
+    // before a word that doesn't fit and between the characters of a word too
+    // wide for a line of its own, and each line is centered, as in the box
+    // that renames an item under its icon in a list view. The text is still
+    // one line of text (typing and pasting take no line breaks); the box
+    // doesn't scroll sideways. Up and Down move the caret a line, keeping
+    // where it is across, and Home and End go to the ends of its line (with
+    // Ctrl, of the text); at the first and last lines Up and Down do
+    // nothing, but the box takes them. Its height is its owner's to set:
+    // heightFor() says how tall it must be for all its lines.
+    bool isWrapping() const { return wrapping_; }
+    void setWrapping(bool wrap);
+
+    // With wrapping, the height in window pixels a box width window pixels
+    // wide needs to show all its lines (in the last measure's font): its
+    // border, a little padding and the lines a line skip apart
+    int heightFor(int width) const;
+
+    // The lines the text takes in the box as laid out: 1 without wrapping
+    int lineCount() const { return wrapping_ ? static_cast<int>(lines_.size()) : 1; }
+
     // Whether its context menu is open: the standard one, or the one it was given
     bool isMenuOpen() const;
     void closeMenu();
@@ -115,7 +136,15 @@ protected:
     ContextMenu* standardContextMenu() override; // Made on first use
 
 private:
-    static constexpr int kPaddingY = 6;
+    static constexpr int kPaddingY     = 6;
+    static constexpr int kWrapPaddingY = 2; // Above and below the lines of a wrapping box
+
+    // The bytes of the text on a line, with wrapping; the spaces where it
+    // breaks are on neither line
+    struct Line {
+        size_t start = 0;
+        size_t end   = 0;
+    };
 
     enum class Edit { None, Typing, Deleting, Other }; // Consecutive typing or deleting undoes as one step
 
@@ -143,6 +172,19 @@ private:
 
     int textWidth(size_t bytes) const; // Width of the first bytes of the text
     size_t indexAt(int x) const;       // The code point boundary nearest to window x
+    size_t hitIndex(int x, int y) const; // Nearest to window x, y: indexAt(), or with wrapping on its line
+
+    // Wrapping
+    int spanWidth(size_t start, size_t end) const;            // Of bytes start up to end of the text
+    void breakLines(int width, std::vector<Line>& out) const; // The lines at a text width
+    void wrapLines();                                         // lines_ for the bounds, after a change
+    size_t lineOf(size_t index) const;                        // The line index is on
+    int lineLeft(size_t line) const;                          // Window x where its text starts: centered
+    int linesTop() const;                                     // Window y of the first line
+    int lineX(size_t index) const;                            // Window x of index on its line
+    size_t indexOnLine(size_t line, int x) const;             // The boundary of that line nearest to window x
+    int lineSkip() const { return lineSkip_ > 0 ? lineSkip_ : lineHeight_; }
+    void renderWrapped(RenderContext& ctx, TTF_Font* font, const SDL_Rect& view);
     void scrollToCaret();
     void restartBlink();
     void updateCursor(); // I-beam while hovered
@@ -167,6 +209,11 @@ private:
     TTF_Font* font_ = nullptr;
     std::function<SDL_Point(const std::string&)> measureText_;
     int lineHeight_ = 0;
+    int lineSkip_   = 0;
+
+    bool wrapping_ = false;
+    std::vector<Line> lines_; // With wrapping, at the bounds' width; at least one
+    std::vector<std::unique_ptr<CachedText>> lineTexts_; // A line each, as drawn
 
     std::string placeholder_;
     bool captionFont_ = false;

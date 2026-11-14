@@ -249,9 +249,13 @@ ListViewColumn& ListView::insertColumn(int index, std::string header, int width)
     index = std::clamp(index, 0, columnCount());
     std::unique_ptr<ListViewColumn> column(new ListViewColumn(*this, std::move(header), width));
     ListViewColumn& added = *column;
+    const int before      = columnCount();
     columns_.insert(columns_.begin() + index, std::move(column));
     if (sortColumn_ >= index) ++sortColumn_;
     if (editColumn_ >= index) ++editColumn_;
+    for (int& tile : tileColumns_) {
+        if (tile >= index && tile < before) ++tile; // Columns that exist move; one to come stays what it names
+    }
     slots_.clear(); // Their cells go by column index
     columnsChanged(false);
     return added;
@@ -269,6 +273,10 @@ void ListView::removeColumn(int index) {
         --sortColumn_;
     }
     if (editColumn_ > index) --editColumn_;
+    tileColumns_.erase(std::remove(tileColumns_.begin(), tileColumns_.end(), index), tileColumns_.end());
+    for (int& tile : tileColumns_) {
+        if (tile > index) --tile;
+    }
     slots_.clear();
     columnsChanged(false);
     if (edited) editCancelled(editedRow, index);
@@ -281,6 +289,7 @@ void ListView::clearColumns() {
     if (editedRow != kNone) closeEdit();
     columns_.clear();
     sortColumn_ = -1;
+    tileColumns_.clear();
     slots_.clear();
     columnsChanged(false);
     if (editedRow != kNone) editCancelled(editedRow, editedColumn);
@@ -304,10 +313,14 @@ void ListView::columnsChanged(bool widths) {
         hotHeader_ = hotDivider_ = pressedHeader_ = resizing_ = -1;
     }
     tipPart_ = tipMiss_ = 0;
+    whole_.row = kNone;
+    listKnown_.clear(); // The List view's names may come from another column
+    listShift_.clear();
     const size_t editedRow = editRow_;
     const int editedColumn = editColumn_;
-    const bool hidden      = editedRow != kNone && !columns_[editedColumn]->visible_;
-    if (hidden) closeEdit(); // Its cell is gone
+    // In the details view its cell is gone; the other views edit the name
+    const bool hidden = editedRow != kNone && !flows() && !columns_[editedColumn]->visible_;
+    if (hidden) closeEdit();
     relayout();
     placeEditor(); // Also where relayout() had nothing to lay out yet
     invalidate(); // Its desired width goes with the columns
@@ -371,7 +384,7 @@ int ListView::dividerAt(int x, int y) const {
 int ListView::headerAt(int x, int y) const { return inHeader(x, y) ? columnAt(x) : -1; }
 
 SDL_Rect ListView::headerRect(int column) const {
-    if (column < 0 || column >= columnCount() || !columns_[column]->visible_) return {0, 0, 0, 0};
+    if (flows() || column < 0 || column >= columnCount() || !columns_[column]->visible_) return {0, 0, 0, 0};
     return {viewport().x - offset().x + columnLeft(column), bounds.y, columnWidth(column), viewport().y - bounds.y};
 }
 
@@ -418,8 +431,123 @@ void ListView::setCompact(bool compact) {
     compact_ = compact;
     editor_.setTextStyle(textStyle());
     editor_.setPaddingX(sizes().editPadding);
+    listKnown_.clear(); // Another font: the List view measures its columns again
+    listShift_.clear();
     relayout();
     invalidate();
+}
+
+// --- Views ---
+
+void ListView::RowSlot::forget() {
+    asked = iconAsked = false;
+    icon.reset();
+    for (int i = 0; i < cellCount; ++i) cells[i].room = -1;
+    if (label) label->room = -1;
+}
+
+int ListView::viewIconSize() const {
+    switch (mode_) {
+    case ListViewMode::Icons: return iconSize_;
+    case ListViewMode::Tiles: return kTileIconSize;
+    default:                  return kIconSize;
+    }
+}
+
+int ListView::iconPixels() const { return px(viewIconSize()); }
+
+void ListView::forgetIcons() {
+    for (RowSlot& slot : slots_) {
+        slot.icon.reset();
+        slot.iconAsked = false;
+        slot.asked     = false; // The style too: whether it is a thumbnail may go with the size
+    }
+}
+
+void ListView::updateIconPixels() {
+    const int pixels = iconPixels();
+    if (pixels == iconPixels_) return;
+    const bool tell = iconPixels_ != 0; // Not at the first measure: the app asked for nothing yet
+    iconPixels_     = pixels;
+    forgetIcons();
+    invalidate(false);
+    if (!tell) return;
+    notify([this, pixels] {
+        if (const auto callback = onIconSizeChanged) callback(pixels); // A copy: it may set another
+    });
+}
+
+// Called for every row drawn: what it asks for is kept out of it, as its
+// temporaries would cost every call (SJLJ exceptions)
+void ListView::askSlot(RowSlot& slot) {
+    if (!slot.asked || !slot.iconAsked) fillSlot(slot);
+}
+
+VELO_NOINLINE void ListView::fillSlot(RowSlot& slot) {
+    if (!slot.asked) {
+        slot.style = rowStyle ? rowStyle(slot.row) : RowStyle{};
+        slot.asked = true;
+    }
+    if (!slot.iconAsked) {
+        slot.icon      = rowIcon ? rowIcon(slot.row, iconPixels()) : nullptr;
+        slot.iconAsked = true;
+    }
+}
+
+int ListView::nameColumn() const {
+    const int shown = firstShownColumn();
+    return shown >= 0 ? shown : 0;
+}
+
+void ListView::setTileColumns(std::vector<int> columns) {
+    if (columns == tileColumns_) return;
+    tileColumns_ = std::move(columns);
+    if (mode_ == ListViewMode::Tiles) invalidate(false);
+}
+
+void ListView::setViewMode(ListViewMode mode) {
+    if (mode == mode_) return;
+    endRect(false, Tell::Now); // Its cells are elsewhere now
+    const std::optional<RowRange> before = visibleRows();
+    mode_ = mode;
+    hotHeader_ = hotDivider_ = pressedHeader_ = resizing_ = -1; // No header but in details
+    updateCursor();
+    tipPart_ = tipMiss_ = 0;
+    whole_.row = kNone;
+    listKnown_.clear();
+    listShift_.clear();
+    editor_.setWrapping(mode_ == ListViewMode::Icons && !smallIcons());
+
+    // An edit of a column the details view doesn't show can't go on there
+    const size_t editedRow = editRow_;
+    const int editedColumn = editColumn_;
+    const bool lost = editedRow != kNone && !flows() &&
+                      (editedColumn >= columnCount() || !columns_[editedColumn]->visible_);
+    if (lost) closeEdit();
+    relayout();
+    keepInView(focused_, before ? before->first : kNone);
+    placeEditor();
+    invalidate();
+    updateIconPixels();
+    if (lost) editCancelled(editedRow, editedColumn);
+}
+
+void ListView::setIconSize(int logicalPixels) {
+    const int size = std::clamp(logicalPixels, kMinIconSize, kMaxIconSize);
+    if (size == iconSize_) return;
+    const std::optional<RowRange> before = visibleRows();
+    iconSize_ = size;
+    if (mode_ != ListViewMode::Icons) return;
+    whole_.row = kNone;
+    for (RowSlot& slot : slots_) {
+        if (slot.label) slot.label->room = -1;
+    }
+    editor_.setWrapping(!smallIcons());
+    relayout();
+    keepInView(focused_, before ? before->first : kNone);
+    placeEditor();
+    invalidate();
+    updateIconPixels();
 }
 
 long long ListView::rowTop(size_t row) const {
@@ -429,6 +557,7 @@ long long ListView::rowTop(size_t row) const {
 int ListView::pageRows() const { return std::max(viewport().h / rowHeight() - 1, 1); }
 
 std::optional<RowRange> ListView::visibleRows() const {
+    if (flows()) return flowVisible();
     const int height = rowHeight();
     if (count_ == 0 || viewport().h <= 0) return std::nullopt;
     const size_t first = static_cast<size_t>(offset().y / height);
@@ -439,6 +568,7 @@ std::optional<RowRange> ListView::visibleRows() const {
 
 size_t ListView::rowIndexAt(int x, int y) const {
     if (!contains(viewport(), x, y)) return kNone;
+    if (flows()) return flowItemAt(x, y);
     const long long row = (static_cast<long long>(y) - viewport().y + offset().y) / rowHeight();
     if (row < 0 || static_cast<size_t>(row) >= count_) return kNone;
     // A row ends with the last column: right of it is the background
@@ -452,6 +582,10 @@ std::optional<size_t> ListView::rowAt(int x, int y) const {
 
 SDL_Rect ListView::rowRect(size_t row) const {
     if (row >= count_) return {0, 0, 0, 0};
+    if (flows()) {
+        const SDL_Rect cell = toWindow(itemBox(row)), view = viewport();
+        return SDL_HasRectIntersection(&cell, &view) ? cell : SDL_Rect{0, 0, 0, 0};
+    }
     const long long top = rowTop(row);
     const int height    = rowHeight();
     if (top + height <= viewport().y || top >= viewport().y + viewport().h) return {0, 0, 0, 0};
@@ -459,6 +593,7 @@ SDL_Rect ListView::rowRect(size_t row) const {
 }
 
 SDL_Rect ListView::cellRect(size_t row, int column) const {
+    if (flows()) return column >= 0 && column < std::max(columnCount(), 1) ? rowRect(row) : SDL_Rect{0, 0, 0, 0};
     const SDL_Rect inRow = rowRect(row), header = headerRect(column);
     if (inRow.h == 0 || header.w == 0) return {0, 0, 0, 0};
     return {header.x, inRow.y, header.w, inRow.h};
@@ -485,6 +620,7 @@ void ListView::refresh() {
     if (editedRow != kNone) closeEdit();
     const bool rect = closeRect();
     dataChanged();
+    if (mode_ == ListViewMode::List) relayout(); // Its columns fit other names now
     invalidate(false);
     if (editedRow != kNone) editCancelled(editedRow, editedColumn);
     if (rect) rectEnded(Tell::Now);
@@ -493,10 +629,14 @@ void ListView::refresh() {
 void ListView::refreshRows(size_t first, size_t last) {
     for (RowSlot& slot : slots_) {
         if (slot.row < first || slot.row > last) continue; // Also the empty ones
-        slot.asked = false;
-        for (int i = 0; i < slot.cellCount; ++i) slot.cells[i].room = -1;
+        slot.forget(); // Its icon goes too: the app may have another
     }
+    if (whole_.row != kNone && whole_.row >= first && whole_.row <= last) whole_.row = kNone;
     tipPart_ = tipMiss_ = 0;
+    if (mode_ == ListViewMode::List && first <= last && first < count_) {
+        forgetListWidths(first, std::min(last, count_ - 1)); // Their columns may fit other names
+        relayout();
+    }
     invalidate(false);
 }
 
@@ -511,7 +651,13 @@ void ListView::dataChanged() {
     if (reveal_ != kNone && reveal_ >= count_) reveal_ = kNone;
     typed_.clear();
     tipPart_ = tipMiss_ = 0;
-    for (RowSlot& slot : slots_) slot.row = kNone; // Each asks again when it next holds a row
+    for (RowSlot& slot : slots_) { // Each asks again when it next holds a row (slotFor())
+        slot.row = kNone;
+        if (slot.icon) slot.icon.reset(); // Let go of now: the app may free it
+    }
+    whole_.row = kNone;
+    listKnown_.clear();
+    listShift_.clear();
     if (hotRow_ != kNone && hotRow_ >= count_) hotRow_ = kNone;
 }
 
@@ -523,13 +669,13 @@ void ListView::ensureSlots(size_t rowsInView) {
     // Room for the rows in view and as many again, so rows that scroll out
     // and back keep their rendered text; rebuilt only when the view grew past
     // it or shrank to a quarter
-    const size_t columns = columns_.size();
+    const size_t columns = std::max<size_t>(columns_.size(), 1); // The other views ask for column 0 without columns
     const size_t need    = rowsInView + 1;
     if (slots_.size() >= need && slots_.size() <= need * 4) return;
     slots_.clear();
     slots_.resize(need * 2);
     for (RowSlot& slot : slots_) {
-        slot.cells.reset(columns ? new Cell[columns] : nullptr);
+        slot.cells.reset(new Cell[columns]);
         slot.cellCount = static_cast<int>(columns);
     }
 }
@@ -539,10 +685,9 @@ ListView::RowSlot* ListView::slotFor(size_t row) {
     RowSlot& slot = slots_[row % slots_.size()];
     if (slot.row != row) {
         // Another row's: its texts are asked for again, its strings and
-        // textures reused
-        slot.row   = row;
-        slot.asked = false;
-        for (int i = 0; i < slot.cellCount; ++i) slot.cells[i].room = -1;
+        // textures reused; its icon goes
+        slot.row = row;
+        slot.forget();
     }
     return &slot;
 }
@@ -598,6 +743,10 @@ void ListView::fitText(std::string& out, std::string_view text, int room, TTF_Fo
 ListView::Cell& ListView::prepareCell(RowSlot& slot, int column, int room, TTF_Font* font) {
     Cell& cell = slot.cells[column];
     if (cell.room == room && cell.font == font) return cell; // As asked before
+    if (flows() && cell.room >= 0 && cell.font == font && !cell.cut && cell.fullWidth <= room) {
+        cell.room = room; // It all fits still: the List view's columns are measured with more room
+        return cell;
+    }
     const std::string_view text = cellText ? cellText(slot.row, column) : std::string_view();
     cell.room      = room;
     cell.font      = font;
@@ -774,6 +923,10 @@ void ListView::scrollToRow(size_t row, Scroll how) {
         reveal_ = row; // Once it has a place: the viewport isn't known yet
         return;
     }
+    if (flows()) {
+        scrollToItem(row, how);
+        return;
+    }
     // Where the row will be once a glide on its way has arrived
     const SDL_Point from = how == Scroll::Smooth ? targetOffset() : offset();
     const long long top  = static_cast<long long>(row) * rowHeight();
@@ -788,9 +941,40 @@ void ListView::scrollToRow(size_t row, Scroll how) {
 }
 
 void ListView::offsetChanged() {
+    // The List view's columns that came into view fit their names: wider or
+    // narrower, the content changes size, so it lays out again (unless this
+    // is a layout, which goes on from here)
+    if (mode_ == ListViewMode::List && !flowing_ && !listMeasuring_ && measureListColumns()) relayout();
+    shownRows_ = visibleRows(); // onScrolled follows
     placeEditor(); // It scrolls with its row
     updateHot();
     if (rectActive_) updateRect(); // Rows scrolled into the rectangle, or out of it
+}
+
+void ListView::keepInView(size_t item, size_t top) {
+    if (!placed_ || bounds.w <= 0 || bounds.h <= 0) {
+        if (item != kNone) reveal_ = item;
+        return;
+    }
+    // The item that was first in view at the start, as near as it goes, then
+    // the focused one into view from there
+    if (top != kNone && top < count_) {
+        if (!flows()) {
+            scrollTo(offset().x, static_cast<int>(std::min<long long>(static_cast<long long>(top) * rowHeight(), INT_MAX)));
+        } else {
+            const size_t line     = top / flow_.perLine;
+            const long long start = line == 0 ? 0 : lineStart(line); // The first with the margin before it
+            const int at          = static_cast<int>(std::clamp<long long>(start, 0, INT_MAX));
+            if (mode_ == ListViewMode::List) {
+                scrollTo(at, 0);
+            } else {
+                scrollTo(0, at);
+            }
+        }
+    } else {
+        scrollTo(0, 0);
+    }
+    if (item != kNone && item < count_) scrollToRow(item);
 }
 
 // --- Selecting by a rectangle ---
@@ -825,6 +1009,7 @@ VELO_NOINLINE void ListView::startRect() {
     rectFocused_   = focused_;
     rectAnchorRow_ = anchor_;
     rectFirst_ = rectLast_ = kNone;
+    rectBlock_     = Block();
     rectScrollDue_ = rectScrollLast_ = 0;
     rectCarry_     = {0, 0};
     pendingSelect_ = kNone;
@@ -869,25 +1054,41 @@ VELO_NOINLINE void ListView::updateRect() {
     // into the columns. Its far corner is the pointer, no further than the
     // viewport's edge: rows past that are taken in as they scroll into view.
     size_t first = kNone, last = kNone, under = kNone;
+    Block block; // In the other views: the cells it touches
     if (count_ > 0 && view.w > 0 && view.h > 0) {
-        const int height   = rowHeight();
         const int x        = std::clamp(rectPointer_.x, view.x, view.x + view.w - 1) - (view.x - offset().x);
         const long long y  = static_cast<long long>(std::clamp(rectPointer_.y, view.y, view.y + view.h - 1)) - view.y + offset().y;
         const long long top = std::min(rectAnchorY_, y), bottom = std::max(rectAnchorY_, y);
-        const size_t topRow = static_cast<size_t>(std::max<long long>(top, 0) / height);
-        if (std::min(rectAnchorX_, x) < columnsWidth() && std::max(rectAnchorX_, x) >= 0 && topRow < count_) {
-            first = topRow;
-            last  = std::min(static_cast<size_t>(std::max<long long>(bottom, 0) / height), count_ - 1);
-            under = std::clamp(static_cast<size_t>(std::max<long long>(y, 0) / height), first, last);
+        if (flows()) {
+            block = blockTouching(std::min<long long>(rectAnchorX_, x), top, std::max<long long>(rectAnchorX_, x), bottom);
+            if (!block.empty()) {
+                under = nearestInBlock(x, y, block);
+                if (block.from == 0 && block.to == flow_.perLine - 1) { // Whole lines: one range
+                    first = block.first * flow_.perLine;
+                    last  = std::min((block.last + 1) * flow_.perLine, count_) - 1;
+                }
+            }
+        } else {
+            const int height    = rowHeight();
+            const size_t topRow = static_cast<size_t>(std::max<long long>(top, 0) / height);
+            if (std::min(rectAnchorX_, x) < columnsWidth() && std::max(rectAnchorX_, x) >= 0 && topRow < count_) {
+                first = topRow;
+                last  = std::min(static_cast<size_t>(std::max<long long>(bottom, 0) / height), count_ - 1);
+                under = std::clamp(static_cast<size_t>(std::max<long long>(y, 0) / height), first, last);
+            }
         }
     }
 
     // Applied to the selection it started with. Outside the rows it touched
     // at the last move, the selection is that one still, so only the rows
     // that came in or left since change: adding or toggling a rectangle of a
-    // million rows is one range.
+    // million rows is one range. In the other views, cells of some lines
+    // only are a range per line, which takes as long as there are lines.
     bool changed = false;
-    if (rectMode_ == RectMode::Replace) {
+    const auto whole = [this](const Block& b) { return b.empty() || (b.from == 0 && b.to == flow_.perLine - 1); };
+    if (flows() && (!whole(block) || !whole(rectBlock_))) {
+        changed = applyBlock(block);
+    } else if (rectMode_ == RectMode::Replace) {
         changed = first == kNone ? selection_.clear() : selection_.set({first, last});
     } else if (first != rectFirst_ || last != rectLast_) {
         const RowRange now = {first, last}, was = {rectFirst_, rectLast_};
@@ -903,6 +1104,7 @@ VELO_NOINLINE void ListView::updateRect() {
     }
     rectFirst_ = first;
     rectLast_  = last;
+    rectBlock_ = block;
 
     // The focused row goes with the pointer's end of it, and Shift goes on from there
     focused_ = under != kNone ? under : rectFocused_;
@@ -949,6 +1151,57 @@ void ListView::rebaseRect() {
     if (!rectActive_) return;
     rectBase_  = selection_;
     rectFirst_ = rectLast_ = kNone; // Applied again at the next move
+    rectBlock_ = Block();
+}
+
+// The other views' rectangle over cells of some lines only, or that was
+// over them: from rectBlock_ to block, line by line
+VELO_NOINLINE bool ListView::applyBlock(const Block& block) {
+    const size_t perLine = flow_.perLine;
+    const auto onLine    = [this, perLine](const Block& b, size_t line, RowRange& out) {
+        if (b.empty() || line < b.first || line > b.last) return false;
+        const size_t from = line * perLine + b.from;
+        if (from >= count_) return false;
+        out = {from, std::min(line * perLine + b.to, count_ - 1)};
+        return true;
+    };
+    if (rectMode_ == RectMode::Replace) {
+        RowSelection next;
+        for (size_t line = block.first; !block.empty() && line <= block.last; ++line) {
+            RowRange range;
+            if (onLine(block, line, range)) next.add(range);
+        }
+        if (next.ranges() == selection_.ranges()) return false;
+        selection_ = next;
+        return true;
+    }
+    bool changed      = false;
+    const auto update = [&](size_t firstLine, size_t lastLine) {
+        for (size_t line = firstLine; line <= lastLine; ++line) {
+            RowRange was, now, parts[2];
+            const bool had = onLine(rectBlock_, line, was), has = onLine(block, line, now);
+            for (int i = 0, n = rowsOutside(had ? &was : nullptr, has ? &now : nullptr, parts); i < n; ++i) {
+                changed |= copyRows(selection_, rectBase_, parts[i], false); // Left it: back to what they were
+            }
+            for (int i = 0, n = rowsOutside(has ? &now : nullptr, had ? &was : nullptr, parts); i < n; ++i) {
+                changed |= rectMode_ == RectMode::Add ? selection_.add(parts[i]) : copyRows(selection_, rectBase_, parts[i], true);
+            }
+        }
+    };
+    const RowRange before = {rectBlock_.first, rectBlock_.last}, after = {block.first, block.last};
+    if (!rectBlock_.empty() && !block.empty() && rectBlock_.from == block.from && rectBlock_.to == block.to) {
+        // The same cells across: only the lines that came in or left
+        RowRange parts[2];
+        for (int i = 0, n = rowsOutside(&before, &after, parts); i < n; ++i) update(parts[i].first, parts[i].last);
+        for (int i = 0, n = rowsOutside(&after, &before, parts); i < n; ++i) update(parts[i].first, parts[i].last);
+    } else {
+        if (!rectBlock_.empty()) update(before.first, before.last);
+        RowRange parts[2]; // The lines of block not looked at yet
+        for (int i = 0, n = rowsOutside(block.empty() ? nullptr : &after, rectBlock_.empty() ? nullptr : &before, parts); i < n; ++i) {
+            update(parts[i].first, parts[i].last);
+        }
+    }
+    return changed;
 }
 
 bool ListView::closeRect() {
@@ -1008,8 +1261,13 @@ std::optional<size_t> ListView::editingRow() const {
 bool ListView::beginEdit(size_t row, int column) { return beginEdit(row, column, EditOptions()); }
 
 bool ListView::beginEdit(size_t row, int column, const EditOptions& options) {
-    if (column == kFirstColumn) column = firstShownColumn();
-    if (row >= count_ || column < 0 || column >= columnCount() || !columns_[column]->visible_) return false;
+    if (column == kFirstColumn) column = flows() ? nameColumn() : firstShownColumn();
+    if (flows()) {
+        // The box goes over the name, whatever column it edits
+        if (row >= count_ || column < 0 || column >= std::max(columnCount(), 1)) return false;
+    } else if (row >= count_ || column < 0 || column >= columnCount() || !columns_[column]->visible_) {
+        return false;
+    }
     Window* host = window();
     if (!host || !host->setFocus(this)) return false;
     if (row == editRow_ && column == editColumn_) return true;
@@ -1102,6 +1360,10 @@ SDL_Rect ListView::editorRect() const {
 
 VELO_NOINLINE void ListView::placeEditor() {
     if (!isEditing()) return;
+    if (flows()) {
+        placeFlowEditor();
+        return;
+    }
     const SDL_Rect cell = cellRect(editRow_, editColumn_);
     if (cell.w <= 0 || cell.h <= 0) {
         editor_.arrange({0, 0, 0, 0}); // Its row is out of view
@@ -1141,6 +1403,10 @@ VELO_NOINLINE void ListView::placeEditor() {
 VELO_NOINLINE void ListView::revealEditor() {
     if (!isEditing() || !placed_) return;
     scrollToRow(editRow_);
+    if (flows()) { // Its cell is in view: so is the box, but for a name that grew past the view
+        if (editor_.bounds.h > 0) bringIntoView(editor_.bounds);
+        return;
+    }
     // Sideways, as little as it takes to show its cell, from the left if it
     // is wider than the view
     const SDL_Rect cell = headerRect(editColumn_);
@@ -1276,7 +1542,7 @@ std::optional<size_t> ListView::findPrefix(std::string_view text, size_t startRo
         const std::optional<size_t> found = onFindPrefix(text, startRow);
         return found && *found < count_ ? found : std::nullopt;
     }
-    const int column = firstShownColumn();
+    const int column = flows() ? nameColumn() : firstShownColumn();
     if (column < 0 || !cellText) return std::nullopt;
     for (size_t i = 0; i < count_; ++i) {
         const size_t row = startRow + i < count_ ? startRow + i : startRow + i - count_;
@@ -1328,6 +1594,12 @@ bool ListView::handleKey(const SDL_KeyboardEvent& key) {
         moveFocus(row, how);
         return true; // Also at either end: nothing around scrolls instead
     };
+    if (flows()) { // In two dimensions
+        // With no focused item yet, the arrows and pages go to the first one
+        const size_t to   = flowMove(key.key, at);
+        const bool toEnds = key.key == SDLK_HOME || key.key == SDLK_END;
+        if (to != kNone) return go(focused_ == kNone && !toEnds ? 0 : to);
+    }
     switch (key.key) {
     case SDLK_UP:       return go(focused_ == kNone ? 0 : at > 0 ? at - 1 : 0);
     case SDLK_DOWN:     return go(focused_ == kNone ? 0 : std::min(at + 1, last));
@@ -1447,8 +1719,17 @@ bool ListView::handleEvent(const SDL_Event& e) {
         }
         return released(toPixel(e.button.x), toPixel(e.button.y));
     }
+    case SDL_EVENT_MOUSE_WHEEL:
+        if (mode_ == ListViewMode::List && e.wheel.x == 0.0f && !(SDL_GetModState() & SDL_KMOD_CTRL)) {
+            // The List view scrolls sideways only: the wheel turned down goes right
+            SDL_Event sideways = e;
+            sideways.wheel.x   = -e.wheel.y;
+            sideways.wheel.y   = 0.0f;
+            return ScrollViewer::handleEvent(sideways);
+        }
+        return ScrollViewer::handleEvent(e);
     default:
-        return ScrollViewer::handleEvent(e); // The wheel
+        return ScrollViewer::handleEvent(e);
     }
 }
 
@@ -1550,10 +1831,13 @@ VELO_NOINLINE bool ListView::startDrag() {
 
     // What follows the pointer: the pressed row as it is drawn, and how many rows go with it
     detail::DragImageSpec image;
+    std::shared_ptr<const Image> icon; // Alive while the image is made
     const size_t row = version == dataVersion_ && dragRow_ < count_ ? dragRow_ : kNone;
     if (row != kNone) {
-        const int column = firstShownColumn();
-        if (rowIcon) image.icon = rowIcon(row);
+        const int column = flows() ? nameColumn() : firstShownColumn();
+        const RowSlot* slot = slotOf(row);
+        icon       = slot && slot->iconAsked ? slot->icon : rowIcon ? rowIcon(row, iconPixels()) : nullptr;
+        image.icon = icon.get();
         if (cellText && column >= 0) {
             const std::string_view text = cellText(row, column);
             image.text.assign(text.data(), text.size());
@@ -1647,6 +1931,16 @@ const std::string& ListView::toolTipAt(int x, int y, Uint64& part) {
         return none;
     }
     if (overEditor(x, y)) return toolTip(); // Not the cell's under it
+    if (flows()) {
+        // The item's own, or its whole name where it is cut short; a part per item
+        const size_t row = rowIndexAt(x, y);
+        if (row == kNone || (row == focused_ && showsWholeName())) return toolTip(); // Its name shows whole
+        const Uint64 rowPart = (static_cast<Uint64>(row) + 1) * 1024;
+        if (tipPart_ != rowPart && tipMiss_ != rowPart) findToolTip(row, -1, rowPart, rowPart);
+        if (tipPart_ != rowPart) return toolTip();
+        part = tipPart_;
+        return tip_;
+    }
     if (inHeader(x, y)) {
         const int column = dividerAt(x, y) < 0 ? columnAt(x) : -1;
         if (column < 0 || !columns_[column]->headerCut_) return toolTip();
@@ -1682,6 +1976,22 @@ VELO_NOINLINE void ListView::findToolTip(size_t row, int column, Uint64 rowPart,
             return;
         }
     }
+    if (flows()) {
+        // The whole name, where it was drawn cut short and doesn't show whole now
+        const RowSlot* slot = slotOf(row);
+        const int name      = nameColumn();
+        bool cut            = false;
+        if (slot && flow_.under) {
+            cut = slot->label && slot->label->room >= 0 && slot->label->cut && !(row == focused_ && showsWholeName());
+        } else if (slot && name < slot->cellCount) {
+            cut = slot->cells[name].room >= 0 && slot->cells[name].cut;
+        }
+        if (!cut || !cellText) return;
+        const std::string_view text = cellText(row, name);
+        tip_.assign(text.data(), text.size());
+        tipPart_ = rowPart;
+        return;
+    }
     // The whole text of a cell that was drawn cut short
     RowSlot* slot = column >= 0 ? slotOf(row) : nullptr;
     if (!slot || !cellText || slot->cells[column].room < 0 || !slot->cells[column].cut) return;
@@ -1693,8 +2003,17 @@ VELO_NOINLINE void ListView::findToolTip(size_t row, int column, Uint64 rowPart,
 // --- Layout and drawing ---
 
 SDL_Point ListView::measureContent(const LayoutContext& ctx, SDL_Point) {
+    TTF_Font* const before = font_;
     font_ = ctx.measureText ? nullptr : ctx.fontFor(textStyle());
     if (ctx.measureText || measureText_) measureText_ = ctx.measureText;
+    lineSkip_ = ctx.lineSkip(ctx.measureText ? nullptr : font_);
+    if (font_ != before || scale() != measuredScale_) {
+        measuredScale_ = scale();
+        listKnown_.clear(); // Another font or scale: the List view's columns are measured again
+        listShift_.clear();
+        whole_.row = kNone;
+    }
+    updateIconPixels(); // At another scale, another size
     editor_.measure(ctx); // Its font and scale: it is placed over a cell, whatever size it wants
     const Sizes& size = sizes();
     SDL_Point wants   = {columnsWidth(), px(size.headerHeight) + kDefaultRows * px(size.rowHeight)};
@@ -1704,14 +2023,27 @@ SDL_Point ListView::measureContent(const LayoutContext& ctx, SDL_Point) {
 }
 
 SDL_Point ListView::contentSize() const {
+    if (flows()) {
+        if (flow_.lines == 0) return {0, 0};
+        const size_t last  = flow_.lines - 1;
+        const long long to = lineStart(last) + lineLength(last) + flow_.margin;
+        const int length   = static_cast<int>(std::min<long long>(to, INT_MAX - 65536));
+        // Across the lines, no more than the viewport they flowed for, so no bar shows that way
+        if (mode_ == ListViewMode::List) return {length, flow_.margin * 2 + static_cast<int>(flow_.perLine) * flow_.cellH};
+        return {0, length};
+    }
     const long long height = static_cast<long long>(count_) * rowHeight();
     return {columnsWidth(), static_cast<int>(std::min<long long>(height, INT_MAX - 65536))};
 }
 
-int ListView::topInset() const { return px(sizes().headerHeight); }
+int ListView::topInset() const { return flows() ? 0 : px(sizes().headerHeight); }
 
 void ListView::layout(const SDL_Rect& rect) {
-    ScrollViewer::layout(rect);
+    if (flows()) {
+        layoutFlow(rect);
+    } else {
+        ScrollViewer::layout(rect);
+    }
     placed_ = true;
     if (reveal_ != kNone && bounds.w > 0 && bounds.h > 0) {
         const size_t row = std::exchange(reveal_, kNone);
@@ -1720,6 +2052,19 @@ void ListView::layout(const SDL_Rect& rect) {
     placeEditor();
     updateHot();  // The rows may have moved under the pointer
     if (rectActive_) updateRect(); // And under a rectangle being drawn
+
+    // Other rows in view without scrolling: a taller view, other items, or
+    // the items flowed anew
+    if (const std::optional<RowRange> rows = visibleRows(); rows != shownRows_) shownRowsChanged(rows);
+}
+
+// Kept out of layout(), which runs for every change of the count
+VELO_NOINLINE void ListView::shownRowsChanged(std::optional<RowRange> rows) {
+    shownRows_ = rows;
+    if (!onScrolled) return;
+    notify([this] {
+        if (onScrolled) onScrolled();
+    });
 }
 
 void ListView::render(RenderContext& ctx) {
@@ -1738,7 +2083,11 @@ void ListView::render(RenderContext& ctx) {
     const int firstColumn = firstShownColumn();
     const int iconRoom    = rowIcon ? iconSize + iconGap : 0; // Kept for every row, so the texts line up
 
-    renderRows(ctx, font, originX, firstColumn, iconRoom);
+    if (flows()) {
+        renderFlow(ctx, font);
+    } else {
+        renderRows(ctx, font, originX, firstColumn, iconRoom);
+    }
     if (isEditing() && editor_.bounds.w > 0) {
         ClipScope clip(renderer, view); // Under the header and the bars, as its row
         if (!clip.empty()) editor_.render(ctx);
@@ -1764,7 +2113,7 @@ void ListView::render(RenderContext& ctx) {
 
     // The header, over whatever the rows left at its place
     const SDL_Rect header = {bounds.x, bounds.y, bounds.w, view.y - bounds.y};
-    {
+    if (header.h > 0) {
         ClipScope clip(renderer, header);
         if (!clip.empty()) {
             const int arrow = px(size.sortArrow), radius = px(theme.cornerRadius);
@@ -1856,11 +2205,7 @@ void ListView::renderRows(RenderContext& ctx, TTF_Font* font, int originX, int f
     const bool shaded   = rowsWidth > 2 * insetX; // There is a row to shade
     for (size_t row = first; row <= last; ++row) {
         RowSlot& slot = *slotFor(row);
-        if (!slot.asked) {
-            slot.icon  = rowIcon ? rowIcon(row) : nullptr;
-            slot.style = rowStyle ? rowStyle(row) : RowStyle{};
-            slot.asked = true;
-        }
+        askSlot(slot);
         const int top = static_cast<int>(static_cast<long long>(row) * rowH - scroll), cy = top + rowH / 2;
         const SDL_Rect face = {originX + insetX, top + insetY, rowsWidth - 2 * insetX, rowH - 2 * insetY};
 

@@ -15,7 +15,7 @@
 ```cpp
 auto* files = window.getById<velo::ListView>("files");
 files->cellText = [&](size_t row, int column) -> std::string_view { return model.text(row, column); };
-files->rowIcon  = [&](size_t row) -> const velo::Image* { return model.icon(row); };
+files->rowIcon  = [&](size_t row, int pixels) { return model.icon(row, pixels); }; // std::shared_ptr<const velo::Image>
 files->rowStyle = [&](size_t row) {
     velo::ListView::RowStyle style;
     style.dimmed = model[row].hidden; // Greyed out
@@ -41,6 +41,10 @@ selected, also by [dragging a rectangle](#selecting-by-dragging-a-rectangle)
 over them; a selected row is shaded and marked with an accent bar, and the
 row under the pointer is shaded too.
 
+The same items also show in Explorer's other [views](#views): icons of any
+size up to 256 px (where a picture's icon is its thumbnail), a list of small
+icons in columns, and tiles. Everything but the drawing stays the same.
+
 ## Rows come from the app
 
 A list view holds no rows. The app says how many there are and the list view
@@ -51,8 +55,8 @@ either way, and a repaint draws, and asks for, only the rows in view.
 | Callback       | Returns                                                     |
 | -------------- | ----------------------------------------------------------- |
 | `cellText(row, column)` | The cell's text, as a `std::string_view`            |
-| `rowIcon(row)` | The row's icon, a `const velo::Image*`; null for none       |
-| `rowStyle(row)` | A `RowStyle`: `dimmed` for greyed out text and a faded icon, as Explorer shows hidden files, and `color` for a text color of the row's own |
+| `rowIcon(row, pixels)` | The row's icon, a `std::shared_ptr<const velo::Image>`, for a square of `pixels` window pixels; null for none |
+| `rowStyle(row)` | A `RowStyle`: `dimmed` for greyed out text and a faded icon, as Explorer shows hidden files, `color` for a text color of the row's own, and `thumbnail` for an icon that is a picture's thumbnail |
 | `rowToolTip(row)` | The row's tooltip; empty for none (see [Tooltips](#context-menus-and-tooltips)) |
 
 All are optional and are only called with `row < itemCount()`; `column` is the
@@ -63,10 +67,13 @@ column's index, hidden columns included. Set them before the first
   formats into: the list view copies what it draws before it calls again, so
   the view only has to stay valid until the next call. No string is
   allocated per cell.
-- **The app owns the icons.** Rows share them: return the same `Image` for
-  every text file. Keep an image alive until the next `refresh()` after
-  `rowIcon` stopped returning it. Icons are drawn in their own colors; once
-  `rowIcon` is set, every row keeps room for one so the texts line up.
+- **Icons are shared.** `rowIcon` returns a `std::shared_ptr`, so the list
+  view keeps an image alive for as long as it draws it, and the app may drop
+  its own reference whenever it likes. Rows can share one: return the same
+  image for every text file. See [Icons at the size drawn](#icons-at-the-size-drawn)
+  for the size and for when the list view lets go. Icons are drawn in their
+  own colors; once `rowIcon` is set, every row keeps room for one so the
+  texts line up.
 - **A row's `color`** stays the same in every theme, so pick one that reads
   on light and dark backgrounds. A dimmed row is grey regardless.
 
@@ -147,7 +154,10 @@ window's content. Don't put it in a `ScrollViewer` to scroll it.
 - `scrollToRow(row)` scrolls as little as it takes to show the row; before
   the first layout it waits for it. Pass `Scroll::Smooth` to glide there.
 - `visibleRows()` gives the first and last row in view, also those partly in
-  view, or `std::nullopt` while there are none.
+  view, or `std::nullopt` while there are none. `onScrolled` runs when they
+  change: as the list scrolls, and also when other rows come into view
+  without scrolling (a taller view, another count, the items flowing anew in
+  another view), so the app can fetch what shows first.
 - `rowRect(row)`, `cellRect(row, column)`, `headerRect(column)` and
   `rowAt(x, y)` say where things are, in window coordinates.
 
@@ -186,8 +196,145 @@ tighter sizes, as a compact [tree view](tree-view.md#compact) does:
 | Sort arrow                             | 10      | 8       |
 | Either side of the [edit box](#editing-a-cell-in-place)'s text | 6 | 3 |
 
-Icons stay 16 px. `ListView::kRegular` and `kCompact` hold the two sets of
-sizes.
+Icons stay 16 px in the details view. `ListView::kRegular` and `kCompact`
+hold the two sets of sizes; the other [views](#views) use the font and the
+row height for their small icons.
+
+## Views
+
+```xml
+<ListView id="files" view="icons" iconsize="96" tilecolumns="2,3">
+```
+
+```cpp
+files->setViewMode(velo::ListViewMode::Icons); // Details, Icons, List or Tiles
+files->setIconSize(256);                       // The Icons view's size: extra large
+files->setTileColumns({2, 3});                 // Type and Size under a tile's name
+```
+
+`setViewMode()` shows the same items another way, as Explorer's View menu
+does. Details is the default, and the view described above:
+
+| View      | Items                                                               |
+| --------- | ------------------------------------------------------------------- |
+| `Details` | A row each, under the column headers                                |
+| `Icons`   | A grid, left to right and then down, as many to a line as fit: square cells with the icon at `iconSize()` and the name under it, centered on up to two lines. Cells are the icon's size and 30 px wide (at least 76). Below 32 px (`kSmallIconsBelow`), small icons: the name beside the icon, in cells 200 px wide at 16 px |
+| `List`    | 16 px icons with the name beside them, in columns that flow down and then across and scroll sideways only (the wheel scrolls sideways too). Each column is as wide as its longest name, up to 320 px; longer names are cut short with an ellipsis |
+| `Tiles`   | A grid of cells 256 px wide: a 48 px icon, and beside it the name and a line for each of the first two `tileColumns()`, their texts from `cellText` in the theme's `textSecondary` color |
+
+`setIconSize(px)` (`iconsize`, 16 to 256, 48 by default) sets the Icons
+view's size, in logical pixels like all sizes: 16 small, 48 medium, 96
+large, 256 extra large, and any size between. The other views keep their
+own sizes. A tile column's index follows columns inserted and removed, as
+the sort column's does.
+
+**The name** is the first shown column's text, column 0's if no column
+shows (the other views need no columns at all; `cellText` is then asked for
+column 0). Under an icon it wraps onto two lines, before a word that doesn't
+fit or inside a word too long for a line, and the second line is cut short
+with an ellipsis. **The focused item shows its whole name** while the list
+view has the focus, as Explorer does: its cell grows downwards over the
+items below as far as the name needs, and the mouse finds that item there.
+A name cut short shows whole as its tooltip, unless `rowToolTip` gives one,
+as in details.
+
+**What stays the same** in every view: the item count and the callbacks,
+the selection, the focused item and the anchor, type-ahead (on the name),
+[editing in place](#editing-a-cell-in-place), [drag and drop](#drag-and-drop),
+the [context menu and tooltips](#context-menus-and-tooltips). Switching
+views keeps all of these, and an edit going on, whose box moves to the
+name; it ends a rectangle being drawn, and scrolls the focused item into
+view. The header doesn't show in the other views, so the app sorts from
+its own commands, as it does now (`setSortIndicator()` shows once back in
+details).
+
+The views other than details draw **cells** where details draws rows:
+
+- **Selection and hover** shade the whole cell, the selected ones in the
+  theme's selection color; the focus ring and the drop highlight go round
+  it. Pictures (`RowStyle::thumbnail`) are centered in the icon's square at
+  their aspect ratio, framed thinly in the theme's `divider` color; icons
+  have no frame.
+- **The background** is the room around and between the cells: a press there
+  selects nothing and [draws a rectangle](#selecting-by-dragging-a-rectangle),
+  which selects the cells it touches, a rectangular block of them (a range
+  per line where it doesn't reach across whole lines). Its corner at the press
+  stays with the content as it scrolls, as in details.
+- **`rowRect(row)`** and `cellRect(row, column)` are the item's cell, in
+  window coordinates, empty while it is out of view; **`rowAt(x, y)`** finds
+  cells, so a drop target asking `onDragOver`'s row gets the folder under the
+  pointer. `headerRect()` is empty. **`scrollToRow()`** and **`visibleRows()`**
+  work on cells: the first and last item of the lines of cells in view (in
+  the List view, the columns).
+- **Keys move in two dimensions.** Left and Right go to the previous and next
+  item; Up and Down a line up or down, at the same place in it (to the last
+  item where the last line is shorter); in the List view Up and Down are the
+  previous and next item, and Left and Right go a column across. PgUp and
+  PgDn go as many lines as are wholly in view, Home and End to the first and
+  last item. Shift selects from the anchor to the item, by index, and Ctrl
+  moves the focus only, as in details.
+- **Resizing** the view flows the items anew: the first item in view stays
+  at the top, and the focused one stays in view if it was.
+- **Renaming in place** (`beginEdit()`): under an icon, the box is as wide as
+  the cell, its lines wrapped and centered as the name's are, and grows
+  downwards over the items below as the text takes more lines (see
+  [wrapping text boxes](text-boxes.md#wrapping)). In the List view, small
+  icons and tiles, it edits one line beside the icon, as in details. Any
+  column may be passed (the callbacks get it back); the box goes over the
+  name.
+
+### Icons at the size drawn
+
+`rowIcon(row, pixels)` is told the size it is drawn at, in window pixels:
+the view's icon size (16 in details and List, `iconSize()` in Icons, 48 in
+Tiles) times the window's scale, so 16 px at 150% asks for 24. `iconPixels()`
+tells the size of now. The app may return an image of another size, such as
+a 16 px icon while the 256 px thumbnail is still being made on a worker
+thread; the list view scales it to fit, keeping its aspect ratio, as
+`Image::draw()` does. When the thumbnail is there, `refreshRow(row)` shows
+it.
+
+```cpp
+files->rowIcon = [&](size_t row, int pixels) -> std::shared_ptr<const velo::Image> {
+    if (auto thumbnail = cache.find(row, pixels)) return thumbnail;
+    if (model[row].isPicture()) fetcher.request(row, pixels); // Done on another thread, then refreshRow()
+    return model.typeIcon(row);
+};
+files->onIconSizeChanged = [&](int pixels) { cache.dropAllBut(pixels); };
+files->onScrolled        = [&] { fetcher.prefer(files->visibleRows()); }; // What shows first; drop the rest
+```
+
+The list view holds an image for as long as it keeps the row: while it is in
+view, and while its slot isn't needed by another row (about as many again
+that scrolled out lately). It lets go of a row's image when the slot takes
+another row, and at once after `refresh()`, `setItemCount()` and
+`refreshRows()` for those rows. So a folder of 5,000 thumbnails costs only
+the ones in view and lately in view, as long as the app keeps nothing more
+itself (a `std::weak_ptr` cache does that).
+
+When the size changes, after `setIconSize()`, `setViewMode()` or a new scale
+(the window moved to another monitor; see `Window::onScaleChanged`), the list
+view lets go of every image, asks `rowIcon` and `rowStyle` again for the rows
+in view as it repaints, and calls `onIconSizeChanged(pixels)` once laid out
+for the new size, so the app can drop what it fetched for the old one.
+Switching between details and List, both 16 px, changes nothing.
+
+### Zooming with Ctrl+wheel
+
+Ctrl+wheel over the list view calls its `onZoom(notches, at)` (from
+[`ScrollViewer`](scrolling.md)), positive for larger icons, and doesn't
+scroll. The list view changes nothing itself, so the app chooses the steps
+and keeps the user's choice, as Explorer goes from details to list, tiles,
+small icons and up through the icon sizes:
+
+```cpp
+files->onZoom = [&](float notches, SDL_Point) {
+    view = notches > 0 ? view.larger() : view.smaller();
+    files->setViewMode(view.mode);
+    files->setIconSize(view.size);
+    settings.saveView(view);
+};
+```
 
 ## Selection
 
@@ -544,7 +691,7 @@ view's, and the cell under it shows no tooltip.
 
 | Element          | Attributes (default)                                     |
 | ---------------- | -------------------------------------------------------- |
-| `ListView`       | `compact` (`false`), `singleselect` (`false`), `vscroll` (`auto`), `hscroll` (`auto`), `scrollstep` (48), `smoothscroll` (`false`), `smoothscrolltime` (120), and the common attributes; contains `ListViewColumn`s and a `ContextMenu` |
+| `ListView`       | `compact` (`false`), `singleselect` (`false`), `view` (`details`, `icons`, `list` or `tiles`), `iconsize` (48, from 16 to 256), `tilecolumns` (column indexes such as `2,3`), `vscroll` (`auto`), `hscroll` (`auto`), `scrollstep` (48), `smoothscroll` (`false`), `smoothscrolltime` (120), and the common attributes; contains `ListViewColumn`s and a `ContextMenu` |
 | `ListViewColumn` | `header`, `width` (120), `minwidth` (32), `align` (`left`, `center` or `right`), `resizable` (`true`), `visible` (`true`) |
 
 A `ListViewColumn` takes only the attributes in the table and has no `id`:
@@ -559,7 +706,7 @@ of 4 columns in an 800x600 compact list view, about 28 rows in view:
 
 | Operation                                     | Software | Direct3D |
 | --------------------------------------------- | -------- | -------- |
-| `setItemCount()`, 100 or 1,000,000 rows       | ~55 ns   | ~55 ns   |
+| `setItemCount()`, 100 or 1,000,000 rows       | ~150 ns  | ~150 ns  |
 | Repaint, nothing changed                      | ~30 µs   | ~35 µs   |
 | Select all, repaint                           | ~95 µs   | ~125 µs  |
 | Scroll a row, repaint                         | ~0.2 ms  | ~0.12 ms |
@@ -569,6 +716,25 @@ A page of new rows costs about 13 µs per cell, nearly all of it rendering
 the text; rows that stay in view keep theirs. While nothing changes, the
 window sleeps as any other.
 
+The other views, with the same 1,000,000 items in 800x600 and a 256x192
+picture as every item's thumbnail:
+
+| Operation                                   | Software | Direct3D |
+| ------------------------------------------- | -------- | -------- |
+| `setItemCount()`, Icons or Tiles            | ~0.6 µs  | ~0.6 µs  |
+| `setItemCount()`, List (measures the columns in view) | ~0.5 ms | ~0.5 ms |
+| Repaint, nothing changed: Icons 48 px, 40 in view | ~75 µs | ~80 µs |
+| Repaint, nothing changed: List, about 100 in view | ~130 µs | ~190 µs |
+| Scroll a page, repaint: Icons 48 px         | ~1.2 ms  | ~1.2 ms  |
+| Scroll a page, repaint: Icons 256 px        | ~0.2 ms  | ~0.2 ms  |
+| Scroll a page, repaint: Tiles               | ~0.45 ms | ~0.5 ms  |
+| Scroll a page, repaint: List                | ~2.9 ms  | ~4.3 ms  |
+
+A page of icons costs about what a page of rows does, less for larger
+icons, as fewer fit; most of it is rendering the names. Making the pictures
+is the app's. Names are wrapped, and the List view's columns measured, for
+the items in view only.
+
 ## Limitations
 
 - At most 10,000,000 rows (`kMaxItemCount`; `setItemCount()` cuts off the
@@ -577,8 +743,20 @@ window sleeps as any other.
 - One row height for all rows (regular or compact), and one line of text in
   one font per cell: no bold or italic rows, no wrapping.
 - An icon per row, before the first column; no icons in other cells, no
-  check boxes, groups or custom-drawn cells, and no other views (icons,
-  tiles) of the same data.
+  check boxes, groups or custom-drawn cells.
+- The other views: no content view, no groups, and no overlays (shortcut
+  arrows, status badges) drawn by the list view: draw them into the image.
+  The grid's cells are left-aligned, not spread across the width. Items
+  can't be arranged by hand. Their names are one paragraph: a line break in
+  a name doesn't break the line.
+- The List view measures a column when it first comes into view: until then
+  its width is a guess (160 px), so the horizontal bar's thumb can change
+  size as columns are measured; the content in view never moves. It needs
+  the horizontal bar (`hscroll` other than `disabled`) to scroll, and the
+  grid views the vertical one.
+- Icons over the whole height of the grid views fit 32-bit pixel
+  coordinates: 10,000,000 items of 256 px icons in a narrow view at a high
+  scale don't all show (as in details, the 1,000,000 of a large folder do).
 - An edit starts from code only (`beginEdit()`): not by a double-click or a
   slow second click on a name. Tab doesn't move on to the next row's edit,
   the text isn't checked while it is typed, and the box edits one line of

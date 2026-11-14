@@ -88,6 +88,9 @@ own, `onFullscreenChanged` runs once the window has laid out for it (not
 after `setFullscreen()`), e.g. to update a View menu's check mark. To hide
 the menus and tabs too, hide the menu bar (see [Menus](menus.md#hiding-the-menu-bar)).
 
+`onScaleChanged` runs when `scale()` changes (see [High DPI](high-dpi.md)),
+once the window has laid out for the new scale.
+
 `Window::isActive()` says whether a window has the keyboard focus, as SDL
 last reported; a new window starts active. `onActivated` runs when a window
 becomes the active one again, e.g. to remember the last active window, which

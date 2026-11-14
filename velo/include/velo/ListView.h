@@ -16,6 +16,15 @@ namespace velo {
 
 class ListView;
 
+// How a ListView shows its items (ListView::setViewMode()), as Explorer's views
+enum class ListViewMode {
+    Details, // A row each, a cell under each column's header, a 16 px icon before the first
+    Icons,   // A grid, left to right and then down: an icon of any size (setIconSize()) with the
+             // name under it, or beside it below 32 px
+    List,    // 16 px icons with the name beside them, in columns that flow down and then across
+    Tiles,   // A grid of 48 px icons with the name and up to two lines more beside them
+};
+
 // Rows first to last, both included
 struct RowRange {
     size_t first = 0;
@@ -166,6 +175,11 @@ private:
 // for it: beginEdit() puts a text box over the cell's text, Enter or the
 // focus leaving commits (onEditCommitted), Esc cancels. See "Editing a cell
 // in place" below.
+//
+// The same items show in other views too (see "Views" below): icons of any
+// size with their names, a list of small icons, or tiles. Everything but the
+// drawing stays: the callbacks, the selection, keys, rectangle, editing,
+// drag and drop, the menu and tooltips. An "item" is a row in every view.
 class ListView : public ScrollViewer {
 public:
     // The sizes of the rows and the header, in logical pixels
@@ -182,7 +196,15 @@ public:
     };
     static constexpr Sizes kRegular = {32, 32, 12, 8, 4, 2, 16, 10, 6};
     static constexpr Sizes kCompact = {20, 24, 8, 4, 2, 1, 12, 8, 3};
-    static constexpr int kIconSize  = 16; // Either way
+    static constexpr int kIconSize  = 16; // Either way, and in the List view
+
+    // The Icons view's icon size (setIconSize()), in logical pixels: below
+    // kSmallIconsBelow the name goes beside the icon, from it under it
+    static constexpr int kMinIconSize     = 16;
+    static constexpr int kMaxIconSize     = 256;
+    static constexpr int kDefaultIconSize = 48;
+    static constexpr int kSmallIconsBelow = 32;
+    static constexpr int kTileIconSize    = 48; // In the Tiles view
 
     static constexpr int kDefaultRows = 10; // Rows in its desired height
 
@@ -198,6 +220,11 @@ public:
     struct RowStyle {
         bool dimmed = false;            // Greyed out, as Explorer shows hidden files: the theme's textDisabled, and a faded icon
         std::optional<SDL_Color> color; // Instead of the theme's textPrimary; a dimmed row is grey all the same
+
+        // The icon is a picture's thumbnail: drawn with a thin frame (the
+        // theme's divider color) round it, where an icon has none. Either is
+        // centered in its square, keeping its aspect ratio.
+        bool thumbnail = false;
     };
 
     // --- The data ---
@@ -211,10 +238,18 @@ public:
     // it, cells are empty.
     std::function<std::string_view(size_t row, int column)> cellText;
 
-    // A row's icon, drawn kIconSize square before the first shown column's
-    // text; null for none. The app owns the images, which rows share, and
-    // keeps each alive until the next refresh after it stops returning it.
-    std::function<const Image*(size_t row)> rowIcon;
+    // A row's icon, null for none, for a square of pixels window pixels: the
+    // view's icon size at the window's scale (iconPixels()), 24 for 16 px at
+    // 150%. An image of another size is scaled to fit, keeping its aspect
+    // ratio, as Image::draw() does: a small icon may stand in while a
+    // thumbnail is on its way (refreshRow() once it is there). The list view
+    // holds on to the image for as long as it keeps the row (in view, and
+    // about as many again lately in view) and lets go of it with the row,
+    // after refresh(), setItemCount() and refreshRows(), and when the size
+    // changes (see onIconSizeChanged); the app may drop its own reference at
+    // any time. Rows may share an image. Asked with rowStyle, for the rows
+    // drawn: those in view, never others.
+    std::function<std::shared_ptr<const Image>(size_t row, int pixels)> rowIcon;
 
     std::function<RowStyle(size_t row)> rowStyle;
 
@@ -310,6 +345,54 @@ public:
 
     ListView();
     ~ListView() override;
+
+    // --- Views ---
+    // The items show in one of four views (ListViewMode), Details by default.
+    // The others draw cells instead of rows, without the header: Icons in a
+    // grid of square cells (icon, and the name under it on up to two lines,
+    // or at sizes below kSmallIconsBelow beside it in cells about 200 px
+    // wide), List in columns of small icons that flow down and then across
+    // and scroll sideways, each column as wide as its longest name up to 320
+    // px, Tiles in a grid of 48 px icons with the name and the texts of
+    // setTileColumns() beside them. The name is the first shown column's
+    // text (column 0's if none shows). In all of them the keys move in two
+    // dimensions, the background is also the room between cells, and
+    // rowRect(), rowAt() and visibleRows() are about cells; the app still
+    // sorts, as the header isn't there to click.
+    //
+    // Switching views keeps the items, the selection, the focused item and
+    // the anchor, and an edit going on (its box moves to the name); it ends a
+    // rectangle being drawn, and scrolls the focused item into view. No
+    // callbacks run but onIconSizeChanged and onScrolled.
+    ListViewMode viewMode() const { return mode_; }
+    void setViewMode(ListViewMode mode);
+
+    // The Icons view's icon size in logical pixels, clamped to kMinIconSize
+    // to kMaxIconSize (48 by default): 16 small, 48 medium, 96 large, 256
+    // extra large, and anything between. The other views have their own
+    // sizes, which this leaves alone.
+    int iconSize() const { return iconSize_; }
+    void setIconSize(int logicalPixels);
+
+    // The size rowIcon is asked for now, in window pixels: the view's icon
+    // size (16 in Details and List, iconSize() in Icons, 48 in Tiles) times
+    // the window's scale, as of the last layout
+    int iconPixels() const;
+
+    // After that size changed: setIconSize(), setViewMode() or a new scale
+    // (the window moved to another monitor). The list view has let go of
+    // every image and asks rowIcon for the rows in view again as it
+    // repaints, so the app can drop what it kept for the old size. Runs
+    // after the change from code too, once laid out for it. rowStyle is
+    // asked again too, as whether an icon is a thumbnail may go with its size.
+    std::function<void(int pixels)> onIconSizeChanged;
+
+    // The columns whose texts (cellText) a tile shows under its name, one
+    // line each in the theme's textSecondary color, as Explorer shows a
+    // file's type and size; the first two count. Indexes follow columns
+    // inserted and removed, as the others do.
+    const std::vector<int>& tileColumns() const { return tileColumns_; }
+    void setTileColumns(std::vector<int> columns);
 
     // --- Columns ---
     // addColumn() and insertColumn() (index clamped to 0..columnCount())
@@ -480,9 +563,13 @@ public:
     const TextBox& editBox() const { return editor_; }
 
     // --- Scrolling ---
-    // scrollToRow() scrolls up or down as little as it takes to show row,
-    // once the list view is laid out. visibleRows() are the rows in view,
-    // also those partly in view; nullopt if there are none.
+    // scrollToRow() scrolls as little as it takes to show row (sideways in
+    // the List view), once the list view is laid out. visibleRows() are the
+    // rows in view, also those partly in view, in every view: in the grid
+    // views every item of a line of cells in view, in the List view of a
+    // column; nullopt if there are none. onScrolled runs when they change,
+    // also when the items flow anew (the view resized, another view or icon
+    // size) without scrolling, so the app can fetch what shows first.
     void scrollToRow(size_t row, Scroll how = Scroll::Jump);
     std::optional<RowRange> visibleRows() const;
 
@@ -497,7 +584,9 @@ public:
     // while hidden), a cell, and the row at x, y (nullopt if none, as over
     // the header and on the background). A row is as wide as the shown
     // columns: right of the last one is the background, as below the last
-    // row.
+    // row. In the other views rowRect() and cellRect() are the item's cell,
+    // the header has none, and rowAt() finds cells (and the focused item's
+    // whole name where it shows over the items below).
     SDL_Rect rowRect(size_t row) const;
     SDL_Rect headerRect(int column) const;
     SDL_Rect cellRect(size_t row, int column) const;
@@ -550,14 +639,63 @@ private:
         bool cut       = false;   // shown is short of the whole text
     };
 
+    // An item's name under its icon (the Icons view), as last asked and drawn:
+    // up to two lines, the second cut short with an ellipsis
+    struct Label {
+        TTF_Font* font = nullptr; // What it was wrapped with
+        int room       = -1;      // The width it was wrapped to; -1: not asked yet
+        int count      = 0;       // Lines
+        bool cut       = false;   // The name doesn't all show
+        std::string lines[2];
+        CachedText texts[2];
+    };
+
     // A row in view, or lately in view: slot row % slots_.size() holds it
     struct RowSlot {
-        size_t row        = kNone;
-        bool asked        = false; // icon and style are the row's
-        const Image* icon = nullptr;
+        size_t row     = kNone;
+        bool asked     = false; // style is the row's
+        bool iconAsked = false; // icon is the row's, at iconPixels_
+        std::shared_ptr<const Image> icon;
         RowStyle style;
         std::unique_ptr<Cell[]> cells; // By column index
         int cellCount = 0;
+        std::unique_ptr<Label> label; // Made when the Icons view first draws the name under the icon
+
+        void forget(); // Holds no row: lets go of its icon, its texts are asked for again
+    };
+
+    // Where the items lie in a view other than details, in window pixels.
+    // They go along lines: across and then down in the grid views (a line
+    // is a row of cells), down and then across in the List view (a line is
+    // a column). Positions are in the content, from its top-left corner.
+    struct Flow {
+        int cellW   = 0; // A cell; in the List view, a column not measured yet
+        int cellH   = 0;
+        int gapX    = 0; // Between cells
+        int gapY    = 0;
+        int margin  = 0; // Around them all
+        int icon    = 0; // The icon's square
+        size_t perLine = 1; // Items in a line
+        size_t lines   = 0;
+        bool under     = false; // The name is under the icon (Icons view, 32 px and up)
+        ListViewMode mode = ListViewMode::Details; // The view it is for
+    };
+
+    // A rectangle in the content, which may be far from the viewport
+    struct Box {
+        long long x = 0, y = 0;
+        int w = 0, h = 0;
+    };
+
+    // Cells a rectangle touches: lines first to last, and in each of them
+    // positions from to to; first > last for none
+    struct Block {
+        size_t first = 1, last = 0;
+        size_t from = 0, to = 0;
+        bool empty() const { return first > last; }
+        bool operator==(const Block& o) const {
+            return (empty() && o.empty()) || (first == o.first && last == o.last && from == o.from && to == o.to);
+        }
     };
 
     enum class Move { Select, Extend, FocusOnly }; // What a navigation key does on its way
@@ -594,6 +732,54 @@ private:
     void fitText(std::string& out, std::string_view text, int room, TTF_Font* font) const;
     int textRoom(int column, bool icon) const; // Width for a cell's text, in window pixels
     TextStyle textStyle() const { return compact_ ? TextStyle::Caption : TextStyle::Body; }
+    void askSlot(RowSlot& slot); // Its style and icon, unless it has them
+    void fillSlot(RowSlot& slot); // askSlot()'s asking
+    void forgetIcons();          // Every slot lets go of its icon: another size
+    void updateIconPixels();     // After the view, icon size or scale changed: onIconSizeChanged
+    int viewIconSize() const;    // Logical pixels, in the view as it is
+
+    // Views other than details (ListViewViews.cpp)
+    bool flows() const { return mode_ != ListViewMode::Details; }
+    bool smallIcons() const { return mode_ == ListViewMode::Icons && iconSize_ < kSmallIconsBelow; }
+    int nameColumn() const;               // Whose text is an item's name
+    Flow flowFor(int width, int height) const; // For a viewport that size; List: how many lines too
+    void layoutFlow(const SDL_Rect& rect); // ScrollViewer::layout(), with the items flowed for it
+    long long lineStart(size_t line) const; // Along the lines' axis (down; List: across)
+    int lineLength(size_t line) const;
+    long long posStart(size_t pos) const;   // Across them
+    int posLength() const;
+    Box itemBox(size_t item) const;         // Its cell, in the content
+    SDL_Rect toWindow(const Box& box) const;
+    Block blockTouching(long long x0, long long y0, long long x1, long long y1) const; // Content coordinates
+    size_t flowItemAt(int x, int y) const;  // rowIndexAt() for the other views
+    std::optional<RowRange> flowVisible() const;
+    size_t flowMove(SDL_Keycode key, size_t at) const; // Where a navigation key goes; kNone: not one of them
+    void scrollToItem(size_t item, Scroll how);
+    void renderFlow(RenderContext& ctx, TTF_Font* font);
+    void drawItem(RenderContext& ctx, RowSlot& slot, const SDL_Rect& cell, TTF_Font* font, bool whole);
+    void drawIcon(RenderContext& ctx, const RowSlot& slot, const SDL_Rect& square, bool dimmed) const;
+    bool linesTouching(long long a, long long b, size_t& first, size_t& last) const; // Lines overlapping a to b, along them
+    size_t slotsWanted() const;            // Slots for the items in view, and some
+    long long listTotal(const Flow& f) const; // The List view's whole width, with the columns measured for f
+    Label& prepareLabel(RowSlot& slot, int room, TTF_Font* font);
+    void wrapName(std::string_view name, int room, TTF_Font* font, std::vector<std::string_view>& lines) const;
+    SDL_Rect wholeNameRect() const;         // Where the focused item's whole name shows; empty if it doesn't
+    bool showsWholeName() const;            // Whether the focused item's name shows whole, over the items below
+    int textSkip() const { return lineSkip_ > 0 ? lineSkip_ : 16; }
+    void placeFlowEditor();
+    void keepInView(size_t item, size_t top); // After the items flowed anew
+    void shownRowsChanged(std::optional<RowRange> rows); // Other rows in view without scrolling: onScrolled
+
+    // The List view's columns, measured as they come into view: the widths
+    // known by column, ascending, and before each, how much wider than
+    // flow_.cellW the known columns before it are together
+    int listWidth(size_t line) const;
+    long long listLeft(size_t line) const;
+    size_t listLineAt(long long x) const; // The last column starting at or before x
+    void setListWidth(size_t line, int width);
+    void forgetListWidths(size_t firstItem, size_t lastItem); // Of the columns holding these items
+    bool measureListColumns(); // Those in view not measured yet; true if a width changed
+    int measureListColumn(size_t line);
 
     // Editing
     enum class Tell { Now, Later }; // When the app hears of a commit: Later is once the window has dealt with the input at hand
@@ -615,6 +801,8 @@ private:
     void startRect();
     void updateRect();                     // Its rows from where it is now: the selection, the focused row, scrolling
     void rebaseRect();                     // The app set the selection: it goes on from that
+    bool applyBlock(const Block& block);   // The other views, cells of some lines: true if the selection changed
+    size_t nearestInBlock(long long x, long long y, const Block& block) const; // The item there, in the content
     bool closeRect();                      // It goes, and an armed press; no callbacks. True if one was drawn
     void endRect(bool restore, Tell when); // With callbacks; restore takes back what it selected
     void rectEnded(Tell when);
@@ -638,6 +826,19 @@ private:
 
     std::vector<std::unique_ptr<ListViewColumn>> columns_;
     size_t count_       = 0;
+    ListViewMode mode_  = ListViewMode::Details;
+    int iconSize_       = kDefaultIconSize;
+    int iconPixels_     = 0; // What rowIcon is asked for; 0 until the first measure
+    std::vector<int> tileColumns_;
+    Flow flow_;
+    int lineSkip_       = 0; // Of the rows' font, from the last measure
+    float measuredScale_ = 0.0f; // The scale of the last measure
+    std::optional<RowRange> shownRows_; // visibleRows() as onScrolled last told
+    std::vector<std::pair<size_t, int>> listKnown_; // The List view's measured columns: line, width
+    std::vector<long long> listShift_;              // Before each of them, and after the last
+    size_t listPerLine_ = 0;     // The items in a column listKnown_ was measured for
+    bool listMeasuring_ = false; // measureListColumns() is on its way
+    bool flowing_       = false; // layoutFlow() is on its way
     bool compact_       = false;
     bool single_        = false;
     int sortColumn_     = -1;
@@ -672,6 +873,18 @@ private:
     size_t reveal_ = kNone; // To scroll to once laid out
     bool placed_   = false; // Laid out at least once
 
+    // The focused item's whole name, as the Icons view last showed it over
+    // the items below
+    struct WholeName {
+        size_t row     = kNone; // Whose; kNone: to be found again
+        int room       = -1;
+        TTF_Font* font = nullptr;
+        std::vector<std::string> lines;
+        std::vector<std::unique_ptr<CachedText>> texts;
+        Box box; // The cell grown downwards to hold it
+    };
+    WholeName whole_;
+
     std::vector<RowSlot> slots_;
     TTF_Font* font_ = nullptr; // The rows' font, from the last measure or paint
     std::function<SDL_Point(const std::string&)> measureText_; // LayoutContext::measureText, if set
@@ -697,6 +910,7 @@ private:
     size_t rectAnchorRow_  = kNone;
     size_t rectFirst_      = kNone;  // The rows it touches, as applied to the selection; kNone for none
     size_t rectLast_       = kNone;
+    Block rectBlock_;                // In the other views: the cells it touches, as applied
     Uint64 rectScrollDue_  = 0;      // When it next scrolls, the pointer being past an edge; 0: it isn't
     Uint64 rectScrollLast_ = 0;      // When it last did; 0: not yet
     SDL_FPoint rectCarry_  = {0, 0}; // Fractions of a pixel left over

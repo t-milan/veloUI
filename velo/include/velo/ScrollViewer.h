@@ -194,6 +194,13 @@ protected:
     // offset() changed, however it did; called before onScrolled
     virtual void offsetChanged() {}
 
+    // For content that moved under the viewport, such as a list view's
+    // columns measured as they come into view: moves the offset by dx, dy
+    // so that what shows stays where it is, with a glide on its way and a
+    // thumb being dragged. Clamped at the next layout, as ever; calls
+    // offsetChanged() and onScrolled.
+    void shiftOffset(int dx, int dy);
+
     // Draws the scroll bars, the last part of render()
     void renderBars(RenderContext& ctx);
 

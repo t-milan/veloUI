@@ -106,6 +106,13 @@ public:
     // isFullscreen() gives the new state and the window has laid out for it.
     std::function<void()> onFullscreenChanged;
 
+    // scale() changed: the window moved to a monitor at another scale, the
+    // user changed the display's scale, or Application::setScaleFactor().
+    // Runs once the window has laid out for the new scale, so an app that
+    // fetched bitmaps at a size in window pixels (24 px for a 16 px icon at
+    // 150%) can fetch them again. Not when the window opens.
+    std::function<void()> onScaleChanged;
+
     Window(const Window&)            = delete;
     Window& operator=(const Window&) = delete;
     ~Window();

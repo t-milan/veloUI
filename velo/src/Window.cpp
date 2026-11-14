@@ -334,6 +334,7 @@ bool Window::updateScale(bool resizeWindow) {
     hideToolTip(false);
     markDirty();
     relayout(); // Again with SDL_EVENT_WINDOW_RESIZED, where resizing takes a while
+    if (const auto callback = onScaleChanged) callback(); // A copy: it may set another
     return true;
 }
 

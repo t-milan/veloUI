@@ -15,6 +15,13 @@ setting, it lays out at the new scale and resizes to keep its logical size
 once most of it (80%) is there; while the window is being dragged, it switches
 when the drag ends. Dialogs open at their parent's scale.
 
+`Window::onScaleChanged` runs then, once the window has laid out for the
+new scale (not when it opens). An app that draws bitmaps it made at a size
+in window pixels, such as 16 px icons fetched from the system at 24 px for
+150%, fetches them again there; until then VeloUI scales them to fit, a
+little blurry. A list view asks for its icons again at the new size itself
+(see [Icons at the size drawn](list-view.md#icons-at-the-size-drawn)).
+
 Positions are window pixels: `bounds`, mouse coordinates in SDL events,
 `ScrollViewer::offset()` and SDL window sizes. A custom widget converts its
 logical sizes with `px()`, which uses the scale its last `measure()` got;
