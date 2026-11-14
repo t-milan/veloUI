@@ -45,7 +45,13 @@ Closing:
 - `close()` closes a window without asking. Its dialogs close first, then its
   `onClosed` runs. The `Window` stays valid until control returns to the event
   loop, so it's safe to close a window from its own button.
-- The application quits once its last top-level window has closed.
+- The application quits once its last top-level window has closed, unless
+  `setQuitWhenLastWindowCloses(false)` keeps it running with none, sleeping
+  until `quit()`: for an app that waits in the background to open a window on
+  a hotkey (a message hook that `post()`s) or a later launch
+  (`onSecondInstance`). Both still run with no window open, and can
+  `createWindow()`. Set back to `true` with no top-level window open, the
+  application quits as it would have when the last one closed.
 - `Application::quit()` makes `run()` return after the current events; `run()`
   then closes the windows still open, newest first, without asking
   `onCloseRequested`, and each window's `onClosed` runs. With

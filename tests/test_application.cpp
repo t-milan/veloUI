@@ -360,6 +360,117 @@ TEST_CASE(app_post_skips_functions_left_when_quitting) {
     CHECK_EQ(runs, 1);
 }
 
+TEST_CASE(app_can_keep_running_with_no_window_open) {
+    AppFixture f;
+    CHECK(f.app.quitsWhenLastWindowCloses()); // The default
+    f.app.setQuitWhenLastWindowCloses(false);
+    CHECK(!f.app.quitsWhenLastWindowCloses());
+    Window& window = f.app.createWindow(kMarkup);
+    window.close();
+    CHECK(f.app.processEvents());
+    CHECK(f.app.processEvents());
+
+    // A posted function runs with no window, and can open one
+    Window* opened = nullptr;
+    f.app.post([&] { opened = &f.app.createWindow(kMarkup); });
+    CHECK(f.app.processEvents());
+    CHECK(opened != nullptr);
+    if (opened) {
+        CHECK(opened->isOpen());
+        requestClose(*opened); // The close button
+    }
+    CHECK(f.app.processEvents());
+
+    // Back to true with none open: quits as the last window's closing would have
+    f.app.setQuitWhenLastWindowCloses(true);
+    CHECK(!f.app.processEvents());
+}
+
+TEST_CASE(app_kept_running_with_no_window_still_quits_on_quit) {
+    AppFixture f;
+    f.app.setQuitWhenLastWindowCloses(false);
+    CHECK(f.app.processEvents()); // Never had a window
+    f.app.quit();
+    CHECK(!f.app.processEvents());
+}
+
+TEST_CASE(app_setting_quit_back_with_a_window_open_waits_for_it) {
+    AppFixture f;
+    f.app.setQuitWhenLastWindowCloses(false);
+    Window& window = f.app.createWindow(kMarkup);
+    f.app.setQuitWhenLastWindowCloses(true);
+    CHECK(f.app.processEvents());
+    window.close();
+    CHECK(!f.app.processEvents());
+}
+
+namespace {
+
+// Quits run() after a few seconds if nothing else does
+SDL_TimerID quitLater() {
+    return SDL_AddTimer(
+        5000,
+        [](void*, SDL_TimerID, Uint32) -> Uint32 {
+            SDL_Event quit{};
+            quit.type = SDL_EVENT_QUIT;
+            SDL_PushEvent(&quit);
+            return 0;
+        },
+        nullptr);
+}
+
+} // namespace
+
+TEST_CASE(app_run_with_no_window_waits_for_posted_functions) {
+    AppFixture f;
+    f.app.setQuitWhenLastWindowCloses(false);
+    // run() sleeps with no window until another thread's post() wakes it
+    struct Shared {
+        Application* app;
+        bool ran = false;
+        Uint64 at = 0;
+    } shared{&f.app};
+    SDL_TimerID timeout = quitLater();
+    SDL_Thread* thread  = SDL_CreateThread(
+        [](void* data) {
+            auto* s = static_cast<Shared*>(data);
+            SDL_Delay(200); // Until run() sleeps
+            s->app->post([s] {
+                s->ran = true;
+                s->at  = SDL_GetTicks();
+                s->app->quit();
+            });
+            return 0;
+        },
+        "poster", &shared);
+    const Uint64 start = SDL_GetTicks();
+    CHECK_EQ(f.app.run(), 0);
+    const Uint64 end = SDL_GetTicks();
+    SDL_WaitThread(thread, nullptr);
+    SDL_RemoveTimer(timeout);
+    CHECK(shared.ran);
+    CHECK(shared.at - start >= 150); // run() didn't return at once
+    CHECK(end - start < 4000);       // The post woke it
+}
+
+TEST_CASE(app_run_returns_once_quitting_with_no_window_is_set_again) {
+    AppFixture f;
+    f.app.setQuitWhenLastWindowCloses(false);
+    Window& window = f.app.createWindow(kMarkup);
+    bool closed    = false;
+    window.onClosed = [&] { closed = true; };
+    // Close the window, then (from a posted function) turn quitting back on:
+    // run() returns without quit()
+    f.app.post([&] { window.close(); });
+    f.app.post([&] { f.app.post([&] { f.app.setQuitWhenLastWindowCloses(true); }); });
+    SDL_TimerID timeout = quitLater();
+    const Uint64 start  = SDL_GetTicks();
+    CHECK_EQ(f.app.run(), 0);
+    SDL_RemoveTimer(timeout);
+    CHECK(closed);
+    CHECK(SDL_GetTicks() - start < 4000);
+}
+
 TEST_CASE(window_on_file_dropped_gets_each_file) {
     AppFixture f;
     Window& window = f.app.createWindow(kMarkup);

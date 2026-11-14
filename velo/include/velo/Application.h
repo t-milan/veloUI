@@ -18,7 +18,8 @@ namespace velo {
 // One per process. The constructor initializes SDL and opens the fonts, and
 // throws std::runtime_error if SDL can't start. Windows are created with
 // createWindow() and live until they close; run() returns when the last
-// top-level window has closed or quit() was called.
+// top-level window has closed (unless setQuitWhenLastWindowCloses(false)) or
+// quit() was called.
 //
 //   velo::Application app;
 //   velo::Window& window = app.createWindow(markup);
@@ -61,6 +62,18 @@ public:
     // what changed, without waiting. Returns false once the application should quit. run() is
     // this in a loop; call it directly to drive VeloUI from another loop (or tests).
     bool processEvents();
+
+    // Whether run() returns (and processEvents() returns false) once no
+    // top-level window is open: true by default. false keeps the application
+    // running with none, sleeping as run() does, until quit() is called: for
+    // an app that waits in the background to open a window on a hotkey or a
+    // later launch. post()ed functions and onSecondInstance still run then,
+    // and can createWindow(). Set back to true while no top-level window is
+    // open, the application quits as it would have when the last one closed:
+    // run() returns after the current events, or the next processEvents()
+    // returns false.
+    void setQuitWhenLastWindowCloses(bool quit) { quitWhenLastWindowCloses_ = quit; }
+    bool quitsWhenLastWindowCloses() const { return quitWhenLastWindowCloses_; }
 
     // Runs fn on the thread that runs the event loop (the UI thread), in run()
     // or the next processEvents(), after the events waiting then and before
@@ -220,6 +233,8 @@ private:
     void runPosted(); // The functions posted so far
     void runFrame();  // What follows the events: posted functions, ticks, painting and menu commands
     void windowClosed(Window& window);         // Quits after the last top-level window
+    bool topLevelOpen() const;                 // Whether a top-level window is open
+    void quitIfNoWindow();                     // quit()s if that is due with no top-level window open
     void destroyClosedWindows();
 
     static bool SDLCALL liveResizeWatch(void* data, SDL_Event* event);
@@ -234,6 +249,7 @@ private:
     std::optional<bool> animations_; // Overrides the system's setting
     std::vector<std::unique_ptr<Window>> windows_;
     bool quitting_ = false;
+    bool quitWhenLastWindowCloses_ = true;
     std::unique_ptr<detail::TabDrag> tabDrag_; // A tab dragged between windows; gets the mouse while it lasts
     std::unique_ptr<detail::DragSession> drag_; // Drag and drop; there from the constructor on
     DragTimes dragTimes_;

@@ -167,6 +167,25 @@ TEST_CASE(single_instance_keeps_launches_until_there_is_a_callback) {
     }
 }
 
+TEST_CASE(single_instance_hands_a_launch_to_an_app_running_with_no_window) {
+    const std::string name = uniqueName();
+    CHECK(SingleInstance::claim(name, {}));
+    AppFixture f;
+    f.app.setQuitWhenLastWindowCloses(false); // Waits in the background
+    CHECK(f.app.processEvents());
+    std::vector<std::string> got;
+    f.app.onSecondInstance = [&](std::vector<std::string> args, std::string) {
+        got = std::move(args);
+        f.app.createWindow(kMarkup).bringToFront();
+    };
+    Launcher later(name, {"open.pdf"});
+    later.start();
+    CHECK(runUntilDone(&f.app, {&later}));
+    CHECK(!later.claimed);
+    CHECK(got == std::vector<std::string>{"open.pdf"});
+    CHECK(f.app.processEvents());
+}
+
 TEST_CASE(single_instance_gets_every_launch_of_several_at_once) {
     const std::string name = uniqueName();
     CHECK(SingleInstance::claim(name, {}));

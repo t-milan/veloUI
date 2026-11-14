@@ -339,10 +339,8 @@ int Application::run() {
 }
 
 bool Application::processEvents() {
-    // Nothing to run (e.g. run() without a window)
-    if (std::none_of(windows_.begin(), windows_.end(), [](const auto& w) { return w->open_ && !w->parent_; })) {
-        quitting_ = true;
-    }
+    // Nothing to run (e.g. run() without a window), unless the app waits without one
+    quitIfNoWindow();
 
     SDL_Event event;
     while (!quitting_ && SDL_PollEvent(&event)) {
@@ -354,6 +352,9 @@ bool Application::processEvents() {
     }
     runFrame();
     destroyClosedWindows();
+    // setQuitWhenLastWindowCloses(true) from these events, with no window
+    // open: quits now, rather than run() sleeping until the next event
+    quitIfNoWindow();
     return !quitting_;
 }
 
@@ -527,11 +528,15 @@ void Application::handleEvent(const SDL_Event& event) {
 
 void Application::windowClosed(Window& window) {
     drag_->windowClosed(window);
-    if (window.parent_) return;
-    const bool topLevelOpen = std::any_of(windows_.begin(), windows_.end(), [](const auto& w) {
-        return w->open_ && !w->parent_;
-    });
-    if (!topLevelOpen) quit();
+    if (!window.parent_) quitIfNoWindow();
+}
+
+bool Application::topLevelOpen() const {
+    return std::any_of(windows_.begin(), windows_.end(), [](const auto& w) { return w->open_ && !w->parent_; });
+}
+
+void Application::quitIfNoWindow() {
+    if (!quitting_ && quitWhenLastWindowCloses_ && !topLevelOpen()) quit();
 }
 
 void Application::destroyClosedWindows() {
