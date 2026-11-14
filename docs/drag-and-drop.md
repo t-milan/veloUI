@@ -95,6 +95,8 @@ it isn't asked again for that press, and the press goes on as a press.
   a selected row drags the selection as above, and so does the right button
   on any row. An app can offer it as a setting, against files moved by a
   slip of the mouse.
+- A left press that the app takes with
+  [`onItemPressed`](list-view.md#taking-a-press-on-a-cell) starts no drag.
 
 **Tree view** (`onDragStarting(item, rightButton)`): while it is set, a left
 press on a row neither selects the item nor calls `onItemClicked`; the

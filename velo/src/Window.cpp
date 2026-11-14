@@ -527,8 +527,10 @@ void Window::handleWindowEvent(const SDL_Event& event) {
             if (doc_.menu) doc_.menu->close(); // Native menus close when the window is deactivated
             closeContextMenu();
             buttonsHeld_ = 0; // The release may go elsewhere
+            keyMods_     = SDL_KMOD_NONE; // SDL lets go of the keys
             dirty_       = true;
         }
+        hoverAgain(); // What shows only while it is active, such as a list view's outlined cell
         break;
     case SDL_EVENT_WINDOW_MOUSE_LEAVE:
         pointerLeft();
@@ -571,7 +573,13 @@ const SDL_Rect* Window::popupRectOf(SDL_WindowID id) const {
 void Window::dispatch(const SDL_Event& input) {
     if (input.type == SDL_EVENT_KEY_DOWN || input.type == SDL_EVENT_KEY_UP) {
         keyPressed_ |= input.type == SDL_EVENT_KEY_DOWN;
+        const SDL_Keymod mods = input.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_SHIFT | SDL_KMOD_ALT | SDL_KMOD_GUI);
+        const bool modsChanged = mods != keyMods_;
+        keyMods_               = mods;
         dispatchKey(input);
+        // What the pointer is over may look otherwise with other keys held,
+        // as a list view's cell it would take a Ctrl+press on
+        if (modsChanged) hoverAgain();
         return;
     }
     if (input.type == SDL_EVENT_MOUSE_BUTTON_DOWN) keyPressed_ = false;
@@ -833,6 +841,13 @@ void Window::refreshHover() {
     pointerInput(motion); // Another widget's tooltip may apply now
     if (toTrailing) dirty_ |= trailing->handleEvent(motion);
     if (toRoot) dirty_ |= doc_.root->handleEvent(motion);
+}
+
+void Window::hoverAgain() {
+    if (!open_ || hasDialog() || openContextMenu() || (doc_.menu && doc_.menu->capturesInput()) || (focus_ && focus_->popup())) {
+        return; // The mouse is theirs
+    }
+    refreshHover();
 }
 
 void Window::releasePointer() {

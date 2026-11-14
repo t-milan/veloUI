@@ -633,6 +633,7 @@ void ListView::refreshRows(size_t first, size_t last) {
     }
     if (whole_.row != kNone && whole_.row >= first && whole_.row <= last) whole_.row = kNone;
     tipPart_ = tipMiss_ = 0;
+    boxStale(first, last);
     if (mode_ == ListViewMode::List && first <= last && first < count_) {
         forgetListWidths(first, std::min(last, count_ - 1)); // Their columns may fit other names
         relayout();
@@ -659,6 +660,7 @@ void ListView::dataChanged() {
     listKnown_.clear();
     listShift_.clear();
     if (hotRow_ != kNone && hotRow_ >= count_) hotRow_ = kNone;
+    boxStale(0, kNone);
 }
 
 void ListView::relayout() {
@@ -1301,6 +1303,7 @@ bool ListView::beginEdit(size_t row, int column, const EditOptions& options) {
 
     editRow_    = row;
     editColumn_ = column;
+    if (cellPressable) trackBox(); // Not while editing
     if (options.text) {
         editor_.setText(*options.text);
     } else {
@@ -1511,6 +1514,11 @@ bool ListView::tick(Uint64 now) {
 
 void ListView::focusChanged(bool focused) {
     invalidate(false);
+    if (!focused && held_) {
+        const Window* host = window();
+        if (!host || !host->isActive()) held_ = 0; // Deactivated: the release may go elsewhere
+        if (cellPressable) trackBox();
+    }
     // The window is deactivated or the focus moved on: the release may never come
     if (!focused && (rectArmed_ || rectActive_)) endRect(false, Tell::Later);
     if (!isEditing()) return;
@@ -1673,14 +1681,76 @@ bool ListView::updateHot() {
     const int divider  = free ? dividerAt(pointer_.x, pointer_.y) : -1;
     const int header   = free && divider < 0 ? headerAt(pointer_.x, pointer_.y) : -1;
     const size_t row   = free ? rowIndexAt(pointer_.x, pointer_.y) : kNone;
-    const bool changed = row != hotRow_ || header != hotHeader_;
+    bool changed       = row != hotRow_ || header != hotHeader_;
     hotRow_            = row;
     hotHeader_         = header;
     if (divider != hotDivider_) {
         hotDivider_ = divider;
         updateCursor();
     }
+    if (cellPressable) changed |= trackBox();
     return changed;
+}
+
+// --- The outline of a cell a press would be taken on ---
+
+ListView::BoxTarget ListView::boxTarget() const {
+    if (!cellPressable || held_ || dragArmed_ || rectArmed_ || rectActive_ || resizing_ >= 0 || pressedHeader_ >= 0 ||
+        isEditing() || draggingBar() || !isEnabled()) {
+        return {};
+    }
+    const Window* host = window();
+    if (!host || !host->isActive() || overBar(pointer_.x, pointer_.y)) return {};
+    const size_t row = rowIndexAt(pointer_.x, pointer_.y);
+    if (row == kNone) return {};
+    BoxTarget target;
+    target.row    = row;
+    target.column = flows() ? -1 : columnAt(pointer_.x);
+    target.mods   = SDL_GetModState();
+    return target;
+}
+
+VELO_NOINLINE bool ListView::trackBox() {
+    const BoxTarget now = boxTarget();
+    if (now == boxTarget_) return false;
+    boxTarget_ = now;
+    invalidate(false);
+    return true;
+}
+
+bool ListView::boxShown() const {
+    if (!cellPressable || boxTarget_.row == kNone || boxTarget_.row >= count_) return false;
+    if (!boxFresh_ || boxAsked_ != boxTarget_) {
+        boxAsked_ = boxTarget_;
+        boxFresh_ = true;
+        CellAt cell;
+        cell.row    = boxTarget_.row;
+        cell.column = boxTarget_.column;
+        cell.mods   = boxTarget_.mods;
+        boxAnswer_  = cellPressable(cell);
+    }
+    return boxAnswer_;
+}
+
+void ListView::boxStale(size_t first, size_t last) {
+    if (!boxFresh_ || boxAsked_.row < first || boxAsked_.row > last) return;
+    boxFresh_ = false; // Asked again: the answer may go with the row's data
+    if (boxTarget_.row != kNone) invalidate(false);
+}
+
+std::optional<std::pair<size_t, int>> ListView::pressableCell() const {
+    if (!boxShown()) return std::nullopt;
+    return std::make_pair(boxTarget_.row, boxTarget_.column);
+}
+
+void ListView::drawBox(RenderContext& ctx, SDL_Rect text, const SDL_Rect& cell) const {
+    // A little room round the text, inside the cell
+    const int padX = px(4), padY = px(2), line = px(1);
+    const SDL_Rect around = {text.x - padX, text.y - padY, text.w + 2 * padX, text.h + 2 * padY};
+    SDL_Rect box;
+    if (!SDL_GetRectIntersection(&around, &cell, &box) || box.w <= 2 * line || box.h <= 2 * line) return;
+    const int radius = std::min(px(ctx.theme.cornerRadius), box.h / 2);
+    strokeRoundedRect(ctx.renderer, box, radius, ctx.theme.accentNormal, line);
 }
 
 void ListView::resizeColumn(int column, int width) { columns_[column]->setWidth(width); }
@@ -1689,6 +1759,7 @@ bool ListView::handleEvent(const SDL_Event& e) {
     switch (e.type) {
     case SDL_EVENT_MOUSE_MOTION: {
         const int x = toPixel(e.motion.x), y = toPixel(e.motion.y);
+        if (x < kGone || y < kGone) held_ = 0; // Let go of (Widget::letGo()): no release comes
         if (dragArmed_) {
             const SDL_Point distance = detail::dragDistance();
             if ((std::abs(x - dragFrom_.x) > distance.x || std::abs(y - dragFrom_.y) > distance.y) && startDrag()) {
@@ -1710,14 +1781,21 @@ bool ListView::handleEvent(const SDL_Event& e) {
         const bool dirty = ScrollViewer::handleEvent(e); // The bars
         return updateHot() || dirty;
     }
-    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_DOWN: {
         // Another press ends a rectangle, as it is drawn, and does what it does
         if (rectActive_ && (e.button.button == SDL_BUTTON_LEFT || e.button.button == SDL_BUTTON_RIGHT)) {
             endRect(false, Tell::Now);
         }
-        return isEditing() ? pressedEditing(e.button) : pressed(e.button);
+        if (contains(bounds, toPixel(e.button.x), toPixel(e.button.y))) held_ |= SDL_BUTTON_MASK(e.button.button);
+        const bool dirty = isEditing() ? pressedEditing(e.button) : pressed(e.button);
+        return (cellPressable && trackBox()) || dirty;
+    }
     case SDL_EVENT_MOUSE_BUTTON_UP: {
         if (e.button.button == (dragRight_ ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT)) dragArmed_ = false;
+        if (held_ & SDL_BUTTON_MASK(e.button.button)) {
+            held_ &= ~SDL_BUTTON_MASK(e.button.button);
+            if (cellPressable) trackBox(); // Once the release is dealt with, at the next repaint
+        }
         if (e.button.button != SDL_BUTTON_LEFT) return false;
         rectArmed_ = false;
         if (rectActive_) {
@@ -1820,12 +1898,29 @@ VELO_NOINLINE bool ListView::pressed(const SDL_MouseButtonEvent& button) {
         armRect(x, y, ctrl, shift); // Dragged from here, it draws a rectangle
         return true;
     }
-    const bool again = button.clicks == 2 && lastPressed_ == row;
-    lastPressed_     = row;
+    const bool again       = button.clicks == 2 && lastPressed_ == row;
+    lastPressed_           = row;
+    const unsigned version = dataVersion_;
+    if (onItemPressed) {
+        // The app may take it: then nothing more happens until the release,
+        // which does nothing either
+        ItemPress press;
+        press.row    = row;
+        press.column = flows() ? -1 : columnAt(x);
+        press.mods   = mods;
+        press.clicks = again ? 2 : 1;
+        press.at     = {x, y};
+        if (const auto callback = onItemPressed; callback(press)) { // A copy: it may set another
+            pendingSelect_ = kNone;
+            dragArmed_ = rectArmed_ = rectFromRow_ = false;
+            invalidate(false);
+            return true;
+        }
+        if (row >= count_) return true; // The callback took the row away
+    }
     // setRectFromUnselected(): dragged from a row that isn't selected, it
     // draws a rectangle, from what a press on the background would have left
-    const bool fromRow     = rectFromUnselected_ && !single_ && !again && !selection_.contains(row);
-    const unsigned version = dataVersion_;
+    const bool fromRow = rectFromUnselected_ && !single_ && !again && !selection_.contains(row);
     if (fromRow) {
         if (ctrl || shift) {
             rectPrior_ = selection_;
@@ -2122,6 +2217,13 @@ void ListView::render(RenderContext& ctx) {
     const int firstColumn = firstShownColumn();
     const int iconRoom    = rowIcon ? iconSize + iconGap : 0; // Kept for every row, so the texts line up
 
+    // The outline of the cell a press would be taken on, as things are now:
+    // asked of the app if it was for another cell, or the rows changed
+    boxDrawn_ = kNone;
+    if (cellPressable) {
+        boxTarget_ = boxTarget();
+        if (boxShown()) boxDrawn_ = boxTarget_.row;
+    }
     if (flows()) {
         renderFlow(ctx, font);
     } else {
@@ -2282,14 +2384,21 @@ void ListView::renderRows(RenderContext& ctx, TTF_Font* font, int originX, int f
             if (room <= 0 || (row == editRow_ && i == editColumn_)) continue; // The edit box shows that cell's text
             Cell& cell = prepareCell(slot, i, room, font);
             cell.text.update(ctx, cell.shown, ink, font);
-            if (!cell.text.texture) continue;
-            int textX = x + padding + before;
+            const bool boxed = row == boxDrawn_ && i == boxTarget_.column;
+            if (!cell.text.texture && !boxed) continue;
+            const int textW = cell.text.texture ? cell.text.width : 0;
+            const int textH = cell.text.texture ? cell.text.height : textSkip();
+            int textX       = x + padding + before;
             switch (columns_[i]->alignment_) {
-            case ListViewColumn::Alignment::Right:  textX += room - cell.text.width; break;
-            case ListViewColumn::Alignment::Center: textX += (room - cell.text.width) / 2; break;
+            case ListViewColumn::Alignment::Right:  textX += room - textW; break;
+            case ListViewColumn::Alignment::Center: textX += (room - textW) / 2; break;
             default: break;
             }
-            drawTexture(renderer, cell.text.texture, {textX, cy - cell.text.height / 2, cell.text.width, cell.text.height});
+            const SDL_Rect text = {textX, cy - textH / 2, textW, textH};
+            if (cell.text.texture) drawTexture(renderer, cell.text.texture, text);
+            // Within the cell, over the row's whole height: a compact row's
+            // shading leaves no room round the text's descenders
+            if (boxed) drawBox(ctx, text, {x + px(2), top, width - px(4), rowH});
         }
     }
 }

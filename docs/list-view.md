@@ -39,7 +39,9 @@ and a header that stays in place while the rows scroll. Rows are 32 px tall,
 or 20 px in a [compact](#compact) list view. Any number of rows can be
 selected, also by [dragging a rectangle](#selecting-by-dragging-a-rectangle)
 over them; a selected row is shaded and marked with an accent bar, and the
-row under the pointer is shaded too.
+row under the pointer is shaded too. The app can also
+[take a press on a cell](#taking-a-press-on-a-cell) for a command of its
+own, and the list view then outlines the cell's text under the pointer.
 
 The same items also show in Explorer's other [views](#views): icons of any
 size up to 256 px (where a picture's icon is its thumbnail), a list of small
@@ -254,7 +256,8 @@ The views other than details draw **cells** where details draws rows:
 
 - **Selection and hover** shade the whole cell, the selected ones in the
   theme's selection color; the focus ring and the drop highlight go round
-  it. Pictures (`RowStyle::thumbnail`) are centered in the icon's square at
+  it. The outline of [`cellPressable`](#showing-which-cells-take-a-press)
+  goes round the name. Pictures (`RowStyle::thumbnail`) are centered in the icon's square at
   their aspect ratio, framed thinly in the theme's `divider` color; icons
   have no frame.
 - **The background** is the room around and between the cells: a press there
@@ -358,6 +361,9 @@ Mouse:
   selection stays). Dragged from there, it
   [draws a rectangle](#selecting-by-dragging-a-rectangle).
 - A double-click on a row calls `onItemInvoked(row)`.
+- Before any of this, `onItemPressed` may
+  [take a left press on an item](#taking-a-press-on-a-cell): then none of it
+  happens.
 
 Keys, while the list view has the focus:
 
@@ -528,6 +534,86 @@ files->setRectFromUnselected(settings.dragSelectedOnly); // As the user set it
 - Changing it counts from the next press: a press that is held, a drag and a
   rectangle go on as they began.
 
+### Taking a press on a cell
+
+```cpp
+// Ctrl+click on a file's Type selects, or deselects, every file of that type
+auto byType = [](const velo::ListView::CellAt& cell) {
+    const SDL_Keymod held = cell.mods & (SDL_KMOD_CTRL | SDL_KMOD_SHIFT | SDL_KMOD_ALT | SDL_KMOD_GUI);
+    return held && !(held & ~SDL_KMOD_CTRL) && cell.column == kTypeColumn; // Ctrl alone, either key
+};
+files->cellPressable = byType;
+files->onItemPressed = [&](const velo::ListView::ItemPress& press) {
+    if (!byType(press)) return false; // Everything else as ever
+    const bool select = !files->isSelected(press.row);
+    files->setSelection(model.withType(files->selectedRanges(), model[press.row].type, select));
+    files->setFocusedRow(press.row);
+    showCount(files->selectedCount()); // onSelectionChanged runs for the list view's own changes only
+    return true;
+};
+```
+
+`onItemPressed` is called for a **left** press on an item, a row in details
+and an item in the other views, before the list view does anything with it.
+It is told, in an `ItemPress`:
+
+| Field    | Is                                                              |
+| -------- | --------------------------------------------------------------- |
+| `row`    | The item                                                        |
+| `column` | In details, the index of the column whose cell the pointer is in, as `cellRect()` has it: the icon and the padding at the left of the first shown column are that column's, and hidden columns take no room but keep their indexes, as for `cellText`. -1 in the other views, where an item has no columns |
+| `mods`   | The modifier keys, as `SDL_GetModState()` has them               |
+| `clicks` | 1, or 2 for the second press of a double-click on the same item  |
+| `at`     | Where, in window coordinates                                     |
+
+**Returning true takes the press.** The selection, the focused row and the
+anchor stay as they were, unless the callback changed them
+(`setSelection()`, `setFocusedRow()`); no drag is armed and no rectangle
+starts (also with [`rectfromunselected`](#from-a-row-that-isnt-selected)),
+whatever the pointer does until the release, and the release does nothing
+either, not even select only the row of a press on a selected one. A second
+press of a double-click invokes nothing. The list view still takes the
+focus, as from any press.
+
+**Returning false**, or no callback, leaves the press to the list view,
+exactly as without one. If the callback changed the rows meanwhile
+(`setItemCount()`, `refresh()`), the press goes on as it does after any
+callback that changed them: on the row that has that number now, if there is
+one, without drawing a rectangle from it.
+
+It isn't asked for a press on the background, the header, a scroll bar or
+the [edit box](#editing-a-cell-in-place), nor for the right button: those
+go on as ever.
+
+#### Showing which cells take a press
+
+People Ctrl+click anywhere on a row to pick files one by one, so a cell that
+does something else should say so. `cellPressable` answers whether a press
+on a cell, with the modifier keys of now, would be taken, from a `CellAt`
+(`row`, `column` and `mods`, as above): true draws a **thin rounded outline
+round the cell's text** while the pointer is over it, cut short or not, with
+a little room, within the cell. In the other views it goes round the name.
+It is drawn in the theme's accent color, which stands out on a selected row
+and on one that isn't, in every theme. It is a hint only: the cursor, the
+tooltip and the selection are as without it.
+
+- **Asked** for the cell under the pointer only, when that cell or the
+  modifier keys changed since it was last asked, at most once per repaint:
+  as the pointer comes to another cell, as Ctrl (or any modifier) goes down
+  or up while the pointer stays on a cell, also while another widget has the
+  focus, and as the pointer comes onto the list view with the keys already
+  held. Again after `refresh()`, `refreshRows()` over its row and
+  `setItemCount()`, since the answer may go with the row's data. Answer
+  only, and call `refresh()` after setting another callback.
+- **Not shown** while a press, a drag, a rectangle, a column resize or an
+  edit is going on, over the background, the header or the bars, while the
+  pointer is outside the list view, while the list view is disabled, and
+  while the window isn't active (it comes back with it).
+- The same column rules as for the press: -1 in the other views, so an app
+  that answers by column shows nothing there.
+- `pressableCell()` tells which cell has the outline, its row and column as
+  `cellPressable` was told them, or `std::nullopt`: for tests, which can't
+  read it from the pixels.
+
 ### Type-ahead
 
 Typing selects the next row whose first shown column starts with what was
@@ -688,7 +774,8 @@ list->onDrop         = [&](const velo::DragOver& drag, velo::DropEffect effect) 
   on the background starts no drag of rows: it may
   [draw a rectangle](#selecting-by-dragging-a-rectangle). With
   [`rectfromunselected`](#from-a-row-that-isnt-selected), so does a left
-  press on an unselected row, and only selected rows are dragged.
+  press on an unselected row, and only selected rows are dragged. A press
+  that [`onItemPressed`](#taking-a-press-on-a-cell) takes drags nothing.
 - `onDragOver` answers with the effect and, in `row`, the row that shows the
   drop highlight (an accent outline); `dropRow()` tells which has it.
   `setItemCount()` and `refresh()` clear it until the drag is asked again.

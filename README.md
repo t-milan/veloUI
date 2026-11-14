@@ -97,7 +97,9 @@ without a window.
   columns with sort arrows, Explorer's multiple selection with the mouse and
   keys, also by dragging a rectangle over the rows, type-ahead, tooltips for
   texts that are cut short, and renaming in place: a text box over a cell,
-  as Explorer's F2. The same items show as icons of any size up to 256 px
+  as Explorer's F2. The app can take a press on a cell for a command of its
+  own, such as Ctrl+click on a file's type to select all of that type, and
+  the cells that take one are outlined under the pointer. The same items show as icons of any size up to 256 px
   (thumbnails for pictures, asked for at the size drawn), as a list of small
   icons, or as tiles. See
   [List views](docs/list-view.md).

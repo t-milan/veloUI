@@ -427,23 +427,30 @@ void ListView::drawItem(RenderContext& ctx, RowSlot& slot, const SDL_Rect& cell,
         const int room = cell.w - 2 * px(kUnderPad);
         const int top  = cell.y + px(kUnderPad) + icon + px(kUnderGap);
         if (room <= 0) return;
+        // Round the lines drawn, for the outline of cellPressable
+        int left = cell.x + cell.w / 2, right = left, bottom = top + skip;
+        const auto drawLine = [&](CachedText& text, int i) {
+            if (!text.texture) return;
+            const SDL_Rect at = {cell.x + (cell.w - text.width) / 2, top + i * skip, text.width, text.height};
+            drawTexture(renderer, text.texture, at);
+            left   = std::min(left, at.x);
+            right  = std::max(right, at.x + at.w);
+            bottom = std::max(bottom, at.y + at.h);
+        };
         if (whole) {
             for (size_t i = 0; i < whole_.lines.size(); ++i) {
                 CachedText& text = *whole_.texts[i];
                 text.update(ctx, whole_.lines[i], ink, font);
-                if (!text.texture) continue;
-                drawTexture(renderer, text.texture,
-                            {cell.x + (cell.w - text.width) / 2, top + static_cast<int>(i) * skip, text.width, text.height});
+                drawLine(text, static_cast<int>(i));
             }
-            return;
+        } else {
+            Label& label = prepareLabel(slot, room, font);
+            for (int i = 0; i < label.count; ++i) {
+                label.texts[i].update(ctx, label.lines[i], ink, font);
+                drawLine(label.texts[i], i);
+            }
         }
-        Label& label = prepareLabel(slot, room, font);
-        for (int i = 0; i < label.count; ++i) {
-            CachedText& text = label.texts[i];
-            text.update(ctx, label.lines[i], ink, font);
-            if (!text.texture) continue;
-            drawTexture(renderer, text.texture, {cell.x + (cell.w - text.width) / 2, top + i * skip, text.width, text.height});
-        }
+        if (row == boxDrawn_) drawBox(ctx, {left, top, right - left, bottom - top}, face);
         return;
     }
 
@@ -468,9 +475,12 @@ void ListView::drawItem(RenderContext& ctx, RowSlot& slot, const SDL_Rect& cell,
         if (i == 0 && row == editRow_) continue; // The edit box shows the name
         Cell& text = prepareCell(slot, columns[i], room, font);
         text.text.update(ctx, text.shown, i == 0 ? ink : dimmed ? theme.textDisabled : theme.textSecondary, font);
-        if (!text.text.texture) continue;
-        drawTexture(renderer, text.text.texture,
-                    {textX, top + i * skip + (skip - text.text.height) / 2, text.text.width, text.text.height});
+        const bool boxed = i == 0 && row == boxDrawn_; // The outline of cellPressable, round the name
+        if (!text.text.texture && !boxed) continue;
+        const int h       = text.text.texture ? text.text.height : skip;
+        const SDL_Rect at = {textX, top + i * skip + (skip - h) / 2, text.text.texture ? text.text.width : 0, h};
+        if (text.text.texture) drawTexture(renderer, text.text.texture, at);
+        if (boxed) drawBox(ctx, at, {cell.x + px(2), cell.y, cell.w - px(4), cell.h});
     }
 }
 

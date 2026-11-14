@@ -115,7 +115,16 @@ ctest --test-dir build --output-on-failure
     a rectangle dragged from the background: the rows it touches, growing
     and shrinking, Ctrl, Shift and Ctrl+Shift, the focused row, scrolling
     past each edge and with the wheel, Esc, what ends it and its callback,
-    1,000,000 rows, 150%, after an edit
+    1,000,000 rows, 150%, after an edit; a press the app takes
+    (`onItemPressed`): the row, column (hidden columns, the icon's room),
+    keys and clicks it is told, what a taken press leaves alone (selection,
+    focused row, anchor, no drag, rectangle or invoke), a press not taken
+    being as without the callback, presses it isn't asked for, rows changed
+    by it, the other views; the outline of `cellPressable`: following the
+    pointer and Ctrl (also with the focus elsewhere), asked again after
+    changed data, waiting for presses, drags, rectangles, resizes and edits,
+    the window deactivated, drawn round the text in every theme, regular and
+    compact, selected or not, and in the other views
   - list view views: `view`, `iconsize` and `tilecolumns` in markup and
     their errors; the Icons, List and Tiles views' cells at a few widths,
     heights and scales, the background between them, the List view's
@@ -245,6 +254,33 @@ real one (see [Drag and drop](drag-and-drop.md)):
 - Scrolling and expanding under a held drag follow the clock, as tooltips
   do: shorten the waits with `Application::setDragTimes({scrollDelay,
   expandDelay})`, then `SDL_Delay()` and `processEvents()`.
+
+### Pressing cells in tests
+
+A list view's [`onItemPressed`](list-view.md#taking-a-press-on-a-cell) and
+[`cellPressable`](list-view.md#showing-which-cells-take-a-press) are driven
+by queued events too:
+
+- Press and release at a cell's centre (`cellRect(row, column)`), with the
+  modifier keys set by `SDL_SetModState()` before the press: the list view
+  reads them there, as for its own Ctrl and Shift. Set `button.clicks` to 2
+  for the second press of a double-click. Then read the selection back.
+- The outline follows the pointer: move it onto a cell with a motion event,
+  and read `pressableCell()`, the row and column outlined, or
+  `std::nullopt`.
+- To change the modifier keys with the pointer still, do what SDL does:
+  `SDL_SetModState(SDL_KMOD_LCTRL)` and then a key event for the key, whose
+  `mod` holds the new state (`key(window, SDLK_LCTRL, true,
+  SDL_KMOD_LCTRL)`; going up, `SDL_SetModState(SDL_KMOD_NONE)` and
+  `key(window, SDLK_LCTRL, false)`). A key event whose Ctrl, Shift, Alt or
+  GUI differ from the window's last one makes the window hover again where
+  the pointer is, whichever widget has the focus, and `cellPressable` is
+  then asked with `SDL_GetModState()`. The state alone, without the event,
+  is seen at the next motion.
+- `SDL_EVENT_WINDOW_FOCUS_LOST` takes the outline away;
+  `SDL_EVENT_WINDOW_FOCUS_GAINED` brings it back where the pointer is.
+- Reset the state with `SDL_SetModState(SDL_KMOD_NONE)` at the end of a
+  test: it outlives the window.
 
 ### Selection rectangles in tests
 

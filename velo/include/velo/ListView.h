@@ -10,6 +10,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace velo {
@@ -151,7 +152,9 @@ private:
 //    below the last row or right of the last column, selects nothing, and
 //    dragged from there it draws a rectangle that selects the rows it
 //    touches (see "Selecting by dragging a rectangle" below). A double-click
-//    on a row calls onItemInvoked.
+//    on a row calls onItemInvoked. onItemPressed lets the app take a left
+//    press on an item before any of this, and cellPressable outlines the
+//    cell's text where it would.
 //  - A right press selects only the row under it unless it is selected
 //    already, or nothing on the background; the context menu then opens on
 //    release, and contextRow() tells which row it is for.
@@ -276,6 +279,46 @@ public:
 
     // Enter on the focused row, or a double-click on a row
     std::function<void(size_t row)> onItemInvoked;
+
+    // A cell an item is pressed at, or that the pointer is over
+    struct CellAt {
+        size_t row = 0;
+        int column = -1;                 // In details, the index of the column whose cell it is (as cellRect() has
+                                         // it, the icon's room included); -1 in the other views
+        SDL_Keymod mods = SDL_KMOD_NONE; // As SDL_GetModState() has them
+    };
+    struct ItemPress : CellAt {
+        int clicks    = 1;      // 1, or 2 for the second press of a double-click on the same item
+        SDL_Point at  = {0, 0}; // Where, in window coordinates
+    };
+
+    // A left press on an item (a row in details, an item in the other
+    // views), before the list view does anything with it. True takes the
+    // press: the selection, the focused row and the anchor stay as they are,
+    // unless the callback set them; no drag is armed and no rectangle
+    // started, whatever the pointer does until the release, which does
+    // nothing either, and a double-click invokes nothing. The list view still
+    // takes the focus. False, or no callback, leaves the press to the list
+    // view as ever. Not asked for presses on the background, the header, the
+    // bars or the edit box, nor for the right button.
+    std::function<bool(const ItemPress& press)> onItemPressed;
+
+    // Whether a press on this cell with these modifier keys would be taken
+    // (onItemPressed): true draws a thin outline round the cell's text (in
+    // the other views, the name's) while the pointer is over it, as a hint;
+    // it changes nothing else. Asked for the cell under the pointer only,
+    // as the list view repaints or pressableCell() is called: when the
+    // pointer has come to another cell, the modifier keys changed (whether
+    // or not the list view has the focus), or refresh(), refreshRows() over
+    // its row or setItemCount() was called. Never while a press, drag,
+    // rectangle, column resize or edit is going on, over the background,
+    // header or bars, or while the window isn't active. Answer only: don't
+    // change the list view from it. After setting another, call refresh().
+    std::function<bool(const CellAt& cell)> cellPressable;
+
+    // The cell whose text has that outline: its row, and its column as
+    // cellPressable was told it; nullopt while none has
+    std::optional<std::pair<size_t, int>> pressableCell() const;
 
     // A click on a column's header. The list view doesn't sort: sort the
     // data, then call setSortIndicator() and refresh().
@@ -839,6 +882,21 @@ private:
     size_t caret() const;  // The focused row, or row 0; kNone without rows
     bool updateHot();      // From pointer_; true if that changed anything
 
+    // The outline of cellPressable: the cell it would be for now, as the
+    // pointer and the state are (row kNone for none), and the answer for it
+    struct BoxTarget {
+        size_t row      = kNone;
+        int column      = -1;
+        SDL_Keymod mods = SDL_KMOD_NONE;
+        bool operator==(const BoxTarget& o) const { return row == o.row && column == o.column && mods == o.mods; }
+        bool operator!=(const BoxTarget& o) const { return !(*this == o); }
+    };
+    BoxTarget boxTarget() const;
+    bool trackBox();         // After the pointer or the state changed: true if the cell to ask for did
+    bool boxShown() const;   // Asks cellPressable if the answer it has is for another cell or stale
+    void boxStale(size_t first, size_t last); // The data of these rows changed
+    void drawBox(RenderContext& ctx, SDL_Rect text, const SDL_Rect& cell) const; // Round text, within cell
+
     std::vector<std::unique_ptr<ListViewColumn>> columns_;
     size_t count_       = 0;
     ListViewMode mode_  = ListViewMode::Details;
@@ -880,7 +938,15 @@ private:
     size_t dragRow_       = kNone;  // On which row
     size_t dropRow_       = kNone;  // The row with the drop highlight
     size_t lastPressed_   = kNone; // The row of the last left press, for double-clicks
+    Uint32 held_          = 0;     // The buttons pressed in the list view and not released yet (SDL_BUTTON_MASK)
     SDL_Cursor* cursor_   = nullptr; // The resize cursor, made when first needed
+
+    // The outline of cellPressable
+    BoxTarget boxTarget_;              // The cell it is for, as last tracked
+    mutable BoxTarget boxAsked_;       // The cell the answer is for
+    mutable bool boxAnswer_ = false;
+    mutable bool boxFresh_  = false;   // boxAnswer_ holds for boxAsked_
+    size_t boxDrawn_        = kNone;   // The row it is drawn on in this paint
 
     std::string typed_; // Type-ahead so far
     Uint64 typedAt_ = 0; // When its last character was typed, in nanoseconds

@@ -313,6 +313,7 @@ private:
     void checkContextMenu();                  // Closes a context menu whose widget is disabled or hidden
     bool scrollByKey(const SDL_KeyboardEvent& key); // Scroll keys for the scroll viewers around the focus
     void refreshHover();                      // Content moved under the pointer: hover what is now there
+    void hoverAgain();                        // The modifier keys or the activation changed: refreshHover() unless a menu, popup or dialog has the mouse
     Widget* nextTabStop(bool backward) const;
     void setActive(bool active);              // The window gained or lost the system's focus
     void trackRestored();                     // Keeps restored_ while the window is neither maximized nor minimized
@@ -427,6 +428,7 @@ private:
     bool menuDropdown_   = false;
     Uint64 menuUntil_    = 0;
     bool keyPressed_      = false; // The last key or mouse button pressed was a key
+    SDL_Keymod keyMods_   = SDL_KMOD_NONE; // Ctrl, Shift, Alt and GUI as the last key event had them
 
     // Tooltips: the widget under the pointer whose tooltip is up, or due at tipDue_
     std::unique_ptr<detail::ToolTip> toolTip_;
