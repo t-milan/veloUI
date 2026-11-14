@@ -798,7 +798,7 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
     } else if (node.tag == "ListView") {
         // Its children are its columns, not widgets
         checkAttributes(node, {"compact", "singleselect", "vscroll", "hscroll", "scrollstep", "smoothscroll",
-                               "smoothscrolltime", "view", "iconsize", "tilecolumns"});
+                               "smoothscrolltime", "view", "iconsize", "tilecolumns", "rectfromunselected"});
         auto list = std::make_unique<ListView>();
         list->setCompact(attrs.flag("compact", false));
         list->setViewMode(attrs.keyword("view", ListViewMode::Details,
@@ -814,6 +814,7 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
             tiles.push_back(static_cast<int>(column));
         }
         list->setSingleSelect(attrs.flag("singleselect", false));
+        list->setRectFromUnselected(attrs.flag("rectfromunselected", false));
         list->setVerticalScrollBar(scrollBar(attrs, "vscroll", list->verticalScrollBar()));
         list->setHorizontalScrollBar(scrollBar(attrs, "hscroll", list->horizontalScrollBar()));
         list->setScrollStep(attrs.number("scrollstep", ScrollViewer::kDefaultStep, ScrollViewer::kMinStep, ScrollViewer::kMaxStep));

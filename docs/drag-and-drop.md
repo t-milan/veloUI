@@ -87,6 +87,14 @@ it isn't asked again for that press, and the press goes on as a press.
   last column, starts no drag: it may
   [draw a rectangle](list-view.md#selecting-by-dragging-a-rectangle) that
   selects rows.
+- **Dragging only what is already selected**: with
+  `rectfromunselected="true"` (`setRectFromUnselected(true)`, off by
+  default), a left press on a row that isn't selected, moved that far,
+  [draws a rectangle](list-view.md#from-a-row-that-isnt-selected) too
+  rather than dragging the row, and `onDragStarting` isn't asked. A press on
+  a selected row drags the selection as above, and so does the right button
+  on any row. An app can offer it as a setting, against files moved by a
+  slip of the mouse.
 
 **Tree view** (`onDragStarting(item, rightButton)`): while it is set, a left
 press on a row neither selects the item nor calls `onItemClicked`; the

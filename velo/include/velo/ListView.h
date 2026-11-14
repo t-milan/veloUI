@@ -477,7 +477,8 @@ public:
     // rows scrolls on, faster the further past it, and the wheel scrolls as
     // ever. The focused row follows the pointer's end of the rectangle.
     // onSelectionChanged runs at each change. Not in a single-select list
-    // view, and never from a press on a row.
+    // view, and never from a press on a row, unless setRectFromUnselected()
+    // lets rows that aren't selected start one.
     //
     // It goes when the button is released, and when the window is
     // deactivated, the focus leaves, a menu or dialog opens, another button
@@ -500,6 +501,20 @@ public:
     // that back. After the focus left, or a menu or dialog opened, it runs
     // once the window has dealt with that input.
     std::function<void()> onSelectionRectEnded;
+
+    // "Drag only what is already selected", off by default. On, a left press
+    // on a row that isn't selected, moved further than the drag distance,
+    // draws a rectangle too rather than dragging the row (onDragStarting
+    // isn't asked): one that starts from the selection as a press on the
+    // background with the same keys would have left it (none; with Ctrl or
+    // Shift, what was selected before the press), so the pressed row is taken
+    // in as any other row it touches, and Esc goes back to that. The press
+    // itself selects as ever, and so does a release without such a move. A
+    // press on a selected row drags the selection as ever, and so does the
+    // right button on any row. Not in a single-select list view. Changing
+    // it counts from the next press.
+    bool rectFromUnselected() const { return rectFromUnselected_; }
+    void setRectFromUnselected(bool on) { rectFromUnselected_ = on; }
 
     // --- Editing a cell in place ---
     // What beginEdit() starts with
@@ -796,7 +811,7 @@ private:
 
     // Selecting by a rectangle
     enum class RectMode { Replace, Toggle, Add }; // What its rows do to the selection it started with
-    void armRect(int x, int y, bool ctrl, bool shift); // A left press on the background
+    void armRect(int x, int y, bool ctrl, bool shift); // A left press on the background, or on an unselected row
     bool rectMotion(int x, int y);         // While one is armed or drawn; true if it took the move
     void startRect();
     void updateRect();                     // Its rows from where it is now: the selection, the focused row, scrolling
@@ -898,8 +913,13 @@ private:
     unsigned dataVersion_ = 0;   // Counts setItemCount() and refresh(): row numbers mean something else since
 
     // Selecting by a rectangle
-    bool rectArmed_        = false;  // A left press on the background is held that may become one
+    bool rectFromUnselected_ = false; // setRectFromUnselected()
+    bool rectArmed_        = false;  // A left press is held that may become one: on the background, or on a row (rectFromRow_)
     bool rectActive_       = false;  // One is being drawn
+    bool rectFromRow_      = false;  // The press was on an unselected row: it starts from rectPrior_, not from what the press selected
+    RowSelection rectPrior_;         // What a press on the background would have left selected; from its start to its first move, what the press did select
+    size_t rectPriorFocused_ = kNone; // The focused row and the anchor before that press
+    size_t rectPriorAnchor_  = kNone;
     RectMode rectMode_     = RectMode::Replace; // From the modifier keys at the press
     SDL_Point rectFrom_    = {0, 0}; // Where the press went down, in window coordinates
     int rectAnchorX_       = 0;      // And in the rows: from their left edge

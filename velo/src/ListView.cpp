@@ -982,6 +982,7 @@ void ListView::keepInView(size_t item, size_t top) {
 VELO_NOINLINE void ListView::armRect(int x, int y, bool ctrl, bool shift) {
     if (single_) return;
     rectArmed_   = true;
+    rectFromRow_ = false;
     rectMode_    = shift ? RectMode::Add : ctrl ? RectMode::Toggle : RectMode::Replace;
     rectFrom_    = {x, y};
     rectAnchorX_ = x - (viewport().x - offset().x);
@@ -1004,6 +1005,14 @@ VELO_NOINLINE bool ListView::rectMotion(int x, int y) {
 VELO_NOINLINE void ListView::startRect() {
     rectArmed_ = false;
     if (single_ || isEditing()) return;
+    if (rectFromRow_) {
+        // From a press on an unselected row: it starts from what a press on
+        // the background would have left, and takes the row in itself.
+        // rectPrior_ holds what shows now until its first move is applied.
+        std::swap(selection_, rectPrior_);
+        focused_ = rectPriorFocused_ < count_ ? rectPriorFocused_ : kNone;
+        anchor_  = rectPriorAnchor_ < count_ ? rectPriorAnchor_ : kNone;
+    }
     rectActive_    = true;
     rectBase_      = selection_; // As the press left it
     rectFocused_   = focused_;
@@ -1105,6 +1114,12 @@ VELO_NOINLINE void ListView::updateRect() {
     rectFirst_ = first;
     rectLast_  = last;
     rectBlock_ = block;
+    if (rectFromRow_) {
+        // Its first move: what changed is against what the press had selected
+        changed      = selection_.ranges() != rectPrior_.ranges();
+        rectFromRow_ = false;
+        rectPrior_.clear();
+    }
 
     // The focused row goes with the pointer's end of it, and Shift goes on from there
     focused_ = under != kNone ? under : rectFocused_;
@@ -1148,6 +1163,7 @@ SDL_FPoint ListView::rectScrollSpeed() const {
 }
 
 void ListView::rebaseRect() {
+    rectFromRow_ = false; // One armed on a row starts from what the app set, too
     if (!rectActive_) return;
     rectBase_  = selection_;
     rectFirst_ = rectLast_ = kNone; // Applied again at the next move
@@ -1205,7 +1221,7 @@ VELO_NOINLINE bool ListView::applyBlock(const Block& block) {
 }
 
 bool ListView::closeRect() {
-    rectArmed_ = false;
+    rectArmed_ = rectFromRow_ = false;
     if (!rectActive_) return false;
     rectActive_    = false;
     rectScrollDue_ = 0;
@@ -1806,7 +1822,30 @@ VELO_NOINLINE bool ListView::pressed(const SDL_MouseButtonEvent& button) {
     }
     const bool again = button.clicks == 2 && lastPressed_ == row;
     lastPressed_     = row;
+    // setRectFromUnselected(): dragged from a row that isn't selected, it
+    // draws a rectangle, from what a press on the background would have left
+    const bool fromRow     = rectFromUnselected_ && !single_ && !again && !selection_.contains(row);
+    const unsigned version = dataVersion_;
+    if (fromRow) {
+        if (ctrl || shift) {
+            rectPrior_ = selection_;
+        } else {
+            rectPrior_.clear();
+        }
+        rectPriorFocused_ = focused_;
+        rectPriorAnchor_  = anchor_;
+        rectFromRow_      = true; // Until the app sets the selection itself (rebaseRect())
+    }
     pressRow(row, ctrl, shift);
+    if (fromRow) {
+        // Unless a callback changed the rows or began an edit: then it is a press as ever
+        const bool prior = std::exchange(rectFromRow_, false);
+        if (version == dataVersion_ && row < count_ && !isEditing()) {
+            armRect(x, y, ctrl, shift);
+            rectFromRow_ = prior && rectArmed_;
+            if (rectArmed_) return true; // No drag from it
+        }
+    }
     // Unless a callback changed the rows meanwhile
     if (again && !ctrl && row < count_ && focused_ == row && onItemInvoked) onItemInvoked(row);
     // A press on a row that is selected now may become a drag of the selection

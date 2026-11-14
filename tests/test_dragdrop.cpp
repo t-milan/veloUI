@@ -342,6 +342,55 @@ TEST_CASE(drag_does_not_start_below_the_last_row_nor_when_refused) {
     t.release(t.a.window, t.a.row(8));
 }
 
+TEST_CASE(drag_only_of_selected_rows_where_unselected_ones_draw_a_rectangle) {
+    Fixture t;
+    t.a.list.setRectFromUnselected(true);
+
+    // An unselected row: no drag, and onDragStarting isn't asked
+    t.dragFrom(t.a.row(6));
+    CHECK_EQ(t.a.starts, 0);
+    CHECK(!t.f.app.isDragging());
+    CHECK(t.a.list.isSelectingRect());
+    CHECK_EQ(rangesOf(t.a.list), std::string("6"));
+    t.move(t.a.window, t.a.row(8));
+    CHECK_EQ(rangesOf(t.a.list), std::string("6-8"));
+    CHECK_EQ(t.a.overs, 0);
+    t.release(t.a.window, t.a.row(8));
+    CHECK(!t.a.list.isSelectingRect());
+    CHECK_EQ(rangesOf(t.a.list), std::string("6-8"));
+    CHECK(t.a.log.empty());
+
+    // A selected one drags the selection, as ever
+    t.dragFrom(t.a.row(7));
+    CHECK_EQ(t.a.starts, 1);
+    CHECK(t.f.app.isDragging());
+    CHECK(!t.a.list.isSelectingRect());
+    CHECK_EQ(t.a.str(), std::string("start 6-8"));
+    t.move(t.a.window, t.a.row(5)); // A folder
+    t.release(t.a.window, t.a.row(5));
+    CHECK_EQ(t.a.log.back(), std::string("finished move"));
+    CHECK_EQ(rangesOf(t.a.list), std::string("6-8"));
+
+    // With Ctrl, the rectangle takes the pressed row in with the selection
+    t.dragFrom(t.a.row(2), SDL_BUTTON_LEFT, SDL_KMOD_LCTRL);
+    CHECK(t.a.list.isSelectingRect());
+    CHECK_EQ(rangesOf(t.a.list), std::string("2,6-8"));
+    t.move(t.a.window, t.a.row(3));
+    CHECK_EQ(rangesOf(t.a.list), std::string("2-3,6-8"));
+    t.release(t.a.window, t.a.row(3));
+    CHECK_EQ(t.a.starts, 1);
+
+    // The right button drags an unselected row, as ever
+    t.a.log.clear();
+    t.dragFrom(t.a.row(1), SDL_BUTTON_RIGHT);
+    CHECK_EQ(t.a.str(), std::string("start right 1"));
+    CHECK(t.f.app.isDragging());
+    CHECK(!t.a.list.isSelectingRect());
+    t.release(t.a.window, t.a.row(4), SDL_BUTTON_RIGHT); // On a file: refused
+    CHECK(!t.f.app.isDragging());
+    CHECK_EQ(rangesOf(t.a.list), std::string("1"));
+}
+
 // --- Feedback while dragging ---
 
 TEST_CASE(drag_over_the_list_follows_the_answers_with_highlight_effect_and_label) {

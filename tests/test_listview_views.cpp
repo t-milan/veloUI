@@ -524,6 +524,46 @@ TEST_CASE(list_view_rectangle_selects_the_cells_it_touches) {
     t.release(12, 104);
 }
 
+TEST_CASE(list_view_rectangle_from_an_unselected_cell) {
+    ViewFixture t(ListViewMode::Icons); // 4 to a line
+    t.list.setRectFromUnselected(true);
+    t.press(t.center(5).x, t.center(5).y);
+    CHECK_EQ(t.selected(), std::string("5"));
+    t.move(t.center(10).x, t.center(10).y);
+    CHECK(t.list.isSelectingRect());
+    CHECK_EQ(t.selected(), std::string("5-6,9-10"));
+    t.release(t.center(10).x, t.center(10).y);
+    CHECK(!t.list.isSelectingRect());
+    CHECK_EQ(t.selected(), std::string("5-6,9-10"));
+
+    // Ctrl keeps the pressed cell selected, and the selection before it
+    t.list.selectRow(0);
+    t.drag(t.center(5), t.center(10), SDL_KMOD_LCTRL);
+    CHECK_EQ(t.selected(), std::string("0,5-6,9-10"));
+
+    // From a selected cell, none
+    t.press(t.center(6).x, t.center(6).y);
+    t.move(t.center(1).x, t.center(1).y);
+    CHECK(!t.list.isSelectingRect());
+    t.release(t.center(1).x, t.center(1).y);
+
+    // In every view, regular and compact
+    for (const bool compact : {false, true}) {
+        for (const ListViewMode mode : {ListViewMode::Icons, ListViewMode::List, ListViewMode::Tiles}) {
+            ViewFixture v(mode);
+            v.list.setCompact(compact);
+            v.layOut();
+            v.list.setRectFromUnselected(true);
+            v.list.setSelection({{40, 40}}); // Out of view
+            v.press(v.center(0).x, v.center(0).y);
+            v.move(v.center(1).x, v.center(1).y);
+            CHECK(v.list.isSelectingRect());
+            CHECK_EQ(v.selected(), std::string("0-1"));
+            v.release(v.center(1).x, v.center(1).y);
+        }
+    }
+}
+
 TEST_CASE(list_view_rectangle_over_the_list_view_s_columns) {
     ViewFixture t(ListViewMode::List); // 10 to a column
     // From below the last item of the first column, up into the second: items 6 to 9 and 16 to 19

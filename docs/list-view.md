@@ -178,8 +178,10 @@ column, and below the last row, is the list view's **background**:
 
 Once the rows fill the view from top to bottom, the room right of the
 columns is the only background left, so leave some: a rectangle can't start
-from a row. While the columns are wider than the view, the rows reach across
-all of it.
+from a row, unless
+[`rectfromunselected`](#from-a-row-that-isnt-selected) lets the rows that
+aren't selected start one. While the columns are wider than the view, the
+rows reach across all of it.
 
 ## Compact
 
@@ -439,7 +441,9 @@ rows it touches are selected while it is drawn:
 - While it is drawn no row is shaded as under the pointer, no tooltip shows,
   and the list view's own keys (arrows, Space, Ctrl+A, type-ahead) wait.
 - A press on a row never starts one (it selects, and may
-  [drag the rows](#drag-and-drop)), nor does the right button.
+  [drag the rows](#drag-and-drop)), unless
+  [`rectfromunselected`](#from-a-row-that-isnt-selected) is on; nor does the
+  right button.
 
 It ends in one of these ways:
 
@@ -477,6 +481,52 @@ files->onSelectionRectEnded = [&] { refreshIfStale(); };
   app may call `setItemCount()` and `setSelection()`. Where the rectangle
   ended in the middle of the window's own work (the focus moving, a menu
   opening), it runs as soon as the window has dealt with that input.
+
+#### From a row that isn't selected
+
+`rectfromunselected="true"` (`setRectFromUnselected(true)`; off by default,
+as Explorer has no such thing) is "drag only what is already selected": a
+slip of the mouse on a file no longer moves it, and a rectangle is easy to
+start in a full folder, where little background is left. With it on, a
+**left** press on an item, in every view:
+
+| The item at the press | Moved past the drag distance | Released without moving |
+| --------------------- | ---------------------------- | ----------------------- |
+| Selected              | Drags the selection, as ever (`onDragStarting`) | As ever |
+| Not selected          | Draws a rectangle; `onDragStarting` isn't asked | As ever: it is selected (Ctrl toggled it on, Shift selected the range) |
+
+```xml
+<ListView id="files" rectfromunselected="true" />
+```
+
+```cpp
+files->setRectFromUnselected(settings.dragSelectedOnly); // As the user set it
+```
+
+- The press itself selects as ever, at once, with `onSelectionChanged`: the
+  item shows selected before the pointer has moved.
+- **The rectangle starts from what a press on the background with the same
+  keys would have left**: nothing, or with Ctrl or Shift what was selected
+  before the press. The pressed item is in it from its first move, as any
+  other it touches: alone, with Ctrl toggled on against that selection (not
+  back off), with Shift added to it. So at that first move a Shift+press
+  gives back the range it had selected from the anchor, as a rectangle adds
+  only what it touches. `onSelectionChanged` runs then only if the
+  selection is another than the press left.
+- **Esc** takes the selection, the focused row and the anchor back to that
+  start: as they were before the press, with nothing selected unless Ctrl or
+  Shift was held.
+- Everything else is as for a rectangle from the background: anchored in the
+  items, scrolling past the edges, how it ends, `isSelectingRect()`,
+  `onSelectionRectEnded`.
+- The right button is as ever: on an item that isn't selected it selects it,
+  and may drag it. So is a double-click, a press that a callback answers by
+  starting an edit or changing the rows (`setItemCount()`, `refresh()`), and
+  a single-select list view, which draws no rectangles.
+- If the app sets the selection between the press and the first move
+  (`setSelection()`...), the rectangle starts from what it set.
+- Changing it counts from the next press: a press that is held, a drag and a
+  rectangle go on as they began.
 
 ### Type-ahead
 
@@ -636,7 +686,9 @@ list->onDrop         = [&](const velo::DragOver& drag, velo::DropEffect effect) 
   leaves the selection alone. While `onDragStarting` is set, Ctrl+press on a
   selected row unselects it on the release rather than on the press. A press
   on the background starts no drag of rows: it may
-  [draw a rectangle](#selecting-by-dragging-a-rectangle).
+  [draw a rectangle](#selecting-by-dragging-a-rectangle). With
+  [`rectfromunselected`](#from-a-row-that-isnt-selected), so does a left
+  press on an unselected row, and only selected rows are dragged.
 - `onDragOver` answers with the effect and, in `row`, the row that shows the
   drop highlight (an accent outline); `dropRow()` tells which has it.
   `setItemCount()` and `refresh()` clear it until the drag is asked again.
@@ -691,7 +743,7 @@ view's, and the cell under it shows no tooltip.
 
 | Element          | Attributes (default)                                     |
 | ---------------- | -------------------------------------------------------- |
-| `ListView`       | `compact` (`false`), `singleselect` (`false`), `view` (`details`, `icons`, `list` or `tiles`), `iconsize` (48, from 16 to 256), `tilecolumns` (column indexes such as `2,3`), `vscroll` (`auto`), `hscroll` (`auto`), `scrollstep` (48), `smoothscroll` (`false`), `smoothscrolltime` (120), and the common attributes; contains `ListViewColumn`s and a `ContextMenu` |
+| `ListView`       | `compact` (`false`), `singleselect` (`false`), `rectfromunselected` (`false`), `view` (`details`, `icons`, `list` or `tiles`), `iconsize` (48, from 16 to 256), `tilecolumns` (column indexes such as `2,3`), `vscroll` (`auto`), `hscroll` (`auto`), `scrollstep` (48), `smoothscroll` (`false`), `smoothscrolltime` (120), and the common attributes; contains `ListViewColumn`s and a `ContextMenu` |
 | `ListViewColumn` | `header`, `width` (120), `minwidth` (32), `align` (`left`, `center` or `right`), `resizable` (`true`), `visible` (`true`) |
 
 A `ListViewColumn` takes only the attributes in the table and has no `id`:
@@ -761,8 +813,9 @@ the items in view only.
   slow second click on a name. Tab doesn't move on to the next row's edit,
   the text isn't checked while it is typed, and the box edits one line of
   plain text from the left, also in a right-aligned column.
-- A rectangle is drawn with the left button only, from the background only,
-  and not in a single-select list view. Rows always end at their last
+- A rectangle is drawn with the left button only, from the background (and
+  with `rectfromunselected` from rows that aren't selected, never from
+  selected ones), and not in a single-select list view. Rows always end at their last
   column: there is no option for rows across the whole view.
 - Columns can't be reordered by dragging their headers, and the header has
   no context menu of its own: a right-click on it opens the list view's,

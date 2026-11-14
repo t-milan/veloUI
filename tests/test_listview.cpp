@@ -2852,3 +2852,260 @@ TEST_CASE(list_view_press_after_an_edit_commits_it_and_draws_a_rectangle) {
     CHECK_EQ(ended, 2);
     CHECK_EQ(ranges(t.list.selectedRanges()), std::string("1-3"));
 }
+
+// --- Rectangles from a row that isn't selected (setRectFromUnselected()) ---
+
+TEST_CASE(list_view_rect_from_unselected_is_off_by_default_and_set_in_markup) {
+    ListView plain;
+    CHECK(!plain.rectFromUnselected());
+    velo::UIDocument doc = velo::UIFactory::loadFromMarkup(R"(
+        <Window title="T">
+            <StackPanel>
+                <ListView id="on" rectfromunselected="true" />
+                <ListView id="off" />
+            </StackPanel>
+        </Window>)");
+    CHECK(doc.getById<ListView>("on")->rectFromUnselected());
+    CHECK(!doc.getById<ListView>("off")->rectFromUnselected());
+
+    // Off, a press on a row never starts one, as ever
+    RectFixture t(20);
+    t.list.setRectFromUnselected(true);
+    t.list.setRectFromUnselected(false);
+    t.press(t.at(2).x, t.at(2).y);
+    t.moveTo(5);
+    CHECK(!t.list.isSelectingRect());
+    CHECK_EQ(t.selected(), std::string("2"));
+    t.releaseAt(5);
+    CHECK_EQ(t.ended, 0);
+}
+
+TEST_CASE(list_view_rectangle_from_an_unselected_row) {
+    RectFixture t(20);
+    t.list.setRectFromUnselected(true);
+    CHECK(t.list.rectFromUnselected());
+    t.click(7);
+    t.selections = 0;
+
+    // The press selects the row as ever
+    const SDL_Point p = t.at(2);
+    t.press(p.x, p.y);
+    CHECK_EQ(t.selected(), std::string("2"));
+    CHECK_EQ(t.focused(), std::string("2"));
+    CHECK_EQ(t.selections, 1);
+    CHECK(!t.list.isSelectingRect());
+    t.move(p.x + 2, p.y + 1); // Not past the drag distance
+    CHECK(!t.list.isSelectingRect());
+
+    // Moved, it draws a rectangle that has the row in it: nothing changed yet
+    t.move(p.x + 40, p.y);
+    CHECK(t.list.isSelectingRect());
+    CHECK_EQ(t.rect(), std::to_string(p.x) + "," + std::to_string(p.y) + ",41,1");
+    CHECK_EQ(t.selected(), std::string("2"));
+    CHECK_EQ(t.focused(), std::string("2"));
+    CHECK_EQ(t.selections, 1);
+
+    t.moveTo(5);
+    CHECK_EQ(t.selected(), std::string("2-5"));
+    CHECK_EQ(t.focused(), std::string("5"));
+    CHECK_EQ(t.selections, 2);
+    t.moveTo(0); // Above the press
+    CHECK_EQ(t.selected(), std::string("0-2"));
+    t.moveTo(4);
+    CHECK_EQ(t.selected(), std::string("2-4"));
+    t.releaseAt(4);
+    CHECK(!t.list.isSelectingRect());
+    CHECK_EQ(t.ended, 1);
+    CHECK_EQ(t.selected(), std::string("2-4"));
+    CHECK_EQ(t.focused(), std::string("4"));
+
+    // Esc goes back to what a press on the background would have left
+    t.click(7);
+    t.press(p.x, p.y);
+    t.moveTo(4);
+    CHECK_EQ(t.selected(), std::string("2-4"));
+    t.selections = 0;
+    CHECK(t.key(SDLK_ESCAPE));
+    CHECK(!t.list.isSelectingRect());
+    CHECK_EQ(t.selected(), std::string("(none)"));
+    CHECK_EQ(t.focused(), std::string("7"));
+    CHECK_EQ(t.selections, 1);
+    CHECK_EQ(t.ended, 2);
+    t.releaseAt(4);
+    CHECK_EQ(t.selected(), std::string("(none)"));
+
+    // A press and a release without much of a move selects as ever
+    t.click(7);
+    t.selections = 0;
+    t.press(p.x, p.y);
+    t.move(p.x + 2, p.y + 1);
+    t.release(p.x + 2, p.y + 1);
+    CHECK_EQ(t.selected(), std::string("2"));
+    CHECK_EQ(t.selections, 1);
+    CHECK_EQ(t.ended, 2);
+    t.moveTo(6); // The press is over
+    CHECK(!t.list.isSelectingRect());
+
+    // A double-click invokes, and its second press starts nothing
+    t.click(9);
+    t.click(9, SDL_KMOD_NONE, 2);
+    CHECK_EQ(t.logged(), std::string("!9"));
+
+    // Compact rows too
+    t.list.setCompact(true);
+    t.layOut(500);
+    t.press(t.at(3).x, t.at(3).y);
+    t.moveTo(6);
+    CHECK(t.list.isSelectingRect());
+    CHECK_EQ(t.selected(), std::string("3-6"));
+    t.releaseAt(6);
+}
+
+TEST_CASE(list_view_press_on_a_selected_row_starts_no_rectangle) {
+    RectFixture t(20);
+    t.list.setRectFromUnselected(true);
+    t.list.setSelection({{2, 4}});
+    t.selections = 0;
+    const SDL_Point p = t.at(3);
+    t.press(p.x, p.y);
+    t.moveTo(8);
+    CHECK(!t.list.isSelectingRect());
+    CHECK_EQ(t.selected(), std::string("2-4"));
+    t.release(p.x, p.y); // Back on the row: only it, as ever
+    CHECK_EQ(t.selected(), std::string("3"));
+    CHECK_EQ(t.ended, 0);
+
+    // With Ctrl, the selected row is unselected as ever
+    t.list.setSelection({{2, 4}});
+    SDL_SetModState(SDL_KMOD_LCTRL);
+    t.press(p.x, p.y);
+    SDL_SetModState(SDL_KMOD_NONE);
+    CHECK_EQ(t.selected(), std::string("2,4"));
+    t.moveTo(8);
+    CHECK(!t.list.isSelectingRect());
+    t.releaseAt(8);
+    CHECK_EQ(t.selected(), std::string("2,4"));
+
+    // The right button selects an unselected row, and draws nothing
+    t.rightPress(p.x, t.at(6).y);
+    CHECK_EQ(t.selected(), std::string("6"));
+    t.moveTo(9);
+    CHECK(!t.list.isSelectingRect());
+    CHECK_EQ(t.selected(), std::string("6"));
+    t.button(SDL_EVENT_MOUSE_BUTTON_UP, 300, t.at(9).y, SDL_BUTTON_RIGHT);
+}
+
+TEST_CASE(list_view_rectangle_from_an_unselected_row_with_ctrl_and_shift) {
+    RectFixture t(20);
+    t.list.setRectFromUnselected(true);
+    const auto pressRow = [&](size_t row, SDL_Keymod mod) {
+        SDL_SetModState(mod);
+        t.press(t.at(row).x, t.at(row).y);
+        SDL_SetModState(SDL_KMOD_NONE);
+    };
+
+    // Ctrl: the press selects the row, and the rectangle keeps it selected:
+    // its rows are toggled against the selection before the press
+    t.list.setSelection({{1, 3}, {6, 6}});
+    t.list.setFocusedRow(3);
+    t.selections = 0;
+    pressRow(8, SDL_KMOD_LCTRL);
+    CHECK_EQ(t.selected(), std::string("1-3,6,8"));
+    CHECK_EQ(t.selections, 1);
+    t.move(t.at(8).x + 40, t.at(8).y);
+    CHECK(t.list.isSelectingRect());
+    CHECK_EQ(t.selected(), std::string("1-3,6,8")); // Not toggled back off
+    CHECK_EQ(t.selections, 1);
+    t.moveTo(9);
+    CHECK_EQ(t.selected(), std::string("1-3,6,8-9"));
+    t.moveTo(5);
+    CHECK_EQ(t.selected(), std::string("1-3,5,7-8")); // Row 6 was selected: toggled off
+    CHECK(t.key(SDLK_ESCAPE));
+    CHECK_EQ(t.selected(), std::string("1-3,6"));
+    CHECK_EQ(t.focused(), std::string("3"));
+    t.releaseAt(5);
+
+    // Released without moving, Ctrl toggled it on
+    pressRow(8, SDL_KMOD_LCTRL);
+    t.releaseAt(8);
+    CHECK_EQ(t.selected(), std::string("1-3,6,8"));
+
+    // Shift: the press selects from the anchor to the row, as ever
+    t.click(1);
+    t.click(3, SDL_KMOD_LCTRL);
+    pressRow(6, SDL_KMOD_LSHIFT);
+    CHECK_EQ(t.selected(), std::string("3-6"));
+    t.release(t.at(6).x, t.at(6).y);
+    CHECK_EQ(t.selected(), std::string("3-6"));
+
+    // Moved, the rectangle's rows are added to the selection before the press
+    t.click(1);
+    t.click(3, SDL_KMOD_LCTRL);
+    t.selections = 0;
+    pressRow(6, SDL_KMOD_LSHIFT);
+    CHECK_EQ(t.selected(), std::string("3-6"));
+    t.moveTo(8);
+    CHECK(t.list.isSelectingRect());
+    CHECK_EQ(t.selected(), std::string("1,3,6-8"));
+    CHECK_EQ(t.selections, 2);
+    t.moveTo(7);
+    CHECK_EQ(t.selected(), std::string("1,3,6-7"));
+    t.releaseAt(7);
+
+    // Ctrl+Shift adds too
+    t.click(1);
+    t.click(3, SDL_KMOD_LCTRL);
+    pressRow(6, kCtrlShift);
+    CHECK_EQ(t.selected(), std::string("1,3-6"));
+    t.moveTo(7);
+    CHECK_EQ(t.selected(), std::string("1,3,6-7"));
+    t.releaseAt(7);
+}
+
+TEST_CASE(list_view_rect_from_unselected_counts_from_the_next_press) {
+    RectFixture t(20);
+
+    // Not in a single-select list view
+    t.list.setRectFromUnselected(true);
+    t.list.setSingleSelect(true);
+    t.press(t.at(2).x, t.at(2).y);
+    t.moveTo(5);
+    CHECK(!t.list.isSelectingRect());
+    CHECK_EQ(t.selected(), std::string("2"));
+    t.releaseAt(5);
+    t.list.setSingleSelect(false);
+
+    // Turned off after the press: this one still draws
+    t.press(t.at(4).x, t.at(4).y);
+    t.list.setRectFromUnselected(false);
+    t.moveTo(6);
+    CHECK(t.list.isSelectingRect());
+    CHECK_EQ(t.selected(), std::string("4-6"));
+    t.releaseAt(6);
+
+    // Turned on after the press: this one doesn't
+    t.press(t.at(9).x, t.at(9).y);
+    t.list.setRectFromUnselected(true);
+    t.moveTo(7);
+    CHECK(!t.list.isSelectingRect());
+    CHECK_EQ(t.selected(), std::string("9"));
+    t.releaseAt(7);
+
+    // The selection set from code between the press and the move is what it starts from
+    SDL_SetModState(SDL_KMOD_LCTRL);
+    t.press(t.at(2).x, t.at(2).y);
+    SDL_SetModState(SDL_KMOD_NONE);
+    CHECK_EQ(t.selected(), std::string("2,9"));
+    t.list.setSelection({{12, 12}});
+    t.moveTo(3);
+    CHECK_EQ(t.selected(), std::string("2-3,12"));
+    t.releaseAt(3);
+
+    // New rows between the press and the move: no rectangle
+    t.press(t.at(5).x, t.at(5).y);
+    t.list.setItemCount(20);
+    t.moveTo(7);
+    CHECK(!t.list.isSelectingRect());
+    CHECK_EQ(t.selected(), std::string("(none)"));
+    t.releaseAt(7);
+}
