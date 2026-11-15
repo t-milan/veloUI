@@ -147,9 +147,11 @@ instead of holding content, with the same bars, wheel step (`scrollstep`,
 `smoothscrolltime`), and `offset()`, `scrollTo()`, `onScrolled` and the rest
 of its interface. The header stays at the top while the rows scroll up and
 down, and scrolls sideways with them; a horizontal bar shows while the
-columns are wider than the view (`hscroll`, `auto` by default here).
+columns, and the [strip](#a-blank-strip-left-of-the-columns) left of them,
+are wider than the view (`hscroll`, `auto` by default here).
 
-It wants the width of its columns and the height of its header and ten rows.
+It wants the width of its columns (and of the strip) and the height of its
+header and ten rows.
 Give it the room it should fill: a `height`, a `"*"` grid row, or the
 window's content. Don't put it in a `ScrollViewer` to scroll it.
 
@@ -166,9 +168,11 @@ window's content. Don't put it in a `ScrollViewer` to scroll it.
 ### Rows and the background
 
 A row is as wide as the shown columns, as in Explorer's details view: it
-ends at the right edge of its last column, and so do its shading, its focus
-ring and its drop highlight. Whatever the viewport shows right of the last
-column, and below the last row, is the list view's **background**:
+starts at the left edge of its first column and ends at the right edge of
+its last, and so do its shading, its accent bar, its focus ring and its drop
+highlight. Whatever the viewport shows right of the last column, below the
+last row, and in the [strip](#a-blank-strip-left-of-the-columns) left of the
+first column, if there is one, is the list view's **background**:
 
 - `rowAt()` returns nothing there and `rowRect()` is as wide as the columns,
   so a drop there goes to the folder being shown rather than to a row;
@@ -179,11 +183,52 @@ column, and below the last row, is the list view's **background**:
   is empty).
 
 Once the rows fill the view from top to bottom, the room right of the
-columns is the only background left, so leave some: a rectangle can't start
-from a row, unless
+columns and the strip left of them are the only background left, so leave
+some: a rectangle can't start from a row, unless
 [`rectfromunselected`](#from-a-row-that-isnt-selected) lets the rows that
 aren't selected start one. While the columns are wider than the view, the
-rows reach across all of it.
+rows reach across all of it but the strip, while it is scrolled into view.
+
+#### A blank strip left of the columns
+
+Explorer's details view leaves a narrow blank strip, about 14 px wide, left
+of the first column, so that a rectangle can always start right next to the
+names, even in a full folder. `detailsinset="14"`
+(`setDetailsInset(14)`) leaves one, in logical pixels; 0, the default, leaves
+none, and the first column starts at the viewport's left edge.
+
+```xml
+<ListView id="files" compact="true" detailsinset="14">
+```
+
+- **It is background**, as right of the last column, with everything above:
+  no row there, no hover shading, the list view's own tooltip, a press that
+  clears the selection and drags no rows, a rectangle when dragged (one that
+  stays in the strip touches no rows; dragged into the names, it takes the
+  rows it overlaps), the background's menu on a right press, and a drop that
+  goes to the background.
+- **Everything else moves over by its width**: `rowRect()`, `cellRect()` and
+  `headerRect()` start after it, and so do the rows' shading, accent bar,
+  focus ring and drop highlight, the outline of
+  [`cellPressable`](#showing-which-cells-take-a-press) and the
+  [edit box](#editing-a-cell-in-place). The strip itself is drawn as the
+  list view's background.
+- **The header** starts its first column after it too. Above the strip it is
+  blank header, as right of the last column: no column, no border to
+  resize, and a click there sorts nothing.
+- **It scrolls with the columns**: it is part of the content's width, so the
+  horizontal bar counts it, and it goes out of view on the left as the list
+  scrolls right, as the first column does. An edit of the first column
+  scrolls the strip into view with it. A strip that stayed put while the
+  columns scroll would cut into the first column instead, which Explorer
+  doesn't do either.
+- **Column widths are unchanged**: the strip is added to no column, and
+  resizing, `autoSizeColumn()` and `onColumnResized` work as ever.
+- It is scaled with the window, as every size in the list view is, and is
+  the same in regular and compact. At most 1000 px (`kMaxDetailsInset`).
+- **Only the details view has it.** The other [views](#views) keep their own
+  margin round the cells; set while one of them shows, the strip is kept for
+  when the details view shows again.
 
 ## Compact
 
@@ -200,8 +245,9 @@ tighter sizes, as a compact [tree view](tree-view.md#compact) does:
 | Sort arrow                             | 10      | 8       |
 | Either side of the [edit box](#editing-a-cell-in-place)'s text | 6 | 3 |
 
-Icons stay 16 px in the details view. `ListView::kRegular` and `kCompact`
-hold the two sets of sizes; the other [views](#views) use the font and the
+Icons stay 16 px in the details view, and the
+[strip](#a-blank-strip-left-of-the-columns) left of the columns is as wide
+in both. `ListView::kRegular` and `kCompact` hold the two sets of sizes; the other [views](#views) use the font and the
 row height for their small icons.
 
 ## Views
@@ -356,8 +402,10 @@ Mouse:
 - A press on a row that is already selected keeps the selection until the
   release, which then selects only that row (unless the pointer left the
   row), so that a drag can take the whole selection.
-- A press on the [background](#rows-and-the-background), below the last row
-  or right of the last column, selects nothing (with Ctrl or Shift held, the
+- A press on the [background](#rows-and-the-background), below the last row,
+  right of the last column or in the
+  [strip](#a-blank-strip-left-of-the-columns) left of the first, selects
+  nothing (with Ctrl or Shift held, the
   selection stays). Dragged from there, it
   [draws a rectangle](#selecting-by-dragging-a-rectangle).
 - A double-click on a row calls `onItemInvoked(row)`.
@@ -422,8 +470,8 @@ rows it touches are selected while it is drawn:
 | **Shift**, **Ctrl+Shift** | What it was, and the rows in the rectangle         |
 
 - **A row is in the rectangle** if the rectangle overlaps it, up and down
-  and across: a rectangle that stays right of the last column touches no
-  row. Rows that leave it again go back to what they were. The keys count
+  and across: a rectangle that stays right of the last column, or in the
+  strip left of the first, touches no row. Rows that leave it again go back to what they were. The keys count
   as they were at the press, as in Explorer.
 - **It is anchored in the rows**: the corner at the press stays with its row
   and column while the list scrolls, out of view if need be; the other
@@ -830,7 +878,7 @@ view's, and the cell under it shows no tooltip.
 
 | Element          | Attributes (default)                                     |
 | ---------------- | -------------------------------------------------------- |
-| `ListView`       | `compact` (`false`), `singleselect` (`false`), `rectfromunselected` (`false`), `view` (`details`, `icons`, `list` or `tiles`), `iconsize` (48, from 16 to 256), `tilecolumns` (column indexes such as `2,3`), `vscroll` (`auto`), `hscroll` (`auto`), `scrollstep` (48), `smoothscroll` (`false`), `smoothscrolltime` (120), and the common attributes; contains `ListViewColumn`s and a `ContextMenu` |
+| `ListView`       | `compact` (`false`), `detailsinset` (0, from 0 to 1000), `singleselect` (`false`), `rectfromunselected` (`false`), `view` (`details`, `icons`, `list` or `tiles`), `iconsize` (48, from 16 to 256), `tilecolumns` (column indexes such as `2,3`), `vscroll` (`auto`), `hscroll` (`auto`), `scrollstep` (48), `smoothscroll` (`false`), `smoothscrolltime` (120), and the common attributes; contains `ListViewColumn`s and a `ContextMenu` |
 | `ListViewColumn` | `header`, `width` (120), `minwidth` (32), `align` (`left`, `center` or `right`), `resizable` (`true`), `visible` (`true`) |
 
 A `ListViewColumn` takes only the attributes in the table and has no `id`:

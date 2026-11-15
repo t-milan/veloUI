@@ -149,7 +149,8 @@ private:
 //    selects from the anchor to it, Ctrl+Shift+press adds those rows. A press
 //    on a row that is already selected keeps the selection until the
 //    release, which then selects only that row. A press on the background,
-//    below the last row or right of the last column, selects nothing, and
+//    below the last row, right of the last column or in the strip left of
+//    the first (setDetailsInset()), selects nothing, and
 //    dragged from there it draws a rectangle that selects the rows it
 //    touches (see "Selecting by dragging a rectangle" below). A double-click
 //    on a row calls onItemInvoked. onItemPressed lets the app take a left
@@ -509,8 +510,9 @@ public:
     std::optional<size_t> contextRow() const { return contextRow_; }
 
     // --- Selecting by dragging a rectangle ---
-    // A left press on the background (below the last row, or right of the
-    // last column) that moves further than the system's drag distance draws
+    // A left press on the background (below the last row, right of the last
+    // column, or in the strip left of the first) that moves further than the
+    // system's drag distance draws
     // a rectangle from where it went down to the pointer, and the rows the
     // rectangle touches are selected while it is drawn: alone, or with Ctrl
     // held at the press toggled against the selection it started with, or
@@ -637,12 +639,25 @@ public:
     void setCompact(bool compact);
     const Sizes& sizes() const { return compact_ ? kCompact : kRegular; }
 
+    // A blank strip left of the first shown column in the details view, in
+    // logical pixels (0 by default, at most kMaxDetailsInset), as Explorer
+    // leaves one: background, as right of the last column, so a rectangle
+    // can start right next to the names in a full folder. The header's
+    // columns start after it too, the part above it is blank header, and it
+    // scrolls sideways with the columns (the content is that much wider).
+    // The same in regular and compact; the other views keep their own
+    // margin, and setting it while one shows is kept for the details view.
+    static constexpr int kMaxDetailsInset = 1000;
+    int detailsInset() const { return detailsInset_; }
+    void setDetailsInset(int pixels);
+
     // In window coordinates, from the last layout: a row (empty while it is
     // out of view; it may reach past the viewport), a column's header (empty
     // while hidden), a cell, and the row at x, y (nullopt if none, as over
     // the header and on the background). A row is as wide as the shown
     // columns: right of the last one is the background, as below the last
-    // row. In the other views rowRect() and cellRect() are the item's cell,
+    // row, and so is the strip left of the first (setDetailsInset()), which
+    // the row starts after. In the other views rowRect() and cellRect() are the item's cell,
     // the header has none, and rowAt() finds cells (and the focused item's
     // whole name where it shows over the items below).
     SDL_Rect rowRect(size_t row) const;
@@ -764,6 +779,8 @@ private:
     int columnLeft(int column) const; // From the rows' left edge, in window pixels
     int columnWidth(int column) const; // In window pixels; 0 while hidden
     int columnsWidth() const;
+    int insetPixels() const { return flows() ? 0 : px(detailsInset_); } // The strip before the columns
+    int rowsLeft() const { return viewport().x - offset().x + insetPixels(); } // The rows' left edge, in window x
     int columnAt(int x) const;  // The shown column at window x; -1 if none
     bool inHeader(int x, int y) const;
     int dividerAt(int x, int y) const; // The resizable column whose right border is at x, y in the header; -1 if none
@@ -913,6 +930,7 @@ private:
     bool listMeasuring_ = false; // measureListColumns() is on its way
     bool flowing_       = false; // layoutFlow() is on its way
     bool compact_       = false;
+    int detailsInset_   = 0; // setDetailsInset(), logical pixels
     bool single_        = false;
     int sortColumn_     = -1;
     bool sortAscending_ = true;

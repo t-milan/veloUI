@@ -798,9 +798,11 @@ std::unique_ptr<Widget> UIFactory::buildWidget(const MarkupNode& node, UIDocumen
     } else if (node.tag == "ListView") {
         // Its children are its columns, not widgets
         checkAttributes(node, {"compact", "singleselect", "vscroll", "hscroll", "scrollstep", "smoothscroll",
-                               "smoothscrolltime", "view", "iconsize", "tilecolumns", "rectfromunselected"});
+                               "smoothscrolltime", "view", "iconsize", "tilecolumns", "rectfromunselected",
+                               "detailsinset"});
         auto list = std::make_unique<ListView>();
         list->setCompact(attrs.flag("compact", false));
+        list->setDetailsInset(attrs.number("detailsinset", 0, 0, ListView::kMaxDetailsInset));
         list->setViewMode(attrs.keyword("view", ListViewMode::Details,
                                         {{"details", ListViewMode::Details}, {"icons", ListViewMode::Icons},
                                          {"list", ListViewMode::List}, {"tiles", ListViewMode::Tiles}},

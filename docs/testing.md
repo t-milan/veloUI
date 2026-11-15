@@ -287,8 +287,9 @@ by queued events too:
 A list view's [rectangle](list-view.md#selecting-by-dragging-a-rectangle) is
 driven by queued events too:
 
-- Press the left button on the background (right of the last column, or
-  below the last row; `rowAt()` returns nothing there) and move further than
+- Press the left button on the background (right of the last column, below
+  the last row, or in the strip left of the first column that
+  `setDetailsInset()` leaves; `rowAt()` returns nothing there) and move further than
   the drag distance (12 px is safe): `isSelectingRect()` is true from then
   on. Plain motion events do; no button state is needed.
 - Ctrl and Shift are read at the press, from `SDL_SetModState()`.

@@ -349,7 +349,7 @@ int ListView::columnLeft(int column) const {
 int ListView::columnsWidth() const { return columnLeft(columnCount()); }
 
 int ListView::columnAt(int x) const {
-    int left = viewport().x - offset().x;
+    int left = rowsLeft();
     for (int i = 0; i < columnCount(); ++i) {
         const int width = columnWidth(i);
         if (width > 0 && x >= left && x < left + width) return i;
@@ -367,7 +367,7 @@ int ListView::dividerAt(int x, int y) const {
     // The border nearest to x, so a narrow column's borders both work
     const int grip = px(kDividerGrip);
     int found = -1, nearest = grip + 1;
-    int right = viewport().x - offset().x;
+    int right = rowsLeft();
     for (int i = 0; i < columnCount(); ++i) {
         const ListViewColumn& c = *columns_[i];
         if (!c.visible_) continue;
@@ -385,7 +385,7 @@ int ListView::headerAt(int x, int y) const { return inHeader(x, y) ? columnAt(x)
 
 SDL_Rect ListView::headerRect(int column) const {
     if (flows() || column < 0 || column >= columnCount() || !columns_[column]->visible_) return {0, 0, 0, 0};
-    return {viewport().x - offset().x + columnLeft(column), bounds.y, columnWidth(column), viewport().y - bounds.y};
+    return {rowsLeft() + columnLeft(column), bounds.y, columnWidth(column), viewport().y - bounds.y};
 }
 
 int ListView::textRoom(int column, bool icon) const {
@@ -435,6 +435,17 @@ void ListView::setCompact(bool compact) {
     listShift_.clear();
     relayout();
     invalidate();
+}
+
+void ListView::setDetailsInset(int pixels) {
+    pixels = std::clamp(pixels, 0, kMaxDetailsInset);
+    if (pixels == detailsInset_) return;
+    detailsInset_ = pixels;
+    if (flows()) return; // Kept for the details view
+    relayout();     // The content's width, and the rows and a rectangle under the pointer
+    placeEditor();  // Also where relayout() had nothing to lay out yet
+    invalidate();   // Its desired width too
+    updateHot();
 }
 
 // --- Views ---
@@ -571,8 +582,10 @@ size_t ListView::rowIndexAt(int x, int y) const {
     if (flows()) return flowItemAt(x, y);
     const long long row = (static_cast<long long>(y) - viewport().y + offset().y) / rowHeight();
     if (row < 0 || static_cast<size_t>(row) >= count_) return kNone;
-    // A row ends with the last column: right of it is the background
-    return x - (viewport().x - offset().x) < columnsWidth() ? static_cast<size_t>(row) : kNone;
+    // A row ends with the last column: right of it is the background, and
+    // so is the strip left of the first (setDetailsInset())
+    const int across = x - rowsLeft();
+    return across >= 0 && across < columnsWidth() ? static_cast<size_t>(row) : kNone;
 }
 
 std::optional<size_t> ListView::rowAt(int x, int y) const {
@@ -589,7 +602,7 @@ SDL_Rect ListView::rowRect(size_t row) const {
     const long long top = rowTop(row);
     const int height    = rowHeight();
     if (top + height <= viewport().y || top >= viewport().y + viewport().h) return {0, 0, 0, 0};
-    return {viewport().x - offset().x, static_cast<int>(top), columnsWidth(), height};
+    return {rowsLeft(), static_cast<int>(top), columnsWidth(), height};
 }
 
 SDL_Rect ListView::cellRect(size_t row, int column) const {
@@ -987,7 +1000,7 @@ VELO_NOINLINE void ListView::armRect(int x, int y, bool ctrl, bool shift) {
     rectFromRow_ = false;
     rectMode_    = shift ? RectMode::Add : ctrl ? RectMode::Toggle : RectMode::Replace;
     rectFrom_    = {x, y};
-    rectAnchorX_ = x - (viewport().x - offset().x);
+    rectAnchorX_ = x - rowsLeft(); // Below 0 in the strip left of the columns
     rectAnchorY_ = static_cast<long long>(y) - viewport().y + offset().y;
 }
 
@@ -1040,7 +1053,7 @@ SDL_Rect ListView::rectInWindow() const {
     const auto inView = [past](long long at, int start, int length) {
         return static_cast<int>(std::clamp<long long>(at, start - past, start + length - 1 + past));
     };
-    const int ax = inView(static_cast<long long>(view.x) - offset().x + rectAnchorX_, view.x, view.w);
+    const int ax = inView(static_cast<long long>(rowsLeft()) + rectAnchorX_, view.x, view.w);
     const int ay = inView(view.y + rectAnchorY_ - offset().y, view.y, view.h);
     const int bx = inView(rectPointer_.x, view.x, view.w);
     const int by = inView(rectPointer_.y, view.y, view.h);
@@ -1067,7 +1080,7 @@ VELO_NOINLINE void ListView::updateRect() {
     size_t first = kNone, last = kNone, under = kNone;
     Block block; // In the other views: the cells it touches
     if (count_ > 0 && view.w > 0 && view.h > 0) {
-        const int x        = std::clamp(rectPointer_.x, view.x, view.x + view.w - 1) - (view.x - offset().x);
+        const int x        = std::clamp(rectPointer_.x, view.x, view.x + view.w - 1) - rowsLeft();
         const long long y  = static_cast<long long>(std::clamp(rectPointer_.y, view.y, view.y + view.h - 1)) - view.y + offset().y;
         const long long top = std::min(rectAnchorY_, y), bottom = std::max(rectAnchorY_, y);
         if (flows()) {
@@ -1427,8 +1440,12 @@ VELO_NOINLINE void ListView::revealEditor() {
         return;
     }
     // Sideways, as little as it takes to show its cell, from the left if it
-    // is wider than the view
-    const SDL_Rect cell = headerRect(editColumn_);
+    // is wider than the view; the first column's with the strip before it
+    SDL_Rect cell = headerRect(editColumn_);
+    if (editColumn_ == firstShownColumn()) {
+        cell.x -= insetPixels();
+        cell.w += insetPixels();
+    }
     const SDL_Rect view = viewport();
     int dx              = 0;
     if (cell.x < view.x) {
@@ -2150,7 +2167,7 @@ SDL_Point ListView::measureContent(const LayoutContext& ctx, SDL_Point) {
     updateIconPixels(); // At another scale, another size
     editor_.measure(ctx); // Its font and scale: it is placed over a cell, whatever size it wants
     const Sizes& size = sizes();
-    SDL_Point wants   = {columnsWidth(), px(size.headerHeight) + kDefaultRows * px(size.rowHeight)};
+    SDL_Point wants   = {insetPixels() + columnsWidth(), px(size.headerHeight) + kDefaultRows * px(size.rowHeight)};
     if (verticalScrollBar() == ScrollBar::Visible) wants.x += px(kBarSize);
     if (horizontalScrollBar() == ScrollBar::Visible) wants.y += px(kBarSize);
     return wants;
@@ -2167,7 +2184,7 @@ SDL_Point ListView::contentSize() const {
         return {0, length};
     }
     const long long height = static_cast<long long>(count_) * rowHeight();
-    return {columnsWidth(), static_cast<int>(std::min<long long>(height, INT_MAX - 65536))};
+    return {insetPixels() + columnsWidth(), static_cast<int>(std::min<long long>(height, INT_MAX - 65536))};
 }
 
 int ListView::topInset() const { return flows() ? 0 : px(sizes().headerHeight); }
@@ -2213,7 +2230,7 @@ void ListView::render(RenderContext& ctx) {
     const bool enabled  = isEnabled();
     const SDL_Rect view = viewport();
     const int padding = px(size.cellPadding), iconSize = px(kIconSize), iconGap = px(size.iconGap);
-    const int originX     = view.x - offset().x; // The rows' left edge
+    const int originX     = rowsLeft(); // After the strip left of the columns
     const int firstColumn = firstShownColumn();
     const int iconRoom    = rowIcon ? iconSize + iconGap : 0; // Kept for every row, so the texts line up
 
