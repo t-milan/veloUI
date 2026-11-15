@@ -58,7 +58,10 @@ struct Crumb {
 //    ends the edit and runs onEditCancelled; so does the box losing the focus
 //    to another widget (a click on one, Tab, the app moving it) and a press
 //    anywhere outside the bar. A window that is only deactivated keeps the
-//    edit. The box is a TextBox the app may reach (editBox()).
+//    edit. The box is a TextBox the app may reach (editBox()). Its
+//    suggestion list (TextBox::setSuggestions()) is as wide as the bar;
+//    Enter and Esc go to the open list first, and a chosen row runs
+//    onEditSubmitted with its text, after onSuggestionChosen.
 //  - Keys: the bar is one tab stop. While it has the focus, Left and Right
 //    move a focus ring through the overflow button, the crumbs and their
 //    chevrons, Home and End to the first and last of them; Enter or Space
@@ -214,7 +217,7 @@ private:
 
     void closeEdit(bool takeFocus);
     void cancelEdit(bool takeFocus, bool byKey);
-    void submitEdit();
+    void submitEdit(const std::string& text);
     void editorLostFocus();
 
     std::vector<Crumb> crumbs_;

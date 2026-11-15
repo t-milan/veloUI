@@ -493,6 +493,12 @@ public:
     virtual void renderPopup(RenderContext&, SDL_Point /*origin*/) {}
     virtual void closePopup() {}
 
+    // What a press outside the open popup does: by default it only closes it,
+    // as a combo box's list. True: the window closes it with closePopup() and
+    // then deals with the press as if no popup had been open, as with a text
+    // box's suggestions.
+    virtual bool popupPassesPresses() const { return false; }
+
     // Null for the root of a tree. Parts kept outside the children (a menu's
     // items, a tab control's rename box) have their owner as parent.
     Widget* parent() const { return parent_; }

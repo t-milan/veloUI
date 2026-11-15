@@ -199,6 +199,40 @@ everywhere, and the app can read and change it while the edit goes on
 a folder that is renamed while its path is in the box. While editing,
 `Window::focusedWidget()` is the text box.
 
+### Suggestions
+
+As in Explorer, typing can drop down a list of paths below the bar. The
+app gives the rows through the text box's
+[suggestions](text-boxes.md#suggestions):
+
+```cpp
+velo::TextBox* box = address->editBox();
+box->onTextChanged = [&] {
+    listFolderOnWorker(parentOf(box->getText()), [&](std::vector<std::string> names) {
+        app.post([&, names = std::move(names)] {                  // Back on the UI thread
+            if (!address->isEditing()) return;                   // The edit ended meanwhile
+            box->setSuggestions(rowsMatching(box->getText(), names)); // Ignored once it lost the focus
+        });
+    });
+};
+```
+
+On top of what a text box's list does:
+
+- **The list is as wide as the bar**, below it (or above it).
+- **Enter and Esc go to the list first.** Enter on a highlighted row
+  chooses it; Esc with the list open only closes it, and the edit goes on.
+  With the list closed they do what they did: Enter submits, Esc cancels.
+- **Choosing a row submits the edit**: after `onSuggestionChosen`,
+  `onEditSubmitted(text)` runs with the row's text, as if Enter had been
+  pressed on it, unless `onSuggestionChosen` ended the edit. The app goes
+  there and calls `endEdit()`, or leaves the box up to be corrected.
+- `endEdit()`, and the edit being cancelled, close the list. A press
+  outside the bar with the list open closes it and ends the edit, as it
+  does without one.
+- With the list closed, Up and Down go on to the window: the app can give
+  its history as rows on Down, as Explorer does.
+
 ## Keyboard
 
 The bar is one tab stop. While it has the focus and the crumbs show:
@@ -253,7 +287,9 @@ at their `bounds`, and drive the overflow by resizing the window
 - Crumbs take no drops yet: files dragged onto a crumb, or a crumb dragged
   out as a folder. `crumbAt()` is there for the first.
 - A middle-click on a crumb or a menu item does nothing.
-- The text box has no autocompletion and no history dropdown.
+- The text box has no inline completion (the rest of a name selected in
+  the box). Suggestions list what the app gives, history included, but the
+  bar keeps no history of its own.
 - Menu items can't have icons, so a folder menu shows names only.
 - The crumbs' menus are one menu, filled for each opening: a submenu can
   be added to its items, but the items aren't kept between openings.

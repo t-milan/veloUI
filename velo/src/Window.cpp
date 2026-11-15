@@ -647,9 +647,17 @@ void Window::dispatch(const SDL_Event& input) {
 
     // While the focused widget's popup is open, all mouse input belongs to the
     // widget, including the click outside that closes the popup
-    if (focus_ && focus_->popup()) {
-        dirty_ |= focus_->handleEvent(event);
-        return;
+    if (const SDL_Rect* popup = focus_ ? focus_->popup() : nullptr) {
+        const bool passes = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && focus_->popupPassesPresses() &&
+                            !contains(*popup, toPixel(event.button.x), toPixel(event.button.y));
+        if (!passes) {
+            dirty_ |= focus_->handleEvent(event);
+            return;
+        }
+        // A press outside closes it and then goes on, as if it hadn't been open
+        focus_->closePopup();
+        refreshHover(); // The widgets under the pointer weren't told it moved
+        dirty_ = true;
     }
     // So it does to an open context menu, except that a right press which
     // closes it goes on, to open the menu where it is released, as on Windows

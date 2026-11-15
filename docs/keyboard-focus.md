@@ -79,7 +79,11 @@ A focused widget can also show a popup, as the combo box does with its list:
 The window shows it in the same kind of popup window as menu dropdowns
 (inside the window if it can't create one), sends the widget all mouse input
 while it is open, tells it where popups may go with `setPopupArea()`, and
-closes it with `closePopup()` when a menu or dialog opens.
+closes it with `closePopup()` when a menu or dialog opens. A press outside
+the popup only closes it, as with a combo box's list, unless the widget's
+`popupPassesPresses()` returns true: the window then closes it and deals
+with the press as if no popup had been open, as a text box's
+[suggestions](text-boxes.md#suggestions) need.
 
 ## Limitations
 

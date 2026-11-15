@@ -1,5 +1,6 @@
 #include "velo/TextBox.h"
 
+#include "velo/ComboBox.h"
 #include "velo/Menu.h"
 
 #include "TextWrap.h"
@@ -79,7 +80,35 @@ void setDrawColor(SDL_Renderer* renderer, const SDL_Color& c) {
     SDL_SetRenderDrawColor(renderer, c.r, c.g, c.b, c.a);
 }
 
+constexpr int kSuggestionIconSize = 16; // As a crumb's icon
+constexpr int kSuggestionIconGap  = 6;
+constexpr int kSuggestionWheel    = 3;  // Rows scrolled per wheel notch, as in a combo box's list
+constexpr int kScrollbarWidth     = 8;  // Right of the rows while the list scrolls
+
 } // namespace
+
+// The suggestion list's state, made when the box first needs it
+struct TextBox::SuggestionList {
+    struct Drawn {
+        CachedText text;
+        std::string shown; // The text, cut to fit
+        int cutFor     = -1;
+        TTF_Font* font = nullptr;
+    };
+
+    std::vector<Suggestion> rows;
+    std::vector<std::unique_ptr<Drawn>> drawn; // A row each, made when first drawn
+    bool open = false;
+    std::optional<size_t> highlight; // The keyboard's: its text is in the box
+    std::optional<size_t> hover;     // Under the pointer
+    bool pressed  = false;           // The left button went down in the list
+    size_t top    = 0;
+    int visible   = 0;
+    SDL_Rect rect = {0, 0, 0, 0}; // The open list, in window coordinates
+    SDL_Rect area = {0, 0, 0, 0}; // Where it may go; unbounded until set
+    bool hasArea  = false;
+    Snapshot typed; // The box before the first move to a row
+};
 
 TextBox::TextBox(std::string txt) : text_(singleLine(txt)) {
     caret_ = anchor_ = text_.size();
@@ -162,6 +191,7 @@ void TextBox::layout(const SDL_Rect& rect) {
     bounds = rect;
     wrapLines();     // Its lines may break elsewhere
     scrollToCaret(); // The visible width may have changed
+    if (list_ && list_->open) placeSuggestions();
 }
 
 // --- Wrapping ---
@@ -330,7 +360,11 @@ bool TextBox::tick(Uint64 now) {
 void TextBox::focusChanged(bool focused) {
     dragging_ = false;
     lastEdit_ = Edit::None;
-    if (focused) restartBlink();
+    if (focused) {
+        restartBlink();
+    } else {
+        closeSuggestions(); // The focus moved on, or the window was deactivated
+    }
 }
 
 // --- Editing ---
@@ -361,6 +395,8 @@ void TextBox::textEdited() {
     wrapLines();
     scrollToCaret();
     restartBlink();
+    // Editing a highlighted row's text makes it the typed text
+    if (list_ && list_->highlight) list_->highlight.reset();
     if (onTextChanged) onTextChanged();
 }
 
@@ -492,6 +528,7 @@ void TextBox::selectWordAt(size_t index) {
 // --- Input ---
 bool TextBox::handleKey(const SDL_KeyboardEvent& key) {
     if (!key.down) return false;
+    if (handleSuggestionKey(key)) return true;
     // Left Alt belongs to menu access keys, GUI (Windows key) to the system.
     // Right Alt is AltGr on many layouts and types characters.
     if (key.mod & (SDL_KMOD_LALT | SDL_KMOD_GUI)) return false;
@@ -578,6 +615,12 @@ bool TextBox::handleTextInput(std::string_view input) {
 }
 
 bool TextBox::handleEvent(const SDL_Event& e) {
+    bool listDirty = false;
+    if (list_ && list_->open && suggestionMouse(e, listDirty)) return listDirty;
+    return handleBoxEvent(e) || listDirty;
+}
+
+bool TextBox::handleBoxEvent(const SDL_Event& e) {
     switch (e.type) {
     case SDL_EVENT_MOUSE_MOTION: {
         const int x = toPixel(e.motion.x), y = toPixel(e.motion.y);
@@ -730,6 +773,368 @@ void TextBox::renderWrapped(RenderContext& ctx, TTF_Font* font, const SDL_Rect& 
     if (focused && caretOn_) {
         setDrawColor(renderer, theme.caret);
         fillRect(renderer, {lineX(caret_), top + static_cast<int>(lineOf(caret_)) * skip, px(1), lineH});
+    }
+}
+
+} // namespace velo
+
+// --- Suggestions ---
+namespace velo {
+
+TextBox::SuggestionList& TextBox::ensureList() {
+    if (!list_) list_ = std::make_unique<SuggestionList>();
+    return *list_;
+}
+
+const std::vector<Suggestion>& TextBox::suggestions() const {
+    static const std::vector<Suggestion> none;
+    return list_ ? list_->rows : none;
+}
+
+bool TextBox::areSuggestionsOpen() const { return list_ && list_->open; }
+
+std::optional<size_t> TextBox::highlightedSuggestion() const {
+    return list_ && list_->open ? list_->highlight : std::nullopt;
+}
+
+void TextBox::setSuggestions(std::vector<Suggestion> rows) {
+    if (!isFocused()) return; // Only the focused box of an active window shows a list
+    SuggestionList& list = ensureList();
+    if (rows.empty()) {
+        closeSuggestions();
+        list.rows.clear();
+        list.drawn.clear();
+        return;
+    }
+
+    // The highlight stays on a row with the same text. Without one, the text
+    // in the box is the user's, as if typed.
+    std::optional<size_t> keep;
+    if (list.open && list.highlight) {
+        const std::string& was = list.rows[*list.highlight].text;
+        for (size_t i = 0; i < rows.size() && !keep; ++i) {
+            if (rows[i].text == was) keep = i;
+        }
+        if (!keep) list.typed = {text_, caret_, anchor_};
+    }
+    list.rows = std::move(rows);
+    list.drawn.clear();
+    list.drawn.resize(list.rows.size());
+    list.hover.reset();
+    list.highlight = keep;
+    if (!list.open || !keep) list.top = 0;
+    list.open = true;
+    placeSuggestions();
+    if (keep) { // In view
+        const size_t visible = static_cast<size_t>(std::max(list.visible, 1));
+        if (*keep < list.top) {
+            list.top = *keep;
+        } else if (*keep >= list.top + visible) {
+            list.top = *keep + 1 - visible;
+        }
+    }
+    invalidate(false);
+}
+
+void TextBox::closeSuggestions() {
+    if (!list_ || !list_->open) return;
+    list_->open    = false;
+    list_->pressed = false;
+    list_->highlight.reset();
+    list_->hover.reset();
+    invalidate(false);
+}
+
+const SDL_Rect* TextBox::popup() const { return list_ && list_->open ? &list_->rect : nullptr; }
+
+void TextBox::setPopupArea(const SDL_Rect& area) {
+    SuggestionList& list = ensureList();
+    list.area            = area;
+    list.hasArea         = area.w > 0 && area.h > 0;
+    if (list.open) placeSuggestions();
+}
+
+void TextBox::placeSuggestions() {
+    SuggestionList& list  = *list_;
+    const SDL_Rect anchor = suggestionAnchor();
+    const int count       = static_cast<int>(list.rows.size());
+    const int chrome      = px(1) * 2 + px(ComboBox::kListPadding) * 2; // Border and padding
+    const int rowH = px(ComboBox::kItemHeight), gap = px(ComboBox::kListGap);
+    auto fit = [=](int space) { return std::max((space - chrome) / rowH, 0); };
+
+    // As a combo box's list: below if all rows fit there, else above if they
+    // fit there, else on the side with more room, scrolling
+    int rows        = std::min(count, ComboBox::kMaxVisibleItems);
+    bool below      = true;
+    const int downY = anchor.y + anchor.h + gap;
+    if (list.hasArea) {
+        const int roomBelow = fit(list.area.y + list.area.h - downY);
+        const int roomAbove = fit(anchor.y - gap - list.area.y);
+        if (rows > roomBelow) {
+            if (rows <= roomAbove) {
+                below = false;
+            } else {
+                below = roomBelow >= roomAbove;
+                rows  = std::max(below ? roomBelow : roomAbove, 1);
+            }
+        }
+    }
+    list.visible = rows;
+
+    const int h = rows * rowH + chrome;
+    int w       = anchor.w;
+    int x       = anchor.x;
+    if (list.hasArea) {
+        w = std::min(w, list.area.w);
+        x = std::max(list.area.x, std::min(x, list.area.x + list.area.w - w)); // Shifted left at the area's right edge
+    }
+    list.rect = {x, below ? downY : anchor.y - gap - h, w, h};
+    scrollSuggestionsTo(list.top);
+}
+
+void TextBox::scrollSuggestionsTo(size_t top) {
+    SuggestionList& list = *list_;
+    const size_t visible = static_cast<size_t>(std::max(list.visible, 0));
+    list.top             = std::min(top, list.rows.size() > visible ? list.rows.size() - visible : size_t{0});
+}
+
+SDL_Rect TextBox::suggestionListRect() const {
+    return list_ && list_->open ? list_->rect : SDL_Rect{0, 0, 0, 0};
+}
+
+SDL_Rect TextBox::suggestionRect(size_t index) const {
+    if (!list_ || !list_->open || index < list_->top || index >= list_->top + static_cast<size_t>(list_->visible) ||
+        index >= list_->rows.size()) {
+        return {0, 0, 0, 0};
+    }
+    const int border = px(1), rowH = px(ComboBox::kItemHeight);
+    const SDL_Rect& r = list_->rect;
+    return {r.x + border, r.y + border + px(ComboBox::kListPadding) + static_cast<int>(index - list_->top) * rowH,
+            r.w - border * 2, rowH};
+}
+
+size_t TextBox::firstVisibleSuggestion() const { return list_ ? list_->top : 0; }
+
+int TextBox::visibleSuggestionCount() const { return list_ && list_->open ? list_->visible : 0; }
+
+std::optional<size_t> TextBox::suggestionAt(int x, int y) const {
+    if (!list_ || !list_->open || !contains(list_->rect, x, y)) return std::nullopt;
+    const int firstY = list_->rect.y + px(1) + px(ComboBox::kListPadding);
+    if (y < firstY) return std::nullopt;
+    const int row      = (y - firstY) / px(ComboBox::kItemHeight);
+    const size_t index = list_->top + static_cast<size_t>(row);
+    if (row >= list_->visible || index >= list_->rows.size()) return std::nullopt;
+    return index;
+}
+
+void TextBox::pushSuggestionUndo() {
+    // Moves through the list, and choosing a row, undo as one step: back to before them
+    if (lastEdit_ == Edit::Suggesting) return;
+    undo_.push_back({text_, caret_, anchor_});
+    if (undo_.size() > kUndoLimit) undo_.erase(undo_.begin());
+    redo_.clear();
+}
+
+void TextBox::highlightSuggestion(std::optional<size_t> row) {
+    SuggestionList& list = *list_;
+    if (row == list.highlight) return;
+    if (!list.highlight) list.typed = {text_, caret_, anchor_}; // Leaving what was typed
+    pushSuggestionUndo();
+    list.highlight = row;
+    if (row) {
+        text_  = singleLine(list.rows[*row].text);
+        caret_ = anchor_ = text_.size();
+        const size_t visible = static_cast<size_t>(std::max(list.visible, 1));
+        if (*row < list.top) {
+            list.top = *row;
+        } else if (*row >= list.top + visible) {
+            list.top = *row + 1 - visible;
+        }
+    } else {
+        text_   = list.typed.text;
+        caret_  = list.typed.caret;
+        anchor_ = list.typed.anchor;
+    }
+    lastEdit_ = Edit::Suggesting;
+    wrapLines();
+    scrollToCaret();
+    restartBlink();
+    invalidate(false);
+}
+
+void TextBox::chooseSuggestion(size_t row) {
+    const std::string text = singleLine(list_->rows[row].text);
+    if (text != text_) pushSuggestionUndo();
+    text_     = text;
+    caret_    = anchor_ = text_.size();
+    lastEdit_ = Edit::None;
+    wrapLines();
+    scrollToCaret();
+    restartBlink();
+    closeSuggestions(); // First: the callbacks see the list closed
+    if (const auto callback = onSuggestionChosen) callback(row); // A copy: it may set another
+    suggestionChosen(row, text);
+}
+
+bool TextBox::handleSuggestionKey(const SDL_KeyboardEvent& key) {
+    if (!key.down || !list_ || !list_->open) return false;
+    SuggestionList& list = *list_;
+    const bool others    = (key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI)) != 0;
+    if (key.key == SDLK_TAB) {
+        if (!others) closeSuggestions(); // Keeping the text; the window moves the focus on
+        return false;
+    }
+    if (others || (key.mod & SDL_KMOD_SHIFT)) return false;
+
+    using Row          = std::optional<size_t>;
+    const size_t count = list.rows.size();
+    const size_t page  = static_cast<size_t>(std::max(list.visible - 1, 1));
+    const Row at       = list.highlight;
+    switch (key.key) {
+    case SDLK_DOWN: // Past the last row, none again
+        highlightSuggestion(!at ? Row(0) : *at + 1 < count ? Row(*at + 1) : std::nullopt);
+        return true;
+    case SDLK_UP: // Before the first row, none again
+        highlightSuggestion(!at ? Row(count - 1) : *at > 0 ? Row(*at - 1) : std::nullopt);
+        return true;
+    case SDLK_PAGEDOWN: // Stopping at the last row
+        highlightSuggestion(std::min(at ? *at + page : page, count - 1));
+        return true;
+    case SDLK_PAGEUP: { // Stopping at the first row
+        const size_t from = at ? *at : count - 1;
+        highlightSuggestion(from > page ? from - page : 0);
+        return true;
+    }
+    case SDLK_RETURN:
+    case SDLK_KP_ENTER:
+        if (at) {
+            chooseSuggestion(*at);
+            return true;
+        }
+        closeSuggestions();
+        return false; // Goes on as with no list
+    case SDLK_ESCAPE:
+        if (at) highlightSuggestion(std::nullopt); // Back to what was typed
+        closeSuggestions();
+        return true; // Only closes the list, clicking no cancel button
+    default:
+        return false;
+    }
+}
+
+bool TextBox::suggestionMouse(const SDL_Event& e, bool& dirty) {
+    SuggestionList& list = *list_;
+    switch (e.type) {
+    case SDL_EVENT_MOUSE_MOTION: {
+        const std::optional<size_t> at = suggestionAt(toPixel(e.motion.x), toPixel(e.motion.y));
+        if (at != list.hover) {
+            list.hover = at;
+            dirty      = true;
+        }
+        return false; // The box too: its pointer, a drag
+    }
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        if (!contains(list.rect, toPixel(e.button.x), toPixel(e.button.y))) {
+            closeSuggestions(); // Then the press goes on, as with no list
+            dirty = true;
+            return false;
+        }
+        if (e.button.button == SDL_BUTTON_LEFT) list.pressed = true; // Chosen on the release
+        return true; // Other buttons do nothing on a row
+    case SDL_EVENT_MOUSE_BUTTON_UP: {
+        if (e.button.button != SDL_BUTTON_LEFT) return contains(list.rect, toPixel(e.button.x), toPixel(e.button.y));
+        if (!std::exchange(list.pressed, false)) return false;
+        const std::optional<size_t> at = suggestionAt(toPixel(e.button.x), toPixel(e.button.y));
+        if (at) {
+            chooseSuggestion(*at);
+            dirty = true;
+        }
+        return true;
+    }
+    case SDL_EVENT_MOUSE_WHEEL: {
+        const int notches   = e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -e.wheel.integer_y : e.wheel.integer_y;
+        const size_t before = list.top;
+        const long long top = static_cast<long long>(list.top) - static_cast<long long>(notches) * kSuggestionWheel;
+        scrollSuggestionsTo(static_cast<size_t>(std::max(top, 0LL)));
+        if (list.top != before) {
+            list.hover = suggestionAt(toPixel(e.wheel.mouse_x), toPixel(e.wheel.mouse_y)); // Another row is under it
+            dirty      = true;
+        }
+        return true;
+    }
+    default:
+        return false;
+    }
+}
+
+void TextBox::renderPopup(RenderContext& ctx, SDL_Point origin) {
+    if (!list_ || !list_->open) return;
+    SuggestionList& list   = *list_;
+    const Theme& theme     = ctx.theme;
+    SDL_Renderer* renderer = ctx.renderer;
+
+    // Window coordinates to target coordinates
+    auto toTarget = [&origin](SDL_Rect r) {
+        r.x -= origin.x;
+        r.y -= origin.y;
+        return r;
+    };
+    // Drawn as a combo box's open list
+    const SDL_Rect box = toTarget(list.rect);
+    const int border   = px(1);
+    setDrawColor(renderer, theme.menuBg);
+    fillRect(renderer, box);
+    strokeRoundedRect(renderer, box, 0, theme.menuBorder, border);
+
+    const size_t count  = list.rows.size();
+    const size_t end    = std::min(list.top + static_cast<size_t>(std::max(list.visible, 0)), count);
+    const bool scrolls  = count > static_cast<size_t>(list.visible);
+    const int scrollbar = px(kScrollbarWidth), radius = px(theme.cornerRadius), padding = px(ComboBox::kPaddingX);
+    list.drawn.resize(count);
+    for (size_t i = list.top; i < end; ++i) {
+        const SDL_Rect slot = toTarget(suggestionRect(i));
+        const SDL_Rect hot  = {slot.x + px(3), slot.y + px(2), slot.w - px(6) - (scrolls ? scrollbar : 0), slot.h - px(4)};
+        const int cy        = slot.y + slot.h / 2;
+
+        // The highlighted row, whose text is in the box, is shaded and marked
+        // as a combo box's selected item; the row under the pointer is shaded
+        if (list.highlight == i) fillRoundedRect(renderer, hot, radius, theme.menuHighlight);
+        if (list.hover == i) fillRoundedRect(renderer, hot, radius, theme.menuHighlight);
+        if (list.highlight == i) fillRoundedRect(renderer, {hot.x, cy - px(8), px(3), px(16)}, px(1), theme.accentNormal);
+
+        int x = box.x + padding;
+        if (const Image* icon = list.rows[i].icon.get()) {
+            const int size = px(kSuggestionIconSize);
+            icon->draw(renderer, {x, cy - size / 2, size, size});
+            x += size + px(kSuggestionIconGap);
+        }
+        const int room = hot.x + hot.w - px(4) - x;
+        if (room <= 0) continue;
+        auto& drawn = list.drawn[i];
+        if (!drawn) drawn = std::make_unique<SuggestionList::Drawn>();
+        if (drawn->cutFor != room || drawn->font != ctx.font) {
+            drawn->shown  = ellipsize(ctx.font, singleLine(list.rows[i].text), room);
+            drawn->cutFor = room;
+            drawn->font   = ctx.font;
+        }
+        drawn->text.update(ctx, drawn->shown, theme.menuText);
+        if (drawn->text.texture) {
+            ClipScope scope(renderer, {x, slot.y, room, slot.h});
+            drawTexture(renderer, drawn->text.texture,
+                        {x, cy - drawn->text.height / 2, drawn->text.width, drawn->text.height});
+        }
+    }
+
+    // A thin scroll thumb shows where the visible rows are in the list
+    if (scrolls) {
+        const int pad        = px(ComboBox::kListPadding);
+        const int visible    = list.visible;
+        const int total      = static_cast<int>(count);
+        const SDL_Rect track = {box.x + box.w - border - scrollbar + px(2), box.y + border + pad, px(3),
+                                box.h - border * 2 - pad * 2};
+        const int thumbH     = std::max(track.h * visible / total, px(16));
+        const int thumbY     = track.y + (track.h - thumbH) * static_cast<int>(list.top) / (total - visible);
+        fillRoundedRect(renderer, {track.x, thumbY, track.w, thumbH}, px(1), theme.textSecondary);
     }
 }
 

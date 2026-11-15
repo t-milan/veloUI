@@ -60,7 +60,8 @@ without a window.
   Labels can wrap their text to the width they get; see
   [Wrapping](docs/layout.md#wrapping).
 - **Text entry.** A single-line `TextBox` with selection, clipboard, undo and
-  word movement that behaves like a native edit box; see [Text boxes](docs/text-boxes.md).
+  word movement that behaves like a native edit box, and a list of
+  suggestions the app gives it as the user types; see [Text boxes](docs/text-boxes.md).
 - **Choices.** `CheckBox`, `RadioButton` groups and a `ComboBox` drop-down
   list with native mouse and keyboard behavior; see
   [Check boxes, radio buttons and combo boxes](docs/choices.md).

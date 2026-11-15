@@ -27,9 +27,12 @@ public:
             switch (key.key) {
             case SDLK_RETURN:
             case SDLK_KP_ENTER:
-                if (!key.repeat) owner_.submitEdit();
+                // The open suggestion list first: Enter chooses its highlighted row
+                if (handleSuggestionKey(key)) return true;
+                if (!key.repeat) owner_.submitEdit(getText());
                 return true;
             case SDLK_ESCAPE:
+                if (handleSuggestionKey(key)) return true; // Only closes the list
                 owner_.cancelEdit(true, true);
                 return true;
             default:
@@ -41,6 +44,14 @@ public:
 
 protected:
     void focusLeft() override { owner_.editorLostFocus(); }
+
+    // The list is as wide as the bar, below it
+    SDL_Rect suggestionAnchor() const override { return owner_.bounds; }
+
+    // Choosing a row submits it, as Enter would
+    void suggestionChosen(size_t, const std::string& text) override {
+        if (owner_.isEditing()) owner_.submitEdit(text);
+    }
 
 private:
     BreadcrumbBar& owner_;
@@ -472,6 +483,7 @@ void BreadcrumbBar::closeEdit(bool takeFocus) {
     if (!editing_) return;
     editing_ = false; // First: the box losing the focus below is no cancel
     editor_->closeMenu();
+    editor_->closeSuggestions();
     Window* host = window();
     if (takeFocus && host && host->focusedWidget() == editor_) host->setFocus(this);
     editor_->setVisible(false);
@@ -487,8 +499,8 @@ void BreadcrumbBar::cancelEdit(bool takeFocus, bool byKey) {
     });
 }
 
-void BreadcrumbBar::submitEdit() {
-    if (const auto callback = onEditSubmitted) callback(editor_->getText());
+void BreadcrumbBar::submitEdit(const std::string& text) {
+    if (const auto callback = onEditSubmitted) callback(text);
 }
 
 void BreadcrumbBar::editorLostFocus() { cancelEdit(false, false); }

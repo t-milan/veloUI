@@ -1,10 +1,12 @@
 #pragma once
 
+#include "velo/Image.h"
 #include "velo/Widget.h"
 
 #include <algorithm>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -36,6 +38,18 @@ namespace velo {
 // for kBlinkTimeoutMs after the last input and then stays on, so an idle window
 // still uses no CPU. Positions (caret, selection) are byte offsets into the
 // UTF-8 text, always at code point boundaries.
+//
+// Suggestions: the app can give the box rows to show in a list below it as
+// the user types (setSuggestions()), as an address bar suggests paths. The
+// focus stays in the box; Up/Down move a highlight through the rows and put
+// its text in the box, Enter or a click chooses one, Esc closes the list.
+
+// A row of a text box's suggestion list
+struct Suggestion {
+    std::string text;            // Shown, and put in the box when highlighted or chosen
+    std::shared_ptr<Image> icon; // Drawn before the text, 16 logical pixels; null for none
+};
+
 class TextBox : public Widget {
 public:
     static constexpr int kMinHeight         = 32;
@@ -97,6 +111,44 @@ public:
 
     std::function<void()> onTextChanged; // After the user changed the text (not after setText)
 
+    // --- Suggestions ---
+    // Rows the app suggests, shown in a list below the box (above it without
+    // room below), at least as wide as the box, as a combo box's open list.
+    // The box never makes rows up, filters or sorts them. A non-empty list
+    // opens the list, or replaces the rows of the open one; an empty one
+    // closes it. Ignored while the box doesn't have the focus. Replacing the
+    // rows keeps the highlight on a row with the same text, else drops it,
+    // leaving the text in the box as it is.
+    //
+    // While the list is open the focus stays in the box and editing works as
+    // ever (running onTextChanged, the list staying open). Down/Up highlight
+    // the next/previous row, round through none; PgDn/PgUp move a page,
+    // stopping at the ends. A highlighted row's text goes into the box, and
+    // with none the box goes back to what was typed; neither runs
+    // onTextChanged. Any edit drops the highlight. Enter chooses the
+    // highlighted row, or with none closes the list and goes on as ever. Esc
+    // closes the list, putting back what was typed, and goes no further. Tab
+    // closes it and goes on. A click on a row chooses it; a press outside the
+    // list closes it and then does what it would have done anyway. The list
+    // also closes when the box loses the focus, the window is deactivated, or
+    // a menu or dialog opens. Closing keeps the rows.
+    void setSuggestions(std::vector<Suggestion> rows);
+    void closeSuggestions();
+    bool areSuggestionsOpen() const;
+    const std::vector<Suggestion>& suggestions() const;
+    std::optional<size_t> highlightedSuggestion() const;
+
+    // After the user chose a row (a click, or Enter on the highlight): its
+    // text is in the box, the list is closed. onTextChanged doesn't run.
+    std::function<void(size_t index)> onSuggestionChosen;
+
+    // Where the list is, in window coordinates: the open list and one of its
+    // rows; empty while closed or for a row scrolled out of view
+    SDL_Rect suggestionListRect() const;
+    SDL_Rect suggestionRect(size_t index) const;
+    size_t firstVisibleSuggestion() const; // The open list's scroll position
+    int visibleSuggestionCount() const;    // Rows the open list has room for
+
     explicit TextBox(std::string txt = "");
     ~TextBox() override;
 
@@ -129,11 +181,25 @@ public:
     void layout(const SDL_Rect& rect) override;
     void render(RenderContext& ctx) override;
 
+    const SDL_Rect* popup() const override;
+    void setPopupArea(const SDL_Rect& area) override;
+    void renderPopup(RenderContext& ctx, SDL_Point origin) override;
+    void closePopup() override { closeSuggestions(); }
+    bool popupPassesPresses() const override { return true; }
+
 protected:
     // kDefaultWidth wide; tall enough for a line of text, at least kMinHeight
     SDL_Point measureContent(const LayoutContext& ctx, SDL_Point available) override;
     void focusChanged(bool focused) override;
     ContextMenu* standardContextMenu() override; // Made on first use
+
+    // Suggestions, for a widget built on a text box (a breadcrumb bar's):
+    // the keys the open list takes (handleKey() asks it first), true if it
+    // took key; where the list goes below, the bounds by default; and a row
+    // being chosen, after onSuggestionChosen, with the row's text
+    bool handleSuggestionKey(const SDL_KeyboardEvent& key);
+    virtual SDL_Rect suggestionAnchor() const { return bounds; }
+    virtual void suggestionChosen(size_t /*index*/, const std::string& /*text*/) {}
 
 private:
     static constexpr int kPaddingY     = 6;
@@ -146,7 +212,8 @@ private:
         size_t end   = 0;
     };
 
-    enum class Edit { None, Typing, Deleting, Other }; // Consecutive typing or deleting undoes as one step
+    // Consecutive typing or deleting undoes as one step, and so do moves through the suggestions
+    enum class Edit { None, Typing, Deleting, Other, Suggesting };
 
     struct Snapshot {
         std::string text;
@@ -189,6 +256,18 @@ private:
     void restartBlink();
     void updateCursor(); // I-beam while hovered
 
+    // Suggestions
+    struct SuggestionList;
+    SuggestionList& ensureList();
+    void placeSuggestions();                          // The list for the anchor and the popup area
+    void highlightSuggestion(std::optional<size_t> row); // By the keys: the row's text, or the typed one, in the box
+    void scrollSuggestionsTo(size_t top);             // Clamped
+    void chooseSuggestion(size_t row);
+    std::optional<size_t> suggestionAt(int x, int y) const;
+    bool suggestionMouse(const SDL_Event& e, bool& dirty); // True if the open list took e
+    void pushSuggestionUndo();                        // Before the first of the moves through the list
+    bool handleBoxEvent(const SDL_Event& e);          // The mouse on the box itself
+
     std::string text_;
     size_t caret_  = 0;
     size_t anchor_ = 0; // Other end of the selection; equals caret_ without one
@@ -222,6 +301,7 @@ private:
     int paddingX_     = kPaddingX;
     std::unique_ptr<ContextMenu> standardMenu_;
     CachedText textCache_, placeholderCache_;
+    std::unique_ptr<SuggestionList> list_; // Made when the app first gives rows
 };
 
 } // namespace velo

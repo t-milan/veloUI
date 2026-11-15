@@ -38,6 +38,7 @@ add_executable(velo_tests
     test_single_instance.cpp
     test_slider.cpp
     test_splitter.cpp
+    test_suggestions.cpp
     test_tabdrag.cpp
     test_tabs.cpp
     test_tabstrip.cpp

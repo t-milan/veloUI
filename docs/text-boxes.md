@@ -78,11 +78,105 @@ characters (including those from input methods) arrive as text rather than
 key presses. Text from a key press that the menu bar used, such as an access
 key, is never typed into the box.
 
+## Suggestions
+
+```cpp
+auto* search = window.getById<velo::TextBox>("txtSearch");
+search->onTextChanged = [&] {
+    search->setSuggestions(recentSearchesStartingWith(search->getText())); // Empty closes the list
+};
+search->onSuggestionChosen = [&](size_t index) { runSearch(search->getText()); };
+```
+
+A text box can show a list of suggestions below it as the user types, as
+Explorer's address bar lists folders, or a search box recent searches. The
+app gives the rows; the box never makes them up, filters or sorts them:
+
+```cpp
+struct Suggestion {
+    std::string text;            // Shown, and put in the box when highlighted or chosen
+    std::shared_ptr<Image> icon; // 16 px before the text; null for none
+};
+```
+
+- **Opening.** `setSuggestions(rows)` with rows opens the list, or replaces
+  the rows of the open one; with none it closes it. The app gives rows
+  whenever it has them: from `onTextChanged`, or later, when a search it
+  started in the background finishes. Only the focused box of an active
+  window takes rows; others ignore them.
+- **The focus stays in the box.** The caret blinks, and typing, Backspace,
+  Left/Right, Home/End, Cut, Paste and Undo edit the text and run
+  `onTextChanged` as ever. The list stays open meanwhile, showing the rows
+  it has until the app gives others or closes it.
+- **Where.** Below the box, from its left edge and as wide as it, or above
+  it when there is no room below, past the window's edges if need be.
+  It is drawn as a [combo box's](choices.md) open list, in the theme's
+  colors, with the same row height, shows up to 10 rows and then scrolls (the
+  wheel scrolls it). A text too wide for the list is cut with an ellipsis.
+- **Replacing the rows** while a row is highlighted keeps the highlight on
+  the row with the same text, if there is one. Otherwise nothing is
+  highlighted, and the box keeps the text it has. Background results don't
+  move the highlight from under the user or change the box's text.
+- `setText()` doesn't open, close or change the list.
+
+### Keys and the mouse
+
+- **Down** highlights the next row, or the first; **Up** the previous one,
+  or the last. Past either end nothing is highlighted again. **PgDn** and
+  **PgUp** move a page (the rows showing, less one), stopping at the ends.
+  The list scrolls to keep the highlight in view.
+- **The highlighted row's text is in the box**, with the caret at its end.
+  With no highlight, the box goes back to what was typed before the first
+  move, with its caret and selection as they were. Neither runs
+  `onTextChanged`: it isn't typing, and an app matching again would replace
+  the list being moved through. Undo after moving through the list goes
+  back to before the moves.
+- **Typing or any other edit** drops the highlight and edits the text in
+  the box (the highlighted row's, if one was), running `onTextChanged`.
+- **Enter** on a highlighted row chooses it. With none, Enter closes the
+  list and goes on as ever: to the window (the default button, say).
+- **Esc** closes the list, putting back what was typed if a row was
+  highlighted, and goes no further: a dialog's cancel button doesn't run.
+  The next Esc does what Esc does.
+- **Tab** and **Shift+Tab** close the list, keeping the text, and move the
+  focus on. Home, End, Left and Right stay with the text; other keys go on
+  as ever. With the list closed, Up and Down go on to the window
+  (`onKeyDown`), so the app can open a history on Down.
+- **The pointer** over a row shades it, without highlighting it or changing
+  the text. **A click on a row chooses it**; a right-click on a row does
+  nothing. **A press outside the list** closes it and then does what it
+  would have done anyway: on the box it places the caret, on a button it
+  presses it.
+
+**Choosing a row** puts its text in the box with the caret at the end,
+closes the list and runs `onSuggestionChosen(index)` (not `onTextChanged`).
+
+**Closing.** The list also closes when the box loses the focus, when the
+window is deactivated (the box keeps the focus and the text), when the box
+is hidden or disabled, when its context menu or any menu or dialog opens,
+and on `closeSuggestions()`. Closing keeps the rows (`suggestions()`), but
+only `setSuggestions()` opens the list again.
+
+`areSuggestionsOpen()` and `highlightedSuggestion()` tell its state. For
+[tests](testing.md), `suggestionListRect()` and `suggestionRect(index)` are
+the list and a row of it in window coordinates (empty while closed or
+scrolled out of view), and `firstVisibleSuggestion()` and
+`visibleSuggestionCount()` its scroll position and size.
+
+A [breadcrumb bar's](breadcrumb-bar.md#editing-the-path) text box shows
+its list as wide as the bar, and a chosen row submits the edit.
+
+Not there: inline completion (the rest of a name selected in the box),
+marking the part of a row that matches, and a second, dimmed text on a row.
+Matching, sorting and history are the app's.
+
 ## Limitations
 
 - Text boxes edit one line of text (wrapped onto several, with wrapping),
   with no password mode, read-only mode or length limit. A wrapping box
   doesn't scroll: it shows every line, and its owner makes room for them.
+- A list view's [edit box](list-view.md#editing-a-cell-in-place) can't show
+  suggestions: it isn't the window's focused widget.
 - Input method (IME) composition isn't drawn inside the box; only the
   system's own composition window is positioned at it, which is untested.
 - The caret moves by code point, not by grapheme cluster (an emoji with a
