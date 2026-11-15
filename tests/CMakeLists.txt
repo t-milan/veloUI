@@ -26,6 +26,7 @@ add_executable(velo_tests
     test_listview_views.cpp
     test_markup.cpp
     test_menu.cpp
+    test_menuicons.cpp
     test_menuscroll.cpp
 
     test_moving.cpp

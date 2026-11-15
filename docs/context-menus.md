@@ -233,7 +233,3 @@ has no use for: Left in the menu itself, Right on an item without a submenu,
 and keys such as Tab (not Esc and Alt, which close it). Either may open the
 menu again elsewhere with `Window::showDropdownMenu()`, and returns true if
 it did something.
-
-## Limitations
-
-- Items can't have icons.

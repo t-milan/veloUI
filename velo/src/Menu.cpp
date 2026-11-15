@@ -18,6 +18,8 @@ constexpr int kItemHeight       = 28;
 constexpr int kSeparatorHeight  = 9;
 constexpr int kGutter           = 32;  // Left of the item text; holds the check mark
 constexpr int kRadioDot         = 6;   // A group's checked item: the dot's diameter
+constexpr int kIconFramePadding = 3;   // Around a checked item's icon, inside its frame
+constexpr Uint8 kDisabledIconAlpha = 100; // Of an icon in its own colors, while disabled (as IconButton's)
 constexpr int kArrowSize        = 12;  // An item's submenu arrow, in the shortcut column
 constexpr int kSubmenuOverlap   = 2;   // A submenu covers this much of its menu's edge
 constexpr int kShortcutGap      = 32;  // Minimum gap between item text and shortcut
@@ -392,7 +394,9 @@ struct MenuDropdown {
             }
 
             const SDL_Color color = item.isEnabled() ? theme.menuText : theme.menuTextDisabled;
-            if (item.checked_) {
+            if (item.icon_) {
+                renderIcon(ctx, item, box.x + px(kGutter) / 2, cy, color);
+            } else if (item.checked_) {
                 // Check mark, or a group's dot, centered in the gutter
                 const int cx = box.x + px(kGutter) / 2;
                 if (!item.group.empty()) {
@@ -456,6 +460,29 @@ struct MenuDropdown {
         }
         menu.shownFirst = first;
         menu.shownLast  = last;
+    }
+
+    // Draws the item's icon centered on cx, cy in color (monochrome) or its
+    // own colors, dimmed while disabled; checked, in a frame as a checked
+    // tool button has
+    static void renderIcon(RenderContext& ctx, const MenuItem& item, int cx, int cy, SDL_Color color) {
+        const Theme& theme = ctx.theme;
+        const bool enabled = item.isEnabled();
+        const int size     = scaled(MenuItem::kIconSize, ctx.scale);
+        const SDL_Rect dst = {cx - size / 2, cy - size / 2, size, size};
+        if (item.checked_) {
+            const int pad      = scaled(kIconFramePadding, ctx.scale);
+            const SDL_Rect frame = {dst.x - pad, dst.y - pad, size + pad * 2, size + pad * 2};
+            const int radius   = scaled(theme.cornerRadius, ctx.scale);
+            fillRoundedRect(ctx.renderer, frame, radius, enabled ? theme.toolChecked : theme.controlDisabled);
+            strokeRoundedRect(ctx.renderer, frame, radius, enabled ? theme.toolCheckedBorder : theme.borderDisabled,
+                              scaled(1, ctx.scale));
+        }
+        if (item.iconMonochrome_) {
+            item.icon_->drawMask(ctx.renderer, dst, color);
+        } else {
+            item.icon_->draw(ctx.renderer, dst, enabled ? 255 : kDisabledIconAlpha);
+        }
     }
 
     // Draws the item's text vertically centered on cy, underlining its access key with cues
@@ -1105,6 +1132,12 @@ void MenuItem::setShortcut(std::string text) {
     shortcut_     = parseShortcut(text);
     shortcutText_ = std::move(text);
     invalidate(); // Sizes the dropdown
+}
+
+void MenuItem::setIcon(std::shared_ptr<const Image> icon) {
+    if (icon == icon_) return;
+    icon_ = std::move(icon);
+    invalidate(false); // Takes no room: repaints the menu
 }
 
 void MenuItem::setChecked(bool checked) {

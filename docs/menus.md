@@ -134,6 +134,59 @@ auto item = std::make_unique<velo::MenuItem>("");
 item->setText("my_notes");                 // A header would make this "mynotes", with n as access key
 ```
 
+## Icons
+
+```xml
+<MenuItem header="_File">
+    <MenuItem id="mnuOpen" header="_Open..." icon="icons/open.svg" monochrome="true" />
+    <MenuItem id="mnuOpenWith" header="Open _with" />
+</MenuItem>
+```
+
+```cpp
+// Open with: each app with its icon, which a worker thread reads out of its exe
+for (const App& app : apps) {
+    auto item = std::make_unique<velo::MenuItem>("");
+    item->setText(app.name);
+    item->setIcon(iconCache.find(app.exe)); // Null until the worker has it
+    openWith->addItem(std::move(item));
+}
+...
+// Later, on the UI thread (Application::post()), with the menu still open
+item->setIcon(velo::Image::fromSurface(surface));
+```
+
+**`setIcon(image)`** (`icon="..."` in markup, a PNG, BMP or SVG file as an
+[icon button](toolbars.md#icon-buttons) takes) draws an image left of an
+item's text, centered in the gutter where a check mark goes, 16 logical
+pixels square (`MenuItem::kIconSize`, 24 px at 150%). It goes for every
+menu: the menu bar's dropdowns, context menus, the dropdown menus of icon
+buttons and breadcrumb bars, and submenus. `icon()` returns it; null takes
+it away.
+
+- **Its own colors.** The image is drawn as it is, as a full-color app
+  icon is, and dimmed while the item is disabled, as its text is.
+  `monochrome="true"` (`setIconMonochrome(true)`) draws it as a mask in
+  the text's color instead, so a single-color icon follows the theme, as
+  an icon button's `monochrome` does.
+- **Size.** A bitmap is scaled smoothly to fit, keeping its aspect ratio:
+  give it at the size it will show at, or larger (32x32 covers 200%). An
+  SVG is rendered sharp at each size.
+- **Checked.** A checked item with an icon shows the icon in a frame, as a
+  checked icon button does, instead of a check mark or a group's dot.
+- **No room.** The gutter is there for every item, so items with and
+  without icons line up, and an icon doesn't change the menu's size.
+- **Late.** Setting or changing an icon while its menu or submenu is open
+  draws it on the next frame; the menu stays where it is, with its
+  highlight. Set it on the UI thread, as any widget; a worker hands the
+  pixels over with `Application::post()`.
+- **Cost.** An icon is not measured, and only the items in view draw
+  theirs, so a long menu stays as fast. Each size of an image is rendered
+  once per window and kept while the image lives; items can share one
+  image (markup loads a file once).
+
+Top-level menus in the menu bar show no icon; in markup they can't have one.
+
 ## Exclusive items
 
 ```xml
@@ -372,7 +425,8 @@ shortcuts work too, for the focused widget, and come before the menu bar's.
 Menu commands run after the closed menu has been repainted, so a command that
 blocks (e.g. a native dialog) never shows over a stale dropdown. Items are
 `Widget`s, so `getById<velo::MenuItem>()` finds them, and `setEnabled()`,
-`setChecked()`, `setHeader()` and `setShortcut()` update the menu at once.
+`setChecked()`, `setHeader()`, `setShortcut()` and `setIcon()` update the menu at
+once.
 
 ## Limitations
 

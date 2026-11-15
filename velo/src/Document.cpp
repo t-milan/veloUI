@@ -1024,7 +1024,9 @@ std::unique_ptr<ContextMenu> UIFactory::buildContextMenu(const MarkupNode& node,
 }
 
 std::unique_ptr<MenuItem> UIFactory::buildMenuItem(const MarkupNode& node, UIDocument& doc, bool topLevel) {
-    checkAttributes(node, {"id", "header", "shortcut", "enabled", "checkable", "checked", "group", "bold"}, false);
+    checkAttributes(node, {"id", "header", "shortcut", "enabled", "checkable", "checked", "group", "bold", "icon",
+                           "monochrome"},
+                    false);
     const Attributes attrs(node);
     auto item       = std::make_unique<MenuItem>(attrs.text("header"));
     item->setEnabled(attrs.flag("enabled", true));
@@ -1034,6 +1036,13 @@ std::unique_ptr<MenuItem> UIFactory::buildMenuItem(const MarkupNode& node, UIDoc
     if (topLevel && !item->group.empty()) {
         fail(node, "a top-level <MenuItem> can't be in a group, only the items inside a menu");
     }
+    for (const char* name : {"icon", "monochrome"}) {
+        if (topLevel && attrs.has(name)) {
+            fail(node, std::string("a top-level <MenuItem> can't have '") + name + "', only the items inside a menu");
+        }
+    }
+    if (const std::string icon = attrs.text("icon"); !icon.empty()) item->setIcon(iconAt(node, icon));
+    item->setIconMonochrome(attrs.flag("monochrome", false));
     item->setChecked(attrs.flag("checked", false)); // Not in its menu yet: leaves the others alone
     item->checkable = attrs.flag("checkable", item->isChecked());
 

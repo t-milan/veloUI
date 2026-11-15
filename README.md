@@ -38,7 +38,7 @@ without a window.
   VeloUI (icon, title, minimize/maximize/close) that still behaves natively;
   see [Window chrome](docs/window-chrome.md).
 - **Menu bar.** An optional `File`/`Edit`/`Help` style menu bar with dropdowns,
-  access keys, shortcuts and native keyboard and mouse behavior, room
+  access keys, shortcuts, item icons and native keyboard and mouse behavior, room
   for a widget after the menus, and an optional line under the row that
   folder tabs there open onto; see
   [Menus](docs/menus.md).

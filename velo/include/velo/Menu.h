@@ -1,5 +1,6 @@
 #pragma once
 
+#include "velo/Image.h"
 #include "velo/Widget.h"
 
 #include <functional>
@@ -103,6 +104,22 @@ public:
     bool isBold() const { return bold_; }
     void setBold(bool bold) { setField(bold_, bold); }
 
+    // An image left of the text, centered in the gutter a check mark takes,
+    // kIconSize logical pixels (scaled with the window, see Image::draw());
+    // null for none. It is drawn in its own colors, dimmed while the item is
+    // disabled, or as a mask in the text's color with setIconMonochrome(true),
+    // so a single-color icon follows the theme. A checked item with an icon
+    // shows the icon in a frame rather than a check mark or dot. An icon takes
+    // no room, as the gutter is there for every item, so items with and
+    // without one line up and the menu keeps its size; setting one, also
+    // while the menu is open, only repaints it. Only items in a menu show
+    // theirs, not a menu bar's top-level menus.
+    static constexpr int kIconSize = 16;
+    const std::shared_ptr<const Image>& icon() const { return icon_; }
+    void setIcon(std::shared_ptr<const Image> icon);
+    bool isIconMonochrome() const { return iconMonochrome_; }
+    void setIconMonochrome(bool monochrome) { setField(iconMonochrome_, monochrome, false); }
+
     // Shown right-aligned in the dropdown and, if parseShortcut understands it,
     // activates the item from the keyboard
     void setShortcut(std::string text);
@@ -162,6 +179,8 @@ private:
 
     bool checked_ = false;
     bool bold_    = false;
+    bool iconMonochrome_ = false;
+    std::shared_ptr<const Image> icon_;
     std::string text_;
     char accessKey_   = 0;
     int accessIndex_  = -1; // Byte offset of the access key in text_
