@@ -31,6 +31,13 @@ public:
     virtual std::optional<std::string> format(std::string_view name) = 0;
 };
 
+// One of copy, move and link if effect is just that and allowed; none
+// otherwise: what an answer counts as
+inline DropEffect single(DropEffect effect, DropEffect allowed) {
+    const bool one = effect == DropEffect::Copy || effect == DropEffect::Move || effect == DropEffect::Link;
+    return one && allows(allowed, effect) ? effect : DropEffect::None;
+}
+
 // What the default drag image shows: the pressed row as its view draws it
 struct DragImageSpec {
     const Image* icon = nullptr; // Null for none

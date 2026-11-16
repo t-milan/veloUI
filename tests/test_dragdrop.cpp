@@ -13,6 +13,8 @@
 #include <check.h>
 #include <sdl_events.h>
 
+#include <algorithm>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -779,6 +781,255 @@ TEST_CASE(drag_held_near_the_edge_scrolls_the_scroll_viewer_around_a_tree) {
     CHECK(t.a.tree.dropItem() == t.a.tree.itemAt(view.x + 60, view.y + view.h - 4));
     CHECK(t.a.tree.dropItem() != nullptr);
     t.release(t.a.window, {view.x + 60, view.y + view.h - 4});
+}
+
+// --- Insertion lines between tree items ---
+
+namespace {
+
+using Place = TreeView::DropPlace;
+
+// Answers as a pinned-folders pane: before an item in the top quarter of its
+// row, after it in the bottom quarter, on it in between; with halves, only
+// before or after. An effect of none with refuse.
+struct Gaps {
+    bool halves = false;
+    bool refuse = false;
+};
+
+void answerGaps(Files& a, Gaps& gaps) {
+    a.tree.onDragOver = [&a, &gaps](const DragOver& drag) {
+        ++a.overs;
+        TreeView::DropFeedback feedback;
+        feedback.item = a.tree.itemAt(drag.at.x, drag.at.y);
+        if (!feedback.item) return feedback;
+        const SDL_Rect row = a.tree.rowRect(*feedback.item);
+        const int y = drag.at.y - row.y, cut = gaps.halves ? row.h / 2 : row.h / 4;
+        feedback.place  = y < cut ? Place::Before : y >= row.h - cut ? Place::After : Place::On;
+        if (gaps.halves && feedback.place == Place::On) feedback.place = y < row.h / 2 ? Place::Before : Place::After;
+        feedback.effect = gaps.refuse ? DropEffect::None : DropEffect::Move;
+        return feedback;
+    };
+}
+
+// A point of an item's row, a fraction of the way down it
+SDL_Point at(const Files& a, const char* id, float down) {
+    const SDL_Rect r = a.tree.rowRect(*a.window.getById<TreeViewItem>(id));
+    return {r.x + r.w - 20, r.y + static_cast<int>(static_cast<float>(r.h) * down)};
+}
+
+int lineMiddle(const TreeView& tree) {
+    const SDL_Rect line = tree.dropLineRect();
+    return line.y + line.h / 2;
+}
+
+} // namespace
+
+TEST_CASE(tree_answer_before_or_after_an_item_shows_a_line_instead_of_the_highlight) {
+    Fixture t;
+    Gaps gaps;
+    answerGaps(t.a, gaps);
+    auto* docs  = t.a.window.getById<TreeViewItem>("docs");
+    auto* music = t.a.window.getById<TreeViewItem>("music");
+    auto* lazy  = t.a.window.getById<TreeViewItem>("lazy");
+    const SDL_Rect musicRow = t.a.tree.rowRect(*music);
+
+    // On: the highlight, as before
+    CHECK(t.f.app.simulateDragEnter(t.a.window, someFiles(), at(t.a, "music", 0.5f)) == DropEffect::Move);
+    CHECK(t.a.tree.dropItem() == music);
+    CHECK(t.a.tree.dropPlace() == Place::On);
+    CHECK_EQ(t.a.tree.dropLineRect().w, 0);
+
+    // Before and after: the line, centred on the gap, from the item's icon to the row's shading's end
+    const TreeView::Sizes& size = t.a.tree.sizes();
+    t.f.app.simulateDragOver(t.a.window, at(t.a, "music", 0.1f));
+    CHECK(t.a.tree.dropItem() == music);
+    CHECK(t.a.tree.dropPlace() == Place::Before);
+    const SDL_Rect before = t.a.tree.dropLineRect();
+    CHECK_EQ(lineMiddle(t.a.tree), musicRow.y);
+    CHECK_EQ(before.x, musicRow.x + size.paddingX + size.chevronWidth);
+    CHECK_EQ(before.x + before.w, musicRow.x + musicRow.w - size.shadeInsetX);
+    CHECK_EQ(before.h, TreeView::kDropLineThickness);
+    t.f.app.simulateDragOver(t.a.window, at(t.a, "music", 0.9f));
+    CHECK(t.a.tree.dropPlace() == Place::After);
+    CHECK_EQ(lineMiddle(t.a.tree), musicRow.y + musicRow.h);
+
+    // After the item above is the same gap, the same line
+    t.f.app.simulateDragOver(t.a.window, at(t.a, "docs", 0.9f));
+    CHECK(t.a.tree.dropItem() == docs);
+    CHECK(t.a.tree.dropPlace() == Place::After);
+    const SDL_Rect afterDocs = t.a.tree.dropLineRect();
+    CHECK_EQ(afterDocs.x, before.x);
+    CHECK_EQ(afterDocs.y, before.y);
+    CHECK_EQ(afterDocs.w, before.w);
+    CHECK_EQ(afterDocs.h, before.h);
+
+    // Before the first row and after the last: inside the tree, with the ring at its start
+    constexpr int mark = TreeView::kDropMarkSize;
+    t.f.app.simulateDragOver(t.a.window, at(t.a, "docs", 0.05f));
+    CHECK(t.a.tree.dropPlace() == Place::Before);
+    CHECK_EQ(lineMiddle(t.a.tree), t.a.tree.bounds.y + mark / 2);
+    t.f.app.simulateDragOver(t.a.window, at(t.a, "lazy", 0.95f));
+    CHECK(t.a.tree.dropItem() == lazy);
+    CHECK(t.a.tree.dropPlace() == Place::After);
+    const SDL_Rect lazyRow = t.a.tree.rowRect(*lazy);
+    const int treeBottom   = t.a.tree.bounds.y + t.a.tree.bounds.h;
+    const int lastGap      = std::min(lazyRow.y + lazyRow.h, treeBottom - mark / 2); // Not a reference to temporaries in CHECK_EQ
+    CHECK_EQ(lineMiddle(t.a.tree), lastGap);
+    // A tree view just as tall as its rows
+    t.a.tree.layout({t.a.tree.bounds.x, t.a.tree.bounds.y, t.a.tree.bounds.w, lazyRow.y + lazyRow.h - t.a.tree.bounds.y});
+    CHECK_EQ(lineMiddle(t.a.tree), lazyRow.y + lazyRow.h - mark / 2);
+    t.a.window.markDirty();
+    t.run(); // Laid out again
+
+    // At an item's level
+    docs->setExpanded(true);
+    t.run();
+    t.f.app.simulateDragOver(t.a.window, at(t.a, "letters", 0.1f));
+    CHECK(t.a.tree.dropItem() == t.a.window.getById<TreeViewItem>("letters"));
+    CHECK_EQ(t.a.tree.dropLineRect().x, before.x + size.indent);
+
+    // An effect of none shows neither line nor highlight
+    gaps.refuse = true;
+    CHECK(t.f.app.simulateDragOver(t.a.window, at(t.a, "music", 0.1f)) == DropEffect::None);
+    CHECK(t.a.tree.dropItem() == nullptr);
+    CHECK(t.a.tree.dropPlace() == Place::On);
+    CHECK_EQ(t.a.tree.dropLineRect().w, 0);
+    t.f.app.simulateDragOver(t.a.window, at(t.a, "music", 0.5f));
+    CHECK(t.a.tree.dropItem() == nullptr);
+    gaps.refuse = false;
+
+    // Back on an item: the highlight again
+    t.f.app.simulateDragOver(t.a.window, at(t.a, "music", 0.5f));
+    CHECK(t.a.tree.dropItem() == music);
+    CHECK(t.a.tree.dropPlace() == Place::On);
+    t.f.app.simulateDragLeave();
+}
+
+TEST_CASE(tree_line_goes_with_leave_drop_and_esc) {
+    Fixture t;
+    Gaps gaps;
+    gaps.halves = true;
+    answerGaps(t.a, gaps);
+
+    // Leave
+    t.f.app.simulateDragEnter(t.a.window, someFiles(), at(t.a, "music", 0.25f));
+    CHECK(t.a.tree.dropPlace() == Place::Before);
+    CHECK(t.a.tree.dropLineRect().w > 0);
+    t.f.app.simulateDragLeave();
+    CHECK(t.a.tree.dropItem() == nullptr);
+    CHECK(t.a.tree.dropPlace() == Place::On);
+    CHECK_EQ(t.a.tree.dropLineRect().w, 0);
+
+    // Drop: still there during onDrop, for the app to see where it goes
+    TreeViewItem* droppedOn = nullptr;
+    Place droppedAt         = Place::On;
+    t.a.tree.onDrop = [&](const DragOver&, DropEffect effect) {
+        droppedOn = t.a.tree.dropItem();
+        droppedAt = t.a.tree.dropPlace();
+        return DropResult{effect, false};
+    };
+    t.f.app.simulateDragEnter(t.a.window, someFiles(), at(t.a, "music", 0.75f));
+    CHECK(t.a.tree.dropPlace() == Place::After);
+    CHECK(t.f.app.simulateDrop().effect == DropEffect::Move);
+    CHECK(droppedOn == t.a.window.getById<TreeViewItem>("music"));
+    CHECK(droppedAt == Place::After);
+    CHECK(t.a.tree.dropItem() == nullptr);
+    CHECK_EQ(t.a.tree.dropLineRect().w, 0);
+
+    // Esc, during the app's own drag
+    t.dragFrom(t.a.item("lazy"));
+    t.move(t.a.window, at(t.a, "music", 0.25f));
+    CHECK(t.a.tree.dropPlace() == Place::Before);
+    tap(t.a.window, SDLK_ESCAPE);
+    t.run();
+    CHECK(!t.f.app.isDragging());
+    CHECK(t.a.tree.dropItem() == nullptr);
+    CHECK_EQ(t.a.tree.dropLineRect().w, 0);
+
+    // A refused drop
+    t.dragFrom(t.a.item("lazy"));
+    t.move(t.a.window, at(t.a, "music", 0.25f));
+    CHECK(t.a.tree.dropLineRect().w > 0);
+    gaps.refuse = true;
+    t.move(t.a.window, at(t.a, "music", 0.2f));
+    t.release(t.a.window, at(t.a, "music", 0.2f));
+    CHECK_EQ(t.a.log.back(), std::string("finished none"));
+    CHECK(t.a.tree.dropItem() == nullptr);
+    CHECK_EQ(t.a.tree.dropLineRect().w, 0);
+}
+
+TEST_CASE(tree_drag_held_before_or_after_a_collapsed_item_does_not_expand_it) {
+    Fixture t;
+    t.f.app.setDragTimes({0, 60});
+    Gaps gaps;
+    answerGaps(t.a, gaps);
+    auto* docs = t.a.window.getById<TreeViewItem>("docs");
+    auto* lazy = t.a.window.getById<TreeViewItem>("lazy");
+    lazy->setHasUnrealizedChildren(true);
+    t.a.tree.onExpanding = [&](TreeViewItem& item) {
+        if (&item == lazy) item.addItem("Loaded");
+    };
+
+    t.dragFrom(t.a.row(3));
+    for (const float down : {0.1f, 0.9f}) {
+        t.move(t.a.window, at(t.a, "docs", down));
+        CHECK(t.a.tree.dropPlace() != Place::On);
+        SDL_Delay(80);
+        t.run();
+        CHECK(!docs->isExpanded());
+        t.move(t.a.window, at(t.a, "lazy", down));
+        SDL_Delay(80);
+        t.run();
+        CHECK(!lazy->isExpanded());
+    }
+
+    // Held on it, it does
+    t.move(t.a.window, at(t.a, "lazy", 0.5f));
+    CHECK(t.a.tree.dropPlace() == Place::On);
+    SDL_Delay(80);
+    t.run();
+    CHECK(lazy->isExpanded());
+    t.move(t.a.window, at(t.a, "docs", 0.5f));
+    SDL_Delay(80);
+    t.run();
+    CHECK(docs->isExpanded());
+    t.release(t.a.window, at(t.a, "music", 0.5f));
+}
+
+TEST_CASE(tree_line_follows_the_tree_scrolling_under_the_drag) {
+    Fixture t;
+    for (int i = 0; i < 40; ++i) t.a.tree.addItem("Folder " + std::to_string(i));
+    t.run();
+    Gaps gaps;
+    gaps.halves = true;
+    answerGaps(t.a, gaps);
+    auto& scroll        = *t.a.window.getById<velo::ScrollViewer>("scroll");
+    const SDL_Rect view = scroll.viewport();
+    const SDL_Point near = {view.x + 60, view.y + view.h - 4};
+    const int rowHeight  = t.a.tree.sizes().rowHeight;
+
+    t.dragFrom(t.a.row(3));
+    t.move(t.a.window, near);
+    TreeViewItem* first = t.a.tree.dropItem();
+    CHECK(first != nullptr);
+    const Uint64 until = SDL_GetTicks() + 2000;
+    while (scroll.offset().y < 60 && SDL_GetTicks() < until) {
+        SDL_Delay(5);
+        t.run();
+    }
+    CHECK(scroll.offset().y >= 60);
+
+    // Another item under the pointer, and the line still at the pointer, at that item's gap
+    TreeViewItem* item = t.a.tree.dropItem();
+    CHECK(item != nullptr);
+    CHECK(item != first);
+    CHECK(item == t.a.tree.itemAt(near.x, near.y));
+    const SDL_Rect row = t.a.tree.rowRect(*item);
+    CHECK_EQ(lineMiddle(t.a.tree), t.a.tree.dropPlace() == Place::Before ? row.y : row.y + row.h);
+    CHECK(std::abs(lineMiddle(t.a.tree) - near.y) <= rowHeight / 2);
+    t.release(t.a.window, near);
+    CHECK_EQ(t.a.tree.dropLineRect().w, 0);
 }
 
 // --- Drags from other programs ---

@@ -2081,7 +2081,8 @@ void ListView::setDropRow(size_t row) {
 velo::DropFeedback ListView::dragOver(const DragOver& drag) {
     DropFeedback feedback;
     if (onDragOver) feedback = onDragOver(drag);
-    setDropRow(feedback.row && *feedback.row < count_ ? *feedback.row : kNone);
+    const bool refused = detail::single(feedback.effect, drag.allowed) == DropEffect::None; // Shows no target
+    setDropRow(!refused && feedback.row && *feedback.row < count_ ? *feedback.row : kNone);
     return feedback; // Without the row
 }
 

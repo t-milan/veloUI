@@ -344,7 +344,8 @@ public:
     // What a drop target answers: the effect and the drag image's label, and
     // the row that shows as the target, with the drop highlight (an accent
     // outline, apart from the selection); nullopt for none, as when the drop
-    // goes to the folder being shown rather than to a row
+    // goes to the folder being shown rather than to a row. An effect of none
+    // shows no highlight.
     struct DropFeedback : velo::DropFeedback {
         std::optional<size_t> row;
     };

@@ -309,7 +309,10 @@ void TreeView::removing(TreeViewItem& item) {
     }
     if (isInside(hot_, item)) hot_ = nullptr;
     if (isInside(reveal_, item)) reveal_ = nullptr;
-    if (isInside(dropItem_, item)) dropItem_ = nullptr;
+    if (isInside(dropItem_, item)) {
+        dropItem_  = nullptr;
+        dropPlace_ = DropPlace::On;
+    }
     if (isInside(pressed_, item)) {
         pressed_   = nullptr;
         dragArmed_ = false;
@@ -572,22 +575,28 @@ VELO_NOINLINE bool TreeView::startDrag() {
 
 // --- The drop target ---
 
-void TreeView::setDropItem(TreeViewItem* item) {
+void TreeView::setDropItem(TreeViewItem* item, DropPlace place) {
     if (item && item->tree_ != this) item = nullptr;
-    if (item == dropItem_) return;
-    dropItem_ = item;
+    if (!item) place = DropPlace::On;
+    if (item == dropItem_ && place == dropPlace_) return;
+    dropItem_  = item;
+    dropPlace_ = place;
     invalidate(false);
 }
 
 velo::DropFeedback TreeView::dragOver(const DragOver& drag) {
     DropFeedback feedback;
     if (onDragOver) feedback = onDragOver(drag);
-    setDropItem(feedback.item);
+    // Between items, nothing expands, whatever the effect; a refused drop shows no target
+    dropBetween_ = feedback.item && feedback.place != DropPlace::On;
+    const bool refused = detail::single(feedback.effect, drag.allowed) == DropEffect::None;
+    setDropItem(refused ? nullptr : feedback.item, feedback.place);
     return feedback; // Without the item
 }
 
 void TreeView::dragLeave() {
     setDropItem(nullptr);
+    dropBetween_ = false;
     if (onDragLeave) onDragLeave();
 }
 
@@ -595,10 +604,31 @@ DropResult TreeView::drop(const DragOver& drag, DropEffect effect) {
     DropResult result;
     if (onDrop) result = onDrop(drag, effect);
     setDropItem(nullptr);
+    dropBetween_ = false;
     return result;
 }
 
+SDL_Rect TreeView::dropLineRect() const {
+    if (!dropItem_ || dropPlace_ == DropPlace::On) return {0, 0, 0, 0};
+    const int row = rowOf(*dropItem_);
+    if (row < 0) return {0, 0, 0, 0};
+    const Sizes& size   = sizes();
+    const int rowHeight = px(size.rowHeight);
+    // Centred on the gap between the two rows, so that it belongs to neither;
+    // a gap at an edge of the tree view is pushed in, so that its clip leaves
+    // the line whole, with its mark
+    const int thickness = px(kDropLineThickness);
+    const int mark      = std::max(px(kDropMarkSize), thickness);
+    const int gap       = bounds.y + (row + (dropPlace_ == DropPlace::After ? 1 : 0)) * rowHeight;
+    const int middle    = std::max(std::min(gap, bounds.y + bounds.h - (mark - mark / 2)), bounds.y + mark / 2);
+    // From the start of its icon to the row's right edge, where its shading ends
+    const int left  = bounds.x + indentOf(*dropItem_) + px(size.chevronWidth);
+    const int right = bounds.x + bounds.w - px(size.shadeInsetX);
+    return {left, middle - thickness / 2, std::max(right - left, 0), thickness};
+}
+
 Uint64 TreeView::dragHoldPart(int x, int y) {
+    if (dropBetween_) return 0; // Over a gap, to reorder: no folder opens
     const TreeViewItem* item = itemAt(x, y);
     if (!item || !item->isEnabled() || !item->isExpandable() || item->expanded_) return 0;
     return static_cast<Uint64>(reinterpret_cast<uintptr_t>(item));
@@ -717,7 +747,7 @@ void TreeView::render(RenderContext& ctx) {
                             treeEnabled ? theme.accentNormal : theme.accentDisabled);
         }
         if (row == caret) strokeRoundedRect(renderer, face, radius, theme.focusRing, px(1));
-        if (&item == dropItem_) {
+        if (&item == dropItem_ && dropPlace_ == DropPlace::On) {
             // Where a drag would drop: shaded and outlined in the accent color, selected or not
             fillRoundedRect(renderer, face, radius, theme.toolChecked);
             strokeRoundedRect(renderer, face, radius, theme.accentNormal, px(1));
@@ -749,6 +779,16 @@ void TreeView::render(RenderContext& ctx) {
             drawTexture(renderer, item.cache_.texture,
                         {x, cy - item.cache_.height / 2, item.cache_.width, item.cache_.height});
         }
+    }
+
+    // Where a drag would drop between two rows: the line, over both rows as
+    // the gap is half in each, and a ring just before it that marks its start
+    // as Windows does, clear of the item's icon
+    if (const SDL_Rect line = dropLineRect(); line.h > 0) {
+        const int mark   = std::max(px(kDropMarkSize), line.h);
+        const int middle = line.y + line.h / 2;
+        fillRoundedRect(renderer, line, 0, theme.accentNormal);
+        strokeRoundedRect(renderer, {line.x - mark, middle - mark / 2, mark, mark}, mark / 2, theme.accentNormal, line.h);
     }
 }
 

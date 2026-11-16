@@ -133,10 +133,42 @@ tree->onDrop         = [&](const velo::DragOver& drag, velo::DropEffect effect) 
   the second press of a double-click act on the press, as ever.
 - `onDragOver` finds the item with `itemAt(drag.at.x, drag.at.y)` and
   answers with the effect and, in `item`, the item that shows the drop
-  highlight (an accent outline); `dropItem()` tells which has it.
+  highlight (an accent outline); `dropItem()` tells which has it. An effect
+  of none shows no highlight.
+- To drop between items, as when the user reorders them, it answers
+  `place = Before` or `After` the item: an insertion line in the accent color
+  then shows in the gap above or below its row instead of the highlight,
+  from the start of the item's icon (its level's indent) to the row's right
+  edge. `dropPlace()` tells which it is, and `dropLineRect()` where the line
+  is. Before an item and after the one above it are the same gap.
 - A drag held over a collapsed item with a chevron for about a second
-  expands it, with `onExpanding` and `onExpandedChanged`; held near the top
-  or bottom of the scroll viewer around the tree, it scrolls.
+  expands it, with `onExpanding` and `onExpandedChanged`, but not while the
+  answer is `Before` or `After` it; held near the top or bottom of the
+  scroll viewer around the tree, it scrolls.
+
+A pane of pinned folders the user reorders answers by the half of the row
+the pointer is in:
+
+```cpp
+using Place = velo::TreeView::DropPlace;
+
+pins->onDragOver = [&](const velo::DragOver& drag) {
+    velo::TreeView::DropFeedback feedback;
+    feedback.item = pins->itemAt(drag.at.x, drag.at.y);
+    if (!feedback.item || drag.source != pins) return feedback;
+    const SDL_Rect row = pins->rowRect(*feedback.item);
+    feedback.place     = drag.at.y < row.y + row.h / 2 ? Place::Before : Place::After;
+    feedback.effect    = velo::DropEffect::Move;
+    return feedback;
+};
+pins->onDrop = [&](const velo::DragOver&, velo::DropEffect) {
+    movePin(draggedPin, *pins->dropItem(), pins->dropPlace()); // Still set during onDrop
+    return velo::DropResult{velo::DropEffect::Move, true};
+};
+```
+
+[Drag and drop](drag-and-drop.md#between-tree-items) has more, with files
+dragged in from elsewhere dropped either between the pins or into one.
 
 ## Callbacks
 
@@ -223,7 +255,9 @@ alignment are the tree view's. At most one item of a tree view can be
 ## Limitations
 
 - One selected item at a time; no multiple selection or check boxes.
-- Items can't be renamed in place, or dragged to reorder them.
+- Items can't be renamed in place. Reordering them by dragging is the app's:
+  the tree view shows where the drop goes (above), and the app moves the
+  item in `onDrop`.
 - No lines connecting the items, and no row heights but the regular and
   compact ones.
 - Items can't be hidden (`setVisible()`); remove them instead.

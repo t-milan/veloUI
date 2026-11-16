@@ -57,12 +57,6 @@ private:
     const DragData& data_;
 };
 
-// One of copy, move and link if effect is just that and allowed; none otherwise
-DropEffect single(DropEffect effect, DropEffect allowed) {
-    const bool one = effect == DropEffect::Copy || effect == DropEffect::Move || effect == DropEffect::Link;
-    return one && allows(allowed, effect) ? effect : DropEffect::None;
-}
-
 SDL_Point positionOf(const Window& window) {
     SDL_Point at = {0, 0};
     SDL_GetWindowPosition(window.sdlWindow(), &at.x, &at.y);

@@ -186,12 +186,24 @@ public:
 
     // --- Dragging items out, and dropping on items (see docs/drag-and-drop.md) ---
 
-    // What a drop target answers: the effect and the drag image's label, and
-    // the item that shows as the target, with the drop highlight (an accent
-    // outline, apart from the selection); null for none
+    // What a drop target answers: the effect and the drag image's label, the
+    // item that shows as the target (null for none), and how:
+    //  - On: the drop highlight on item (an accent outline, apart from the
+    //    selection), for a drop into it
+    //  - Before, After: an insertion line in the gap above or below item's
+    //    row instead, for a drop between two items, as when the user reorders
+    //    them. In the accent color, from the start of item's icon (its
+    //    level's indent) to the row's right edge; before the first row and
+    //    after the last it stays inside the tree view. Before an item and
+    //    after the one above it are the same gap: the line is in the same
+    //    place, starting at the level of the item answered.
+    // An effect of none shows neither.
     struct DropFeedback : velo::DropFeedback {
+        enum class Place { On, Before, After };
         TreeViewItem* item = nullptr;
+        Place place        = Place::On;
     };
+    using DropPlace = DropFeedback::Place;
 
     // A press on item's row (not on its chevron), with the left or the right
     // button, moved further than the system's drag distance: asks for what
@@ -209,14 +221,16 @@ public:
     // Makes the tree view a drop target. A drag, of this application or
     // another program, is over it: asked on each move and each change of the
     // modifier keys, and after the tree scrolled or an item expanded under
-    // the drag. Find the item with itemAt(drag.at.x, drag.at.y). A drag held
-    // over a collapsed item with a chevron for
-    // Application::DragTimes::expandDelay expands it, as the user would
-    // (onExpanding, onExpandedChanged).
+    // the drag. Find the item with itemAt(drag.at.x, drag.at.y), and which
+    // part of its row the pointer is in with rowRect(). A drag held over a
+    // collapsed item with a chevron for Application::DragTimes::expandDelay
+    // expands it, as the user would (onExpanding, onExpandedChanged), unless
+    // the last answer was Before or After an item: hovering over a gap to
+    // reorder never opens a folder.
     std::function<DropFeedback(const DragOver& drag)> onDragOver;
 
     // The drag left the tree view or was cancelled, or was dropped where the
-    // last answer was none; the highlight is gone
+    // last answer was none; the highlight or line is gone
     std::function<void()> onDragLeave;
 
     // Dropped, with the effect last answered (copy, move or link). Copy what
@@ -224,8 +238,20 @@ public:
     // source.
     std::function<DropResult(const DragOver& drag, DropEffect effect)> onDrop;
 
-    // The item that has the drop highlight; null for none
+    // The item that shows as the drop target, as last answered (null for
+    // none, also after an effect of none), and how: with the highlight (On)
+    // or with the insertion line before or after it
     TreeViewItem* dropItem() const { return dropItem_; }
+    DropPlace dropPlace() const { return dropPlace_; }
+
+    // In window coordinates, from the last layout: the insertion line, from
+    // the start of the item's icon (a ring just before it marks its start);
+    // empty while there is none
+    SDL_Rect dropLineRect() const;
+
+    // In logical pixels: the line's thickness, and the ring before it
+    static constexpr int kDropLineThickness = 2;
+    static constexpr int kDropMarkSize      = 6;
 
     TreeView() = default;
 
@@ -338,7 +364,7 @@ private:
     bool updateHot();                             // From pointer_; true if that changed it
     bool pressed(const SDL_MouseButtonEvent& button);
     bool startDrag();                             // The armed press moved far enough; true if a drag began
-    void setDropItem(TreeViewItem* item);
+    void setDropItem(TreeViewItem* item, DropPlace place = DropPlace::On);
     TextStyle textStyle(const TreeViewItem& item) const; // Its font's style
 
     mutable std::vector<TreeViewItem*> rows_;
@@ -348,7 +374,9 @@ private:
     TreeViewItem* hot_      = nullptr; // Under the pointer
     TreeViewItem* reveal_   = nullptr; // To scroll into view after the next layout
     TreeViewItem* pressed_  = nullptr; // The item a press is held on, which the release selects (with onDragStarting)
-    TreeViewItem* dropItem_ = nullptr; // The item with the drop highlight
+    TreeViewItem* dropItem_ = nullptr; // The item with the drop highlight or line
+    DropPlace dropPlace_    = DropPlace::On;
+    bool dropBetween_       = false;   // The last answer was before or after an item, of any effect: no expanding
     bool dragArmed_         = false;   // That press may become a drag
     bool dragRight_         = false;   // It is with the right button
     SDL_Point dragFrom_     = {0, 0};  // Where it went down

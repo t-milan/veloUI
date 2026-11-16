@@ -62,7 +62,11 @@ list->onDrop = [&](const velo::DragOver& drag, DropEffect effect) {
   `message` and `insert` are the drag image's label, as Explorer's: `"%1"`
   in the message stands for the insert (`"Move to %1"`, `"Documents"`).
   `ListView::DropFeedback` adds `row` and `TreeView::DropFeedback` `item`:
-  which one shows the drop highlight.
+  which one shows the drop highlight. `TreeView::DropFeedback` also has
+  `place`: `On` the item (the highlight), or `Before` or `After` it, which
+  shows an insertion line in the gap instead (see
+  [Between tree items](#between-tree-items)). An effect of none shows no
+  highlight and no line.
 - `DropResult`: what a target did, for the source. `movedByTarget` says the
   target moved the files itself (an "optimized move"), so the source has
   nothing to delete.
@@ -144,12 +148,12 @@ drags and other programs' alike.
 - `onDragOver(drag)` runs on each move and each change of the modifier keys,
   and again after the view scrolled or a tree item expanded under the drag.
   Its answer sets the cursor, the highlight (`ListView::dropRow()`,
-  `TreeView::dropItem()`: an accent outline, apart from the selection) and
-  the label. The label reaches the shell's drag image (`DROPDESCRIPTION`),
+  `TreeView::dropItem()`: an accent outline, apart from the selection) or a
+  tree view's insertion line (`TreeView::dropPlace()`), and the label. The label reaches the shell's drag image (`DROPDESCRIPTION`),
   also for drags from other programs (`IDropTargetHelper`).
 - `onDragLeave()` runs when the drag moves off the view or is cancelled, and
-  when it is dropped where the last answer was none. The highlight is gone
-  by then.
+  when it is dropped where the last answer was none. The highlight or line
+  is gone by then.
 - `onDrop(drag, effect)` runs once, with the effect last answered (never
   none) and where it was dropped. Copy what the drag holds and start the
   work; return what was done. For a move the app makes itself, return
@@ -179,8 +183,56 @@ sideways. A list view's header counts as past the edge.
 
 **Expanding**: a drag held over a collapsed tree item that has a chevron for
 `DragTimes::expandDelay` (1 s) expands it, as the user would: `onExpanding`
-and `onExpandedChanged` run, so items loaded on demand work. Set the times
-with `Application::setDragTimes()`.
+and `onExpandedChanged` run, so items loaded on demand work. Not while the
+answer there is `Before` or `After` the item: hovering over a gap to reorder
+never opens a folder. Set the times with `Application::setDragTimes()`.
+
+### Between tree items
+
+For a tree whose order the user sets by dragging, such as a pane of pinned
+folders, `onDragOver` answers `Before` or `After` an item rather than `On`
+it. The item then gets no highlight: a thin line in the accent color (2 px
+at 100%, scaled with the window) shows the gap where the drop goes, from the
+start of the item's icon, so its indent shows the level the drop goes to, to
+the row's right edge, with a small ring marking its start. Before the first
+row and after the last it stays inside the tree view. Before an item and
+after the one above it are the same gap; the app may answer either. The
+line follows scrolling and items expanding under the drag, as the highlight
+does, and goes with `onDragLeave`, a drop, Esc and a refused drop.
+
+What counts as before, after and on is the app's. A reorder within the tree
+answers by the half of the row the pointer is in; files dragged in from
+elsewhere can keep the middle of a row for a drop into that folder:
+
+```cpp
+using Place = velo::TreeView::DropPlace;
+
+pins->onDragOver = [&](const velo::DragOver& drag) {
+    velo::TreeView::DropFeedback feedback;
+    feedback.item = pins->itemAt(drag.at.x, drag.at.y);
+    if (!feedback.item || !isPin(*feedback.item)) return feedback; // None: no line, no highlight
+    const SDL_Rect row = pins->rowRect(*feedback.item);
+    const int y        = drag.at.y - row.y;
+    if (drag.source == pins) {                                       // Reordering the pins
+        feedback.place  = y < row.h / 2 ? Place::Before : Place::After;
+        feedback.effect = DropEffect::Move;
+    } else if (y < row.h / 4 || y >= row.h - row.h / 4) {            // Pinning the folders there
+        feedback.place  = y < row.h / 2 ? Place::Before : Place::After;
+        feedback.effect = DropEffect::Link;
+    } else {                                                         // Into that pinned folder
+        feedback.effect = (drag.mods & SDL_KMOD_CTRL) ? DropEffect::Copy : DropEffect::Move;
+    }
+    return feedback;
+};
+pins->onDrop = [&](const velo::DragOver& drag, DropEffect effect) {
+    // dropItem() and dropPlace() still tell where: they clear after onDrop
+    ...
+};
+```
+
+`dropItem()` and `dropPlace()` tell which item and gap show now, and
+`dropLineRect()` where the line is, for tests with
+`Application::simulateDragOver()`.
 
 **Dialogs**: a window with a dialog open takes no drops, and neither does
 anything under an open menu.
