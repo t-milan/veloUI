@@ -31,11 +31,53 @@ bool isContinuationByte(char c) { return (static_cast<unsigned char>(c) & 0xC0) 
 
 char lowerAscii(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; }
 
-// The character a key types into type-ahead, lowercase; 0 for other keys.
-// Space is the caller's: it also selects.
-char typedChar(SDL_Keycode key) {
-    if (key <= 32 || key >= 127) return 0;
-    return lowerAscii(static_cast<char>(key));
+// The length in bytes of the UTF-8 character text starts with
+size_t charLength(std::string_view text) {
+    size_t n = 1;
+    while (n < text.size() && isContinuationByte(text[n])) ++n;
+    return n;
+}
+
+// Whether text is one character over and over, twice or more
+bool oneCharOver(std::string_view text) {
+    const size_t n = charLength(text);
+    if (text.size() <= n || text.size() % n != 0) return false;
+    for (size_t at = n; at < text.size(); at += n) {
+        if (text.compare(at, n, text, 0, n) != 0) return false;
+    }
+    return true;
+}
+
+bool isKeypadDigit(SDL_Keycode key) { return (key >= SDLK_KP_1 && key <= SDLK_KP_0) || key == SDLK_KP_PERIOD; }
+
+// Keys whose text type-ahead takes, when it comes as text input: the list
+// view takes the key, so that menu shortcuts and onKeyDown don't see it, as
+// a text box does. Space is the caller's: it also selects.
+bool typesText(const SDL_KeyboardEvent& key) {
+    switch (key.key) {
+    case SDLK_KP_DIVIDE:
+    case SDLK_KP_MULTIPLY:
+    case SDLK_KP_MINUS:
+    case SDLK_KP_PLUS:
+        return true;
+    default:
+        break;
+    }
+    if (isKeypadDigit(key.key)) return (key.mod & SDL_KMOD_NUM) != 0;
+    if (key.key & (SDLK_SCANCODE_MASK | SDLK_EXTENDED_MASK)) return false;
+    return key.key > SDLK_SPACE && key.key != SDLK_DELETE;
+}
+
+// Whether the text a key press brings is typed: not with Ctrl (shortcuts),
+// Alt alone (menu access keys) or the Windows key, nor from the keypad's
+// digits with Num Lock off. AltGr, which Windows reports as Ctrl+Alt, types,
+// and so do Alt and the keypad's digits (an Alt code).
+bool keyTypes(const SDL_KeyboardEvent& key) {
+    if (key.mod & SDL_KMOD_GUI) return false;
+    const bool digit = isKeypadDigit(key.key);
+    if (digit && !(key.mod & SDL_KMOD_NUM)) return false;
+    const bool ctrl = (key.mod & SDL_KMOD_CTRL) != 0, alt = (key.mod & SDL_KMOD_ALT) != 0;
+    return ctrl == alt || (alt && digit);
 }
 
 // Whether text starts with prefix, which is lowercase, whatever text's ASCII case
@@ -1488,14 +1530,27 @@ VELO_NOINLINE bool ListView::editKey(const SDL_KeyboardEvent& key) {
 }
 
 bool ListView::handleTextInput(std::string_view input) {
-    if (!isEditing() || !editor_.handleTextInput(input)) return false;
-    revealEditor();
-    return true;
+    if (isEditing()) {
+        if (!editor_.handleTextInput(input)) return false;
+        revealEditor();
+        return true;
+    }
+    // Type-ahead, unless its key types nothing or a rectangle is drawn. It
+    // goes by the time of the key press the text follows; text with none,
+    // as more from an input method, by the time it comes.
+    if (rectActive_ || !keyTypes_) return false;
+    const Uint64 now = keyAt_ ? std::exchange(keyAt_, 0) : SDL_GetTicksNS();
+    return typeAhead(input, now);
 }
 
 SDL_Rect ListView::textInputArea() const {
-    const SDL_Rect box = editorRect();
-    return box.w > 0 ? box : bounds;
+    if (const SDL_Rect box = editorRect(); box.w > 0) return box;
+    // Where an input method shows what is being typed: the focused row, or
+    // the top left
+    SDL_Rect row = focused_ != kNone ? rowRect(focused_) : SDL_Rect{0, 0, 0, 0}, shown;
+    if (row.h > 0 && SDL_GetRectIntersection(&row, &viewport(), &shown)) return shown;
+    const SDL_Rect view = viewport().h > 0 ? viewport() : bounds;
+    return {view.x, view.y, 0, 0};
 }
 
 Uint64 ListView::nextTick() const {
@@ -1592,23 +1647,33 @@ std::optional<size_t> ListView::findPrefix(std::string_view text, size_t startRo
     return std::nullopt;
 }
 
-VELO_NOINLINE bool ListView::typeAhead(char c, Uint64 now) {
-    const bool fresh = typed_.empty() || now - typedAt_ > static_cast<Uint64>(kTypeAheadTime) * 1000000;
+bool ListView::typing(Uint64 now) const {
+    return !typed_.empty() && now - typedAt_ <= static_cast<Uint64>(kTypeAheadTime) * 1000000;
+}
+
+VELO_NOINLINE bool ListView::typeAhead(std::string_view input, Uint64 now) {
+    // ASCII letters in lowercase, the rest as typed; no control characters
+    std::string text;
+    for (const char c : input) {
+        if (static_cast<unsigned char>(c) >= 0x20 && c != 0x7F) text += lowerAscii(c);
+    }
+    if (text.empty()) return false;
+    const bool fresh = !typing(now);
     typedAt_         = now;
-    std::optional<size_t> found;
     if (fresh) {
-        // A new search goes on from the row after the focused one
-        typed_.assign(1, c);
-        found = findPrefix(typed_, focused_ == kNone ? 0 : focused_ + 1);
+        typed_ = std::move(text);
     } else {
-        // More of the same search: the focused row may still be the one;
-        // failing that, a letter typed again goes on to the next row that
-        // starts with it
-        typed_ += c;
-        found = findPrefix(typed_, focused_ == kNone ? 0 : focused_);
-        if (!found && typed_.find_first_not_of(c) == std::string::npos) {
-            found = findPrefix(std::string_view(&c, 1), focused_ == kNone ? 0 : focused_ + 1);
-        }
+        typed_ += text;
+    }
+    // A new search goes on from the row after the focused one; more of the
+    // same search may still be the focused row
+    const size_t next           = focused_ == kNone ? 0 : focused_ + 1;
+    std::optional<size_t> found = findPrefix(typed_, fresh || focused_ == kNone ? next : focused_);
+    // Failing that, a character typed again goes on to the next row that
+    // starts with it
+    if (!found && oneCharOver(typed_)) {
+        const std::string once = typed_.substr(0, charLength(typed_));
+        found                  = findPrefix(once, next);
     }
     if (found) moveFocus(*found, Move::Select);
     return true;
@@ -1617,6 +1682,10 @@ VELO_NOINLINE bool ListView::typeAhead(char c, Uint64 now) {
 // --- Keys ---
 
 bool ListView::handleKey(const SDL_KeyboardEvent& key) {
+    if (key.down) { // For the text input that follows
+        keyAt_    = key.timestamp ? key.timestamp : SDL_GetTicksNS();
+        keyTypes_ = keyTypes(key);
+    }
     if (rectActive_) return rectKey(key); // Esc gives up the rectangle
     if (isEditing()) {
         if (key.down) contextRow_ = focusedRow();
@@ -1658,10 +1727,8 @@ bool ListView::handleKey(const SDL_KeyboardEvent& key) {
         if (focused_ != kNone) scrollToRow(focused_, Scroll::Smooth);
         return true;
     case SDLK_SPACE: {
-        const Uint64 now = key.timestamp ? key.timestamp : SDL_GetTicksNS();
-        if (!ctrl && !typed_.empty() && now - typedAt_ <= static_cast<Uint64>(kTypeAheadTime) * 1000000) {
-            return typeAhead(' ', now); // Part of a name being typed
-        }
+        if (!ctrl && typing(keyAt_)) return true; // Part of a name being typed: its text follows
+        keyTypes_      = false;                   // It selects instead: its text isn't typed
         focused_       = at;
         pendingSelect_ = kNone;
         bool changed   = false;
@@ -1686,9 +1753,7 @@ bool ListView::handleKey(const SDL_KeyboardEvent& key) {
     default:
         break;
     }
-    if (ctrl) return false;
-    if (const char c = typedChar(key.key)) return typeAhead(c, key.timestamp ? key.timestamp : SDL_GetTicksNS());
-    return false;
+    return !ctrl && typesText(key); // Its text follows, for type-ahead
 }
 
 // --- Mouse ---

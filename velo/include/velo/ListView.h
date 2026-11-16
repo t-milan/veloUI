@@ -263,8 +263,8 @@ public:
     std::function<std::string_view(size_t row)> rowToolTip;
 
     // Type-ahead: the first row at or after startRow, going on from row 0
-    // after the last, whose first column starts with text (UTF-8, lowercase
-    // where the keys typed letters), compared the way the app sorts and
+    // after the last, whose first column starts with text (UTF-8 as typed,
+    // with ASCII letters in lowercase), compared the way the app sorts and
     // searches; nullopt if there is none. Without it the list view asks
     // cellText for the first shown column of row after row, up to all of
     // them for a key, and compares without regard to ASCII case: fine for
@@ -675,9 +675,12 @@ public:
     Widget* contextTargetAt(int x, int y) override; // The edit box where it is: its menu is the text's
     const std::string& toolTipAt(int x, int y, Uint64& part) override;
 
-    // While editing, the edit box's
-    bool wantsTextInput() const override { return isEditing(); }
+    // Text input is on while it has the focus, for type-ahead: without an
+    // on-screen keyboard, and with input method windows at the focused row
+    // (or the top left). While editing, the edit box's.
+    bool wantsTextInput() const override { return true; }
     bool handleTextInput(std::string_view input) override;
+    bool textInputShowsKeyboard() const override { return isEditing(); }
     SDL_Rect textInputArea() const override;
 
     // The drop target and drag source, passed on to the callbacks above
@@ -893,7 +896,8 @@ private:
     bool released(int x, int y); // The left button
     bool startDrag();            // The armed press moved far enough; true if a drag began
     void setDropRow(size_t row);
-    bool typeAhead(char c, Uint64 now);
+    bool typeAhead(std::string_view input, Uint64 now); // Text input as it came
+    bool typing(Uint64 now) const; // Within kTypeAheadTime of the last typed text
     std::optional<size_t> findPrefix(std::string_view text, size_t startRow);
     size_t anchor() const; // The anchor row, or the focused row, or row 0
     size_t caret() const;  // The focused row, or row 0; kNone without rows
@@ -968,6 +972,10 @@ private:
 
     std::string typed_; // Type-ahead so far
     Uint64 typedAt_ = 0; // When its last character was typed, in nanoseconds
+
+    // Of the last key press, for the text input that follows it
+    Uint64 keyAt_  = 0;    // When; 0 once text took it
+    bool keyTypes_ = true; // Its text is typed: not with Ctrl, Alt alone or the Windows key, nor Space that selected
 
     size_t reveal_ = kNone; // To scroll to once laid out
     bool placed_   = false; // Laid out at least once

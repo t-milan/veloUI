@@ -439,6 +439,13 @@ public:
     virtual bool wantsTextInput() const { return false; }
     virtual bool handleTextInput(std::string_view) { return false; }
 
+    // Whether its text input may bring up an on-screen keyboard (on a touch
+    // screen without a keyboard), as a text box's does. A widget that takes
+    // text only to find things by it, as a list view's type-ahead, says
+    // false: then the window asks SDL not to show one, unless the app set
+    // SDL_HINT_ENABLE_SCREEN_KEYBOARD itself.
+    virtual bool textInputShowsKeyboard() const { return true; }
+
     // Drop target (see docs/drag-and-drop.md): while a drag is over a point
     // of the window, the innermost widget there that accepts drops is asked
     // dragOver() on each move and each change of the modifier keys, and

@@ -395,6 +395,7 @@ private:
     bool focusVisible_ = false;
     bool active_       = true;    // SDL activates windows when it shows them
     bool textInput_    = false;   // SDL text input is on for this window
+    bool textKeyboard_ = false;   // It was started letting SDL show an on-screen keyboard
     SDL_Rect textInputArea_ = {0, 0, 0, 0}; // Last given to SDL_SetTextInputArea
     bool dropText_     = false;   // The last key press went to the menu: its text must not be typed
     bool inLayout_     = false;   // In layoutTrees(): notify() waits until it is done

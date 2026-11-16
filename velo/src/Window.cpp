@@ -792,7 +792,8 @@ void Window::dispatchKey(const SDL_Event& event) {
         dirty_ = true;
         return;
     }
-    if (onKeyDown) onKeyDown(key);
+    // A key the app took types nothing, as one a menu took
+    if (onKeyDown && onKeyDown(key)) dropText_ = true;
 }
 
 bool Window::scrollByKey(const SDL_KeyboardEvent& key) {
@@ -1115,23 +1116,30 @@ void Window::bringToFront() {
 }
 
 void Window::updateTextInput() {
-    const bool wanted = open_ && active_ && focus_ && focus_->wantsTextInput();
-    if (wanted) {
-        // Where input method windows (e.g. for Chinese or Japanese) appear;
-        // also kept up to date when the box moves (paint())
-        const SDL_Rect area = focus_->textInputArea();
-        if (!textInput_ || !SDL_RectsEqual(&area, &textInputArea_)) {
-            textInputArea_ = area;
-            SDL_SetTextInputArea(window_, &textInputArea_, 0);
-        }
-    }
-    if (wanted == textInput_) return;
-    textInput_ = wanted;
-    if (wanted) {
-        SDL_StartTextInput(window_);
-    } else {
+    const bool wanted   = open_ && active_ && focus_ && focus_->wantsTextInput();
+    const bool keyboard = wanted && focus_->textInputShowsKeyboard();
+    // From a text box to a list view's type-ahead or back, it starts again:
+    // stopping hides an on-screen keyboard SDL showed
+    if (textInput_ && (!wanted || keyboard != textKeyboard_)) {
+        textInput_ = false;
         SDL_StopTextInput(window_);
     }
+    if (!wanted) return;
+    // Where input method windows (e.g. for Chinese or Japanese) appear;
+    // also kept up to date when the box moves (paint())
+    const SDL_Rect area = focus_->textInputArea();
+    if (!textInput_ || !SDL_RectsEqual(&area, &textInputArea_)) {
+        textInputArea_ = area;
+        SDL_SetTextInputArea(window_, &textInputArea_, 0);
+    }
+    if (textInput_) return;
+    textInput_    = true;
+    textKeyboard_ = keyboard;
+    // SDL reads the hint as text input starts. One the app set is its own.
+    const bool noKeyboard = !keyboard && !SDL_GetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD);
+    if (noKeyboard) SDL_SetHintWithPriority(SDL_HINT_ENABLE_SCREEN_KEYBOARD, "0", SDL_HINT_OVERRIDE);
+    SDL_StartTextInput(window_);
+    if (noKeyboard) SDL_ResetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD);
 }
 
 Uint64 Window::nextTick() const {

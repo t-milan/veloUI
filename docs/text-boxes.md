@@ -76,7 +76,7 @@ typing and pasting take no line breaks, and the box doesn't scroll sideways.
 While a text box is focused, its window turns on SDL text input, so typed
 characters (including those from input methods) arrive as text rather than
 key presses. Text from a key press that the menu bar used, such as an access
-key, is never typed into the box.
+key, or that `Window::onKeyDown` took, is never typed into the box.
 
 ## Suggestions
 

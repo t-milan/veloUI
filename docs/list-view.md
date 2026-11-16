@@ -665,10 +665,32 @@ tooltip and the selection are as without it.
 ### Type-ahead
 
 Typing selects the next row whose first shown column starts with what was
-typed, going on from the first row after the last. Characters typed within a
-second of each other add up ("re", "rep"...), spaces included; after a pause
-the next character starts again from the row after the focused one, so
-pressing a letter repeatedly steps through the rows that start with it.
+typed, going on from the first row after the last. The list view takes the
+text that was typed, as a text box does: the characters SDL's text input
+brings, with Shift, AltGr, Num Lock, dead keys, the keyboard layout and input
+methods applied, so `_`, `(`, `ö`, `é` and the keypad's digits find the rows
+that start with them.
+
+- Characters typed within a second (`kTypeAheadTime`) of each other add up
+  ("re", "rep"...); after a pause the next one starts again from the row
+  after the focused one.
+- The same character typed again steps on to the next row that starts with
+  it, whatever the character (`b`, `_`, `ö`).
+- **Space** within a second of a typed character is part of the name;
+  otherwise it selects the focused row (Ctrl+Space toggles it) and types
+  nothing.
+- Text of several characters at once, as an input method commits it, is
+  added whole and searched for once.
+- Keys with Ctrl, with Alt alone (menu access keys) or with the Windows key
+  type nothing. AltGr, which Windows reports as Ctrl+Alt, types, and so do
+  Alt codes (Alt held with the keypad's digits). The keypad's digits type
+  only with Num Lock on.
+- The keys that type are the list view's own: menu shortcuts and
+  `Window::onKeyDown` don't see them. AltGr's keys go on to the window, as
+  Ctrl+Alt may be a shortcut: if a menu or `onKeyDown` takes one (returns
+  true), its text isn't typed.
+- While a rectangle is drawn, typing waits; while a cell is
+  [being edited](#editing-a-cell-in-place), the text is the edit box's.
 
 The list view doesn't have the names, so for a long list give it
 `onFindPrefix`:
@@ -679,11 +701,30 @@ files->onFindPrefix = [&](std::string_view text, size_t startRow) -> std::option
 };
 ```
 
-The text is UTF-8, with the letters the keys typed in lowercase; compare the
-way the app sorts. Without `onFindPrefix` the list view asks `cellText` for
-row after row, up to all of them for one key, and compares without regard to
-ASCII case. That is fine for thousands of rows and slow for a million, and
-it is the one case where `cellText` is asked for rows out of view.
+The text is UTF-8 as typed, with ASCII letters in lowercase, so an app that
+compares in lowercase gets "readme" for "README"; other characters come as
+typed (`Ö` stays `Ö`): compare them the way the app sorts. Without
+`onFindPrefix` the list view asks `cellText` for row after row, up to all of
+them for one character, and compares without regard to ASCII case. That is
+fine for thousands of rows and slow for a million, and it is the one case
+where `cellText` is asked for rows out of view.
+
+#### Text input
+
+While the list view has the focus, its window turns SDL text input on, as
+for a text box, and off when the focus leaves it or the window is
+deactivated. It does so without an on-screen keyboard: on a touch screen
+with no keyboard attached SDL would otherwise show one, so VeloUI sets
+`SDL_HINT_ENABLE_SCREEN_KEYBOARD` to `"0"` while it starts text input for
+the list view, and resets it after. A hint the app set itself is left alone
+and decides. Moving the focus between a text box and a list view starts text
+input again, so a keyboard shown for the box goes away; while a cell is
+edited, the edit box is a text box like any other.
+
+The list view draws no input method composition: only the committed text is
+searched for. An input method that shows its own window puts it at the
+focused row, or at the top left of the rows while that row is out of view
+(`textInputArea()`).
 
 ## Editing a cell in place
 
@@ -957,7 +998,7 @@ the items in view only.
   with `contextRow()` empty, as on the background.
 - A double-click on a column's border fits it to the rows in view, not to
   all rows.
-- Type-ahead takes the keys' unshifted ASCII characters: letters, digits and
-  punctuation as on the key caps, but no characters typed with Shift, AltGr
-  or an input method.
+- Type-ahead matches at the start of the first shown column (the name) only,
+  and doesn't show what was typed. An input method's composition shows in
+  the input method's own window, if it has one, not in the list view.
 - Rows can't be disabled one by one; `dimmed` only changes how a row looks.

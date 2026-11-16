@@ -107,8 +107,16 @@ ctest --test-dir build --output-on-failure
   - list views: the set of selected rows as ranges, markup and its errors,
     the header and rows' layout, resizing, fitting, hiding and removing
     columns, header clicks, selecting with the mouse and the keys, single
-    selection, changed data, type-ahead with and without `onFindPrefix`,
-    scrolling, 5,000,000 and 10,000,000 rows at 300%; in windows that only
+    selection, changed data, type-ahead with and without `onFindPrefix`
+    from the text typed (Shift's and AltGr's characters, Alt codes, the
+    keypad with and without Num Lock, a two-byte character typed again,
+    an input method's text of several characters, Space while typing and
+    after, Ctrl, Alt and the Windows key typing nothing, the text the app is
+    given, waiting for a rectangle), the input method's area,
+    scrolling, 5,000,000 and 10,000,000 rows at 300%; in windows text input
+    turned on for type-ahead and off as for a text box, without an
+    on-screen keyboard, typing from key presses and their text, AltGr's
+    keys `onKeyDown` takes typing nothing, typing into an edit; that only
     the rows in view are asked for (and nothing for an unchanged repaint),
     a glide 150,000,000 pixels down, the context menu's row and the
     tooltips of cut cells and rows; rows ending with their last column, and
@@ -181,6 +189,25 @@ ctest --test-dir build --output-on-failure
 The tests share a tiny harness, `tests/support/check.h`, and
 `tests/support/sdl_events.h` provides an offscreen app fixture and synthetic
 SDL input for the window tests.
+
+### Type-ahead in tests
+
+A list view's [type-ahead](list-view.md#type-ahead) takes text input, which
+the window passes to the focused widget on the offscreen driver too: focus
+the list view (`setFocus()` or a click), then send each key press and the
+text it types after it, as SDL does (`press()` or `tap()`, then
+`typeText(window, "_")`). Nothing else is needed; `SDL_TextInputActive()`
+tells that text input is on.
+
+- The text goes by the time of the key press before it, so give key events
+  a timestamp (`key.timestamp`, in nanoseconds) to say when they were
+  typed: more than `ListView::kTypeAheadTime` (1000 ms) apart starts a new
+  search. Events pushed without one get the time they are pushed, so
+  characters typed one after the other in a test add up.
+- Text with no key press before it, as an input method's, goes by the
+  time it is handled.
+- The modifiers that matter are the key event's `mod`: `SDL_KMOD_NUM` for
+  the keypad's digits, `SDL_KMOD_LCTRL | SDL_KMOD_RALT` for AltGr.
 
 ### Menus in tests
 

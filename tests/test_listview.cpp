@@ -93,6 +93,12 @@ struct ListFixture {
         return list.handleKey(e);
     }
     Uint64 clock = 0;
+    // A key press and the text it types after it, as SDL sends them: true if
+    // either was used
+    bool type(SDL_Keycode code, std::string_view utf8, SDL_Keymod mod = SDL_KMOD_NONE, Uint64 at = 0) {
+        const bool used = key(code, mod, at);
+        return list.handleTextInput(utf8) || used;
+    }
 
     bool button(Uint32 type, int x, int y, Uint8 which = SDL_BUTTON_LEFT, int clicks = 1) {
         SDL_Event e{};
@@ -748,56 +754,64 @@ TEST_CASE(list_view_typing_selects_the_next_row_starting_with_it) {
     const std::vector<std::string> names = {"Alpha", "apple", "Banana", "beta", "Cherry", "alps", "Bob 2", "bob's"};
     t.name = [&](size_t row) { return names[row]; };
 
-    CHECK(t.key(SDLK_B));
+    CHECK(t.type(SDLK_B, "b"));
     CHECK_EQ(t.selected(), std::string("2"));
     CHECK_EQ(t.selections, 1);
-    t.key(SDLK_B); // Long after: the next one
+    t.type(SDLK_B, "b"); // Long after: the next one
     CHECK_EQ(t.selected(), std::string("3"));
-    t.key(SDLK_A); // Wraps around, whatever the case
+    t.type(SDLK_A, "a"); // Wraps around, whatever the case
     CHECK_EQ(t.selected(), std::string("5"));
-    t.key(SDLK_A);
+    t.type(SDLK_A, "A", SDL_KMOD_LSHIFT);
     CHECK_EQ(t.selected(), std::string("0"));
-    CHECK(t.key(SDLK_Z)); // Nothing starts with it: used, and nothing changes
+    CHECK(t.type(SDLK_Z, "z")); // Nothing starts with it: used, and nothing changes
     CHECK_EQ(t.selected(), std::string("0"));
-    CHECK(!t.key(SDLK_B, SDL_KMOD_LCTRL)); // Not with Ctrl
     CHECK(!t.key(SDLK_F2));
+    CHECK(!t.key(SDLK_BACKSPACE));
+    CHECK(!t.key(SDLK_DELETE));
+
+    // The key is taken, so that menu shortcuts and onKeyDown don't see it;
+    // the text after it is what types
+    CHECK(t.key(SDLK_B));
+    CHECK_EQ(t.selected(), std::string("0"));
+    CHECK(t.list.handleTextInput("b"));
+    CHECK_EQ(t.selected(), std::string("2"));
 
     // Characters typed within a second add up
     Uint64 now = 100000 * kMs;
-    t.key(SDLK_A, SDL_KMOD_NONE, now);
-    CHECK_EQ(t.selected(), std::string("1"));
-    t.key(SDLK_L, SDL_KMOD_NONE, now += 300 * kMs);
-    CHECK_EQ(t.selected(), std::string("5")); // "al": Alps, the next from here
-    t.key(SDLK_P, SDL_KMOD_NONE, now += 900 * kMs);
-    t.key(SDLK_H, SDL_KMOD_NONE, now += 900 * kMs);
+    t.type(SDLK_A, "a", SDL_KMOD_NONE, now);
+    CHECK_EQ(t.selected(), std::string("5"));
+    t.type(SDLK_L, "l", SDL_KMOD_NONE, now += 300 * kMs);
+    CHECK_EQ(t.selected(), std::string("5")); // "al": Alps, still
+    t.type(SDLK_P, "p", SDL_KMOD_NONE, now += 900 * kMs);
+    t.type(SDLK_H, "h", SDL_KMOD_NONE, now += 900 * kMs);
     CHECK_EQ(t.selected(), std::string("0")); // "alph"
-    t.key(SDLK_B, SDL_KMOD_NONE, now += 1100 * kMs); // Too late: starts again
+    t.type(SDLK_B, "b", SDL_KMOD_NONE, now += 1100 * kMs); // Too late: starts again
     CHECK_EQ(t.selected(), std::string("2"));
 
     // The same letter again goes on to the next row, as there is no "bb"
-    t.key(SDLK_B, SDL_KMOD_NONE, now += 200 * kMs);
+    t.type(SDLK_B, "b", SDL_KMOD_NONE, now += 200 * kMs);
     CHECK_EQ(t.selected(), std::string("3"));
-    t.key(SDLK_B, SDL_KMOD_NONE, now += 200 * kMs);
+    t.type(SDLK_B, "B", SDL_KMOD_LSHIFT, now += 200 * kMs);
     CHECK_EQ(t.selected(), std::string("6"));
 
     // A space or other character in a name being typed
     now += 5000 * kMs;
-    t.key(SDLK_B, SDL_KMOD_NONE, now);
-    t.key(SDLK_O, SDL_KMOD_NONE, now += 100 * kMs);
-    t.key(SDLK_B, SDL_KMOD_NONE, now += 100 * kMs);
+    t.type(SDLK_B, "b", SDL_KMOD_NONE, now);
+    t.type(SDLK_O, "o", SDL_KMOD_NONE, now += 100 * kMs);
+    t.type(SDLK_B, "b", SDL_KMOD_NONE, now += 100 * kMs);
     CHECK_EQ(t.selected(), std::string("7")); // "bob", from Bob's on
-    t.key(SDLK_SPACE, SDL_KMOD_NONE, now += 100 * kMs);
+    t.type(SDLK_SPACE, " ", SDL_KMOD_NONE, now += 100 * kMs);
     CHECK_EQ(t.selected(), std::string("6")); // "bob "
     t.key(SDLK_HOME);
-    t.key(SDLK_B, SDL_KMOD_NONE, now += 5000 * kMs);
-    t.key(SDLK_O, SDL_KMOD_NONE, now += 100 * kMs);
-    t.key(SDLK_B, SDL_KMOD_NONE, now += 100 * kMs);
-    t.key(SDLK_APOSTROPHE, SDL_KMOD_NONE, now += 100 * kMs);
+    t.type(SDLK_B, "b", SDL_KMOD_NONE, now += 5000 * kMs);
+    t.type(SDLK_O, "o", SDL_KMOD_NONE, now += 100 * kMs);
+    t.type(SDLK_B, "b", SDL_KMOD_NONE, now += 100 * kMs);
+    t.type(SDLK_APOSTROPHE, "'", SDL_KMOD_NONE, now += 100 * kMs);
     CHECK_EQ(t.selected(), std::string("7"));
 
     // With the first column hidden, the first one that shows is searched
     t.list.column(0)->setVisible(false);
-    t.key(SDLK_5, SDL_KMOD_NONE, now += 5000 * kMs); // "5 KB"
+    t.type(SDLK_5, "5", SDL_KMOD_NONE, now += 5000 * kMs); // "5 KB"
     CHECK_EQ(t.selected(), std::string("5"));
 }
 
@@ -812,22 +826,286 @@ TEST_CASE(list_view_type_ahead_asks_the_app_when_it_can) {
     };
     t.asked.clear();
     Uint64 now = 100000 * kMs;
-    t.key(SDLK_I, SDL_KMOD_NONE, now);
+    t.type(SDLK_I, "i", SDL_KMOD_NONE, now);
     CHECK_EQ(t.selected(), std::string("700001"));
     CHECK_EQ(t.visible(), std::string("699992-700001"));
-    t.key(SDLK_T, SDL_KMOD_NONE, now += 100 * kMs);
+    t.type(SDLK_T, "t", SDL_KMOD_NONE, now += 100 * kMs);
     CHECK_EQ(t.selected(), std::string("700002"));
-    t.key(SDLK_Q, SDL_KMOD_NONE, now += 5000 * kMs);
-    t.key(SDLK_X, SDL_KMOD_NONE, now += 5000 * kMs);
+    t.type(SDLK_Q, "q", SDL_KMOD_NONE, now += 5000 * kMs);
+    t.type(SDLK_X, "x", SDL_KMOD_NONE, now += 5000 * kMs);
     CHECK_EQ(t.selected(), std::string("700002"));
     t.list.setFocusedRow(999999);
-    t.key(SDLK_I, SDL_KMOD_NONE, now += 5000 * kMs); // After the last row: from the first
+    t.type(SDLK_I, "i", SDL_KMOD_NONE, now += 5000 * kMs); // After the last row: from the first
     CHECK_EQ(searches.size(), size_t{5});
-    CHECK_EQ(searches[0], std::string("i@0"));
-    CHECK_EQ(searches[1], std::string("it@700001"));
-    CHECK_EQ(searches[2], std::string("q@700003"));
-    CHECK_EQ(searches[4], std::string("i@0"));
+    if (searches.size() == 5) {
+        CHECK_EQ(searches[0], std::string("i@0"));
+        CHECK_EQ(searches[1], std::string("it@700001"));
+        CHECK_EQ(searches[2], std::string("q@700003"));
+        CHECK_EQ(searches[4], std::string("i@0"));
+    }
     CHECK(t.asked.empty()); // No texts read
+}
+
+namespace {
+
+constexpr SDL_Keycode kOKey = 0xF6; // The key of a Swedish keyboard that types ö
+const char* const kO       = "\xC3\xB6"; // ö, two bytes in UTF-8
+const char* const kBigO    = "\xC3\x96"; // Ö
+constexpr SDL_Keymod kAltGr = static_cast<SDL_Keymod>(SDL_KMOD_LCTRL | SDL_KMOD_RALT); // As Windows reports it
+
+// The searches onFindPrefix is asked for ("text@startRow"), answered from
+// names as the list view would without it
+struct Searches {
+    std::vector<std::string> names;
+    std::vector<std::string> asked;
+
+    void attach(ListFixture& t) {
+        t.name = [this](size_t row) { return names[row]; };
+        t.list.onFindPrefix = [this](std::string_view text, size_t start) -> std::optional<size_t> {
+            asked.push_back(std::string(text) + "@" + std::to_string(start));
+            for (size_t i = 0; i < names.size(); ++i) {
+                const size_t row = (start + i) % names.size();
+                std::string name = names[row];
+                for (char& c : name) c = c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+                if (name.compare(0, text.size(), text) == 0) return row;
+            }
+            return std::nullopt;
+        };
+    }
+    std::string all() {
+        std::string out;
+        for (const auto& entry : asked) out += (out.empty() ? "" : "; ") + entry;
+        asked.clear();
+        return out.empty() ? "(none)" : out;
+    }
+};
+
+} // namespace
+
+TEST_CASE(list_view_type_ahead_takes_the_characters_typed_not_the_keys) {
+    ListFixture t(8);
+    const std::vector<std::string> names = {"-minus", "_build", "1 one", "!bang", "9 nine", "(paren", "__pycache__", "Zeta"};
+    t.name = [&](size_t row) { return names[row]; };
+
+    // Shift+minus types "_", Shift+1 "!" and Shift+9 "(" on a US keyboard
+    CHECK(t.type(SDLK_MINUS, "_", SDL_KMOD_LSHIFT));
+    CHECK_EQ(t.selected(), std::string("1"));
+    CHECK(t.type(SDLK_1, "!", SDL_KMOD_LSHIFT));
+    CHECK_EQ(t.selected(), std::string("3"));
+    CHECK(t.type(SDLK_9, "(", SDL_KMOD_RSHIFT));
+    CHECK_EQ(t.selected(), std::string("5"));
+    t.type(SDLK_MINUS, "-");
+    CHECK_EQ(t.selected(), std::string("0"));
+    t.type(SDLK_1, "1");
+    CHECK_EQ(t.selected(), std::string("2"));
+
+    // They add up as letters do: "__p"
+    Uint64 now = 100000 * kMs;
+    t.key(SDLK_HOME, SDL_KMOD_NONE, now);
+    t.type(SDLK_MINUS, "_", SDL_KMOD_LSHIFT, now += 5000 * kMs);
+    CHECK_EQ(t.selected(), std::string("1"));
+    t.type(SDLK_MINUS, "_", SDL_KMOD_LSHIFT, now += 200 * kMs);
+    CHECK_EQ(t.selected(), std::string("6"));
+    t.type(SDLK_P, "p", SDL_KMOD_NONE, now += 200 * kMs);
+    CHECK_EQ(t.selected(), std::string("6"));
+    t.type(SDLK_MINUS, "_", SDL_KMOD_LSHIFT, now += 5000 * kMs); // Again from the row after
+    CHECK_EQ(t.selected(), std::string("1"));
+}
+
+TEST_CASE(list_view_type_ahead_takes_the_keypads_digits_with_num_lock_on) {
+    ListFixture t(4);
+    const std::vector<std::string> names = {"2023 report", "2024 plan", "2024 report", "notes"};
+    t.name = [&](size_t row) { return names[row]; };
+    const SDL_Keymod num = SDL_KMOD_NUM;
+
+    Uint64 now = 100000 * kMs;
+    CHECK(t.type(SDLK_KP_2, "2", num, now));
+    CHECK_EQ(t.selected(), std::string("0"));
+    CHECK(t.type(SDLK_KP_0, "0", num, now += 100 * kMs));
+    CHECK(t.type(SDLK_KP_2, "2", num, now += 100 * kMs));
+    CHECK(t.type(SDLK_KP_4, "4", num, now += 100 * kMs));
+    CHECK_EQ(t.selected(), std::string("1")); // "2024"
+
+    // With Num Lock off the keypad's digits move about in Windows and type
+    // nothing; text that came all the same wouldn't be typed either
+    CHECK(!t.key(SDLK_KP_2, SDL_KMOD_NONE, now += 5000 * kMs));
+    CHECK(!t.list.handleTextInput("2"));
+    CHECK_EQ(t.selected(), std::string("1"));
+    // Its operators type either way
+    CHECK(t.key(SDLK_KP_MINUS));
+}
+
+TEST_CASE(list_view_type_ahead_steps_by_character_not_by_byte) {
+    ListFixture t(5);
+    Searches s;
+    s.names = {"apple", std::string(kO) + "l", std::string(kBigO) + "rn", std::string(kO) + "ver", "ost"};
+    s.attach(t);
+
+    CHECK(t.type(kOKey, kO));
+    CHECK_EQ(t.selected(), std::string("1")); // Öl
+    t.type(kOKey, kO); // Long after: from the row after
+    CHECK_EQ(t.selected(), std::string("3")); // Över: Örn's Ö is another character to the app
+
+    // Typed again at once: there is no "öö", so the next row starting with ö
+    Uint64 now = 100000 * kMs;
+    t.type(kOKey, kO, SDL_KMOD_NONE, now);
+    CHECK_EQ(t.selected(), std::string("1"));
+    t.type(kOKey, kO, SDL_KMOD_NONE, now += 200 * kMs);
+    CHECK_EQ(t.selected(), std::string("3"));
+    t.type(kOKey, kO, SDL_KMOD_NONE, now += 200 * kMs);
+    CHECK_EQ(t.selected(), std::string("1"));
+    s.asked.clear();
+
+    // Not when a character only shares its first byte: ö then Ö is "öÖ", no
+    // row, and nothing moves
+    t.type(kOKey, kO, SDL_KMOD_NONE, now += 5000 * kMs);
+    CHECK_EQ(t.selected(), std::string("3"));
+    t.type(kOKey, kBigO, SDL_KMOD_LSHIFT, now += 200 * kMs);
+    CHECK_EQ(t.selected(), std::string("3"));
+    CHECK_EQ(s.all(), std::string("\xC3\xB6@2; \xC3\xB6\xC3\x96@3"));
+}
+
+TEST_CASE(list_view_type_ahead_gives_the_app_lowercase_ascii_and_the_rest_as_typed) {
+    ListFixture t(10);
+    std::vector<std::string> searches;
+    t.list.onFindPrefix = [&](std::string_view text, size_t start) -> std::optional<size_t> {
+        searches.push_back(std::string(text) + "@" + std::to_string(start));
+        return 3;
+    };
+    Uint64 now = 100000 * kMs;
+    t.type(SDLK_R, "R", SDL_KMOD_LSHIFT, now);
+    t.type(kOKey, kBigO, SDL_KMOD_LSHIFT, now += 100 * kMs);
+    t.type(SDLK_MINUS, "_", SDL_KMOD_LSHIFT, now += 100 * kMs);
+    CHECK(t.key(0xB4, SDL_KMOD_NONE, now += 100 * kMs)); // A dead key: ´, nothing typed yet
+    t.type(SDLK_E, "\xC3\xA9", SDL_KMOD_NONE, now += 100 * kMs); // Then e: é
+    t.type(SDLK_E, "E", SDL_KMOD_LSHIFT, now += 100 * kMs);
+    CHECK_EQ(searches.size(), size_t{5});
+    if (searches.size() == 5) {
+        CHECK_EQ(searches[0], std::string("r@0"));
+        CHECK_EQ(searches[1], std::string("r\xC3\x96@3"));
+        CHECK_EQ(searches[2], std::string("r\xC3\x96_@3"));
+        CHECK_EQ(searches[3], std::string("r\xC3\x96_\xC3\xA9@3"));
+        CHECK_EQ(searches[4], std::string("r\xC3\x96_\xC3\xA9" "e@3"));
+    }
+
+    // No control characters
+    searches.clear();
+    t.type(SDLK_T, "\t", SDL_KMOD_NONE, now += 5000 * kMs);
+    CHECK(searches.empty());
+}
+
+TEST_CASE(list_view_type_ahead_adds_text_of_several_characters_whole) {
+    ListFixture t(4);
+    Searches s;
+    // notes.txt, 日本語.txt, 日記.txt, 日記 2.txt
+    s.names = {"notes.txt", "\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E.txt", "\xE6\x97\xA5\xE8\xA8\x98.txt",
+               "\xE6\x97\xA5\xE8\xA8\x98 2.txt"};
+    s.attach(t);
+
+    // An input method's committed text, which comes with no key press of its own
+    CHECK(t.list.handleTextInput("\xE6\x97\xA5\xE8\xA8\x98")); // 日記
+    CHECK_EQ(t.selected(), std::string("2"));
+    CHECK_EQ(s.all(), std::string("\xE6\x97\xA5\xE8\xA8\x98@0")); // One search for both
+    CHECK(t.list.handleTextInput(" 2")); // At once: it adds up
+    CHECK_EQ(t.selected(), std::string("3"));
+    CHECK_EQ(s.all(), std::string("\xE6\x97\xA5\xE8\xA8\x98 2@2"));
+
+    // Several of the same character in one text step on as typing it again does
+    t.list.selectRow(1);
+    t.type(SDLK_N, "nn", SDL_KMOD_NONE, 1000000000 * kMs); // Long after the clock's time above
+    CHECK_EQ(t.selected(), std::string("0"));
+}
+
+TEST_CASE(list_view_space_types_while_typing_and_selects_otherwise) {
+    ListFixture t(4);
+    Searches s;
+    s.names = {"bob", "bobby", "bob x", "carol"};
+    s.attach(t);
+    t.key(SDLK_HOME);
+    CHECK_EQ(t.selected(), std::string("0"));
+
+    Uint64 now = 100000 * kMs;
+    t.type(SDLK_B, "b", SDL_KMOD_NONE, now);
+    t.type(SDLK_O, "o", SDL_KMOD_NONE, now += 100 * kMs);
+    t.type(SDLK_B, "b", SDL_KMOD_NONE, now += 100 * kMs);
+    CHECK_EQ(t.selected(), std::string("1")); // From the row after the focused one
+    t.key(SDLK_DOWN, SDL_KMOD_LCTRL, now += 100 * kMs); // The focus to "bob x", not selected
+    CHECK_EQ(t.selected(), std::string("1"));
+    t.selections = 0;
+    s.asked.clear();
+
+    // Space within a second: its key selects nothing...
+    CHECK(t.key(SDLK_SPACE, SDL_KMOD_NONE, now += 100 * kMs));
+    CHECK_EQ(t.selected(), std::string("1"));
+    CHECK_EQ(t.selections, 0);
+    // ...its text is part of the name
+    CHECK(t.list.handleTextInput(" "));
+    CHECK_EQ(t.selected(), std::string("2"));
+    CHECK_EQ(s.all(), std::string("bob @2"));
+
+    // After a pause it selects the focused row, and its text starts no search
+    t.key(SDLK_DOWN, SDL_KMOD_LCTRL, now += 100 * kMs);
+    CHECK(t.type(SDLK_SPACE, " ", SDL_KMOD_NONE, now += 5000 * kMs));
+    CHECK_EQ(t.selected(), std::string("3"));
+    CHECK_EQ(s.all(), std::string("(none)"));
+    // Nor does what is typed next go on from a space
+    t.type(SDLK_B, "b", SDL_KMOD_NONE, now += 100 * kMs);
+    CHECK_EQ(s.all(), std::string("b@0"));
+    CHECK_EQ(t.selected(), std::string("0"));
+
+    // Ctrl+Space toggles the focused row, also while typing, and types nothing
+    CHECK(t.type(SDLK_SPACE, " ", SDL_KMOD_LCTRL, now += 100 * kMs));
+    CHECK_EQ(t.selected(), std::string("(none)"));
+    CHECK_EQ(s.all(), std::string("(none)"));
+}
+
+TEST_CASE(list_view_type_ahead_leaves_ctrl_alt_and_windows_keys_but_takes_altgr) {
+    ListFixture t(4);
+    Searches s;
+    s.names = {"apple", "bravo", "@home", "\xE2\x82\xAC" "uro"}; // €uro
+    s.attach(t);
+
+    // Ctrl+B is a shortcut, Alt+B a menu's access key; nor the Windows key
+    CHECK(!t.type(SDLK_B, "b", SDL_KMOD_LCTRL));
+    CHECK(!t.type(SDLK_B, "b", static_cast<SDL_Keymod>(SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT)));
+    CHECK(!t.type(SDLK_B, "b", SDL_KMOD_LALT));
+    CHECK(!t.type(SDLK_B, "b", SDL_KMOD_RALT));
+    CHECK(!t.type(SDLK_B, "b", SDL_KMOD_LGUI));
+    CHECK_EQ(s.all(), std::string("(none)"));
+    CHECK_EQ(t.selected(), std::string("(none)"));
+
+    // AltGr, which Windows reports as Ctrl+Alt, types: @ and € on a German
+    // keyboard. The key goes on to the window, as Ctrl+Alt may be a shortcut.
+    CHECK(!t.key(SDLK_Q, kAltGr));
+    CHECK(t.list.handleTextInput("@"));
+    CHECK_EQ(t.selected(), std::string("2"));
+    CHECK(t.type(SDLK_E, "\xE2\x82\xAC", kAltGr));
+    CHECK_EQ(t.selected(), std::string("3"));
+
+    // An Alt code: Alt held while the keypad's digits are typed, Num Lock on
+    const SDL_Keymod altNum = static_cast<SDL_Keymod>(SDL_KMOD_LALT | SDL_KMOD_NUM);
+    t.key(SDLK_KP_0, altNum);
+    t.key(SDLK_KP_9, altNum);
+    CHECK(t.type(SDLK_KP_8, "b", altNum)); // 098
+    CHECK_EQ(t.selected(), std::string("1"));
+}
+
+TEST_CASE(list_view_text_input_area_is_the_focused_row) {
+    ListFixture t(100);
+    const SDL_Rect view = t.list.viewport();
+    SDL_Rect area       = t.list.textInputArea();
+    CHECK_EQ(area.x, view.x); // No focused row: the top left
+    CHECK_EQ(area.y, view.y);
+    t.list.selectRow(3);
+    area                = t.list.textInputArea();
+    const SDL_Rect row  = t.list.rowRect(3);
+    CHECK_EQ(area.x, row.x);
+    CHECK_EQ(area.y, row.y);
+    CHECK_EQ(area.h, row.h);
+    t.list.scrollToRow(80); // Out of view
+    area = t.list.textInputArea();
+    CHECK_EQ(area.x, view.x);
+    CHECK_EQ(area.y, view.y);
 }
 
 // --- Scrolling ---
@@ -1336,7 +1614,7 @@ TEST_CASE(list_view_edits_a_cell_and_enter_commits) {
     CHECK_EQ(t.commits(), std::string("2/0=notes.txt"));
     CHECK_EQ(t.cancels(), std::string("(none)"));
     CHECK(t.window.focusedWidget() == &t.list);
-    CHECK(!SDL_TextInputActive(t.window.sdlWindow()));
+    CHECK(SDL_TextInputActive(t.window.sdlWindow())); // Still: the list view's own, for type-ahead
     CHECK_EQ(invoked, 0); // Enter was the box's
     CHECK_EQ(t.box.bounds.w > 0, true); // Where it last was; it isn't drawn
 
@@ -2071,6 +2349,146 @@ TEST_CASE(list_view_edit_box_has_the_text_boxes_menu) {
     CHECK_EQ(part, Uint64{0});
 }
 
+// --- Type-ahead in a window ---
+
+namespace {
+
+constexpr const char* kTypeWindow = R"(
+    <Window title="Files" width="500" height="400">
+        <StackPanel>
+            <TextBox id="search" />
+            <Button id="other" text="Other" />
+            <ListView id="list" height="300">
+                <ListViewColumn header="Name" width="200" />
+            </ListView>
+        </StackPanel>
+    </Window>)";
+
+// A key press at a time in milliseconds, the text it types and its release,
+// as SDL sends them
+void typeAt(Window& window, Uint64 ms, SDL_Keycode code, const char* utf8, SDL_Keymod mod = SDL_KMOD_NONE) {
+    SDL_Event e{};
+    e.type          = SDL_EVENT_KEY_DOWN;
+    e.key.timestamp = ms * kMs;
+    e.key.windowID  = idOf(window);
+    e.key.key       = code;
+    e.key.mod       = mod;
+    e.key.down      = true;
+    push(e);
+    if (utf8) typeText(window, utf8);
+    e.type     = SDL_EVENT_KEY_UP;
+    e.key.down = false;
+    push(e);
+}
+
+} // namespace
+
+TEST_CASE(list_view_types_ahead_from_text_input_in_a_window) {
+    AppFixture f;
+    Window& window = f.app.createWindow(kTypeWindow);
+    auto& list     = *window.getById<ListView>("list");
+    const std::vector<std::string> names = {"-minus", "_build", "\xC3\xB6l", "2024", "@home", "\xC3\xB6ver"};
+    std::string text;
+    list.cellText = [&](size_t row, int) -> std::string_view { return text = names[row]; };
+    list.setItemCount(names.size());
+    std::vector<SDL_Keycode> keys; // What reached onKeyDown
+    bool takeKeys    = false;
+    window.onKeyDown = [&](const SDL_KeyboardEvent& key) {
+        keys.push_back(key.key);
+        return takeKeys;
+    };
+    f.app.processEvents();
+    CHECK(!SDL_TextInputActive(window.sdlWindow()));
+
+    // Focusing the list view turns text input on, as for a text box, but
+    // without an on-screen keyboard: the hint is set only while it starts
+    window.setFocus(&list);
+    CHECK(SDL_TextInputActive(window.sdlWindow()));
+    CHECK(SDL_GetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD) == nullptr);
+
+    auto focused = [&] { return list.focusedRow() ? std::to_string(*list.focusedRow()) : std::string("(none)"); };
+    Uint64 ms = 100000;
+    typeAt(window, ms, SDLK_MINUS, "_", SDL_KMOD_LSHIFT);
+    f.app.processEvents();
+    CHECK_EQ(focused(), std::string("1"));
+    typeAt(window, ms += 5000, kOKey, kO);
+    f.app.processEvents();
+    CHECK_EQ(focused(), std::string("2"));
+    typeAt(window, ms += 5000, kOKey, kO); // Again, later: the next row starting with ö
+    f.app.processEvents();
+    CHECK_EQ(focused(), std::string("5"));
+    typeAt(window, ms += 5000, SDLK_KP_2, "2", SDL_KMOD_NUM);
+    typeAt(window, ms += 100, SDLK_KP_0, "0", SDL_KMOD_NUM);
+    f.app.processEvents();
+    CHECK_EQ(focused(), std::string("3"));
+    CHECK(keys.empty()); // The keys that typed were the list view's
+
+    // AltGr's keys go on to onKeyDown: one it takes types nothing, as one a
+    // menu takes, and the others type
+    takeKeys = true;
+    typeAt(window, ms += 5000, SDLK_Q, "@", kAltGr);
+    f.app.processEvents();
+    CHECK_EQ(focused(), std::string("3"));
+    takeKeys = false;
+    typeAt(window, ms += 5000, SDLK_2, "@", kAltGr);
+    f.app.processEvents();
+    CHECK_EQ(focused(), std::string("4"));
+    CHECK_EQ(keys.size(), size_t{2});
+
+    // Space selects, or adds to the name while typing
+    typeAt(window, ms += 5000, SDLK_SPACE, " ");
+    f.app.processEvents();
+    CHECK(list.isSelected(4));
+    CHECK_EQ(list.selectedCount(), size_t{1});
+
+    // Focused elsewhere, text input stops, and starts again for a text box
+    // with its keyboard, and again for the list view without one
+    window.setFocus(window.getById<velo::Widget>("other"));
+    CHECK(!SDL_TextInputActive(window.sdlWindow()));
+    window.setFocus(window.getById<velo::Widget>("search"));
+    CHECK(SDL_TextInputActive(window.sdlWindow()));
+    window.setFocus(&list);
+    CHECK(SDL_TextInputActive(window.sdlWindow()));
+    CHECK(SDL_GetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD) == nullptr);
+
+    // An app's own hint is its own
+    window.setFocus(window.getById<velo::Widget>("other"));
+    SDL_SetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD, "1");
+    window.setFocus(&list);
+    CHECK(SDL_TextInputActive(window.sdlWindow()));
+    CHECK_EQ(std::string(SDL_GetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD)), std::string("1"));
+    SDL_ResetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD);
+
+    // As for a text box, it follows the window's activation
+    windowEvent(window, SDL_EVENT_WINDOW_FOCUS_LOST);
+    f.app.processEvents();
+    CHECK(!SDL_TextInputActive(window.sdlWindow()));
+    windowEvent(window, SDL_EVENT_WINDOW_FOCUS_GAINED);
+    f.app.processEvents();
+    CHECK(SDL_TextInputActive(window.sdlWindow()));
+}
+
+TEST_CASE(list_view_text_goes_to_the_edit_while_editing) {
+    EditFixture t;
+    t.list.selectRow(2);
+    CHECK(t.list.beginEdit(2));
+    t.run();
+    CHECK(SDL_TextInputActive(t.window.sdlWindow()));
+    typeAt(t.window, 100000, SDLK_MINUS, "_", SDL_KMOD_LSHIFT);
+    typeAt(t.window, 100100, SDLK_R, "r");
+    t.run();
+    CHECK_EQ(t.box.getText(), std::string("_r"));
+    CHECK(t.list.focusedRow() == std::optional<size_t>(2)); // No row found
+    t.hit(SDLK_ESCAPE);
+    CHECK(!t.list.isEditing());
+    CHECK(SDL_TextInputActive(t.window.sdlWindow()));
+
+    // Then typing finds rows again
+    typeAt(t.window, 200000, SDLK_R, "r");
+    t.run();
+    CHECK(t.list.focusedRow() == std::optional<size_t>(3));
+}
+
 // --- Rows end with their last column; selecting by dragging a rectangle ---
 
 namespace {
@@ -2469,10 +2887,12 @@ TEST_CASE(list_view_escape_takes_back_what_the_rectangle_selected) {
     CHECK_EQ(t.focused(), std::string("2"));
     CHECK_EQ(t.selections, 1);
 
-    // The list view's own keys wait until it is done
+    // The list view's own keys wait until it is done, and so does type-ahead
     CHECK(!t.key(SDLK_DOWN));
     CHECK(!t.key(SDLK_A, SDL_KMOD_LCTRL));
+    CHECK(!t.type(SDLK_I, "i"));
     CHECK_EQ(t.selected(), std::string("1,4-5"));
+    CHECK_EQ(t.focused(), std::string("2"));
 
     CHECK(t.key(SDLK_ESCAPE));
     CHECK(!t.list.isSelectingRect());

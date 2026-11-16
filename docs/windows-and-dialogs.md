@@ -104,7 +104,8 @@ is where a document opened from the command line can go.
 `Widget::window()` finds the window that shows a widget, wherever it moves.
 
 `onKeyDown` receives the key presses that nothing else used (see
-[Keyboard focus](keyboard-focus.md)). `setTitle()` renames a window.
+[Keyboard focus](keyboard-focus.md)); a key it takes (returns true) types
+no text into a text box or a list view's type-ahead. `setTitle()` renames a window.
 `Application::processEvents()` handles the queued events once, without
 waiting, for driving VeloUI from another loop or tests.
 

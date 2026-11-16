@@ -44,6 +44,9 @@ A key press goes to the first of these that uses it:
    [Scrolling](scrolling.md))
 10. `Window::onKeyDown`
 
+Text input follows its key press: if the key went to a menu, a menu
+shortcut or `onKeyDown` (which returned true), its text isn't typed.
+
 From code, `focusedWidget()` returns the focused widget, `setFocus(widget)`
 focuses one (or clears the focus with `nullptr`), and `moveFocus()` does what
 Tab does.
@@ -57,7 +60,10 @@ widget out of the Tab order for the moment (radio buttons use it), and
 `passFocus()` hands the focus to another widget from `handleKey()`.
 `takesFocusAt()` limits where a click focuses the widget (a tab control only
 takes focus from its tabs), and `textInputArea()` says where input method
-windows should appear, the bounds by default. A widget that draws and drives a
+windows should appear, the bounds by default. A widget that takes text only
+to find things by it, as a list view's type-ahead does, returns false from
+`textInputShowsKeyboard()`: its window then asks SDL for no on-screen
+keyboard. A widget that draws and drives a
 widget of its own outside the tree, as the tab control does with its rename
 box and the list view with its edit box, gives it the focus state with
 `setFocusOf()`. `focusChanged()` runs while the window is moving the focus,
