@@ -34,6 +34,15 @@ void countClicks(Window& window, int& counter) {
 
 } // namespace
 
+// SDL keeps the screen on by default, for games; an app lets it time out
+TEST_CASE(app_lets_the_screen_saver_and_display_timeout_run) {
+    AppFixture f;
+    CHECK(SDL_ScreenSaverEnabled());
+    f.app.createWindow(kMarkup);
+    f.app.processEvents();
+    CHECK(SDL_ScreenSaverEnabled());
+}
+
 TEST_CASE(app_window_receives_its_input) {
     AppFixture f;
     Window& window = f.app.createWindow(kMarkup);

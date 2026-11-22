@@ -121,6 +121,10 @@ Application::Application(const char* fontPath, std::optional<Theme> theme)
     // VeloUI decides when to quit: SDL would also quit when the user closes the
     // last window while its onCloseRequested wants to keep it open
     SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
+    // SDL, made for games, keeps the screen on while its video is up: an app
+    // lets the screensaver and the display timeout run, as any other does.
+    // SDL_DisableScreenSaver() keeps the screen on, for a slideshow or a video.
+    SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, "1");
 
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         throw std::runtime_error(std::string("SDL_Init failed: ") + SDL_GetError());

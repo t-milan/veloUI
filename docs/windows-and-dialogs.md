@@ -11,6 +11,11 @@ velo::Window& tools = app.createWindow(toolsMarkup); // A second top-level windo
 return app.run(); // Until the last top-level window has closed, or app.quit()
 ```
 
+While an app runs, the screensaver and the display timeout work as with any
+other app (SDL, made for games, keeps the screen on by default). An app that
+should keep it on for a while, to play a video or a slideshow, calls
+`SDL_DisableScreenSaver()`, and `SDL_EnableScreenSaver()` once done.
+
 `openDialog()` opens a modal dialog over a window and returns at once. The
 parent ignores input until the dialog closes (on Windows the system also
 disables it), and dialogs are centered on their parent, have no minimize
