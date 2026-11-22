@@ -210,22 +210,12 @@ Window::Window(Application& app, UIDocument document, Window* parent, const Wind
     restoredScale_ = scale_;
     trackRestored(); // Where a maximized window restores to
 
-    // The software renderer unless the markup asks for the GPU: it opens the window
-    // at once, where a GPU renderer takes ~155 ms and ~35 MB. Hardware has vsync and
-    // falls back to software. SDL_RENDER_DRIVER, if set, overrides the choice.
-    if (SDL_GetHint(SDL_HINT_RENDER_DRIVER) || doc_.renderer == RenderBackend::Hardware) {
-        renderer_ = Application::createGpuRenderer(window_);
-        if (renderer_) SDL_SetRenderVSync(renderer_, 1);
-    }
-    if (!renderer_) renderer_ = SDL_CreateRenderer(window_, SDL_SOFTWARE_RENDERER);
-    if (!renderer_) {
+    if (!createRenderer()) {
         std::string error = SDL_GetError();
         SDL_DestroyWindow(window_);
         window_ = nullptr;
         throw std::runtime_error("SDL_CreateRenderer failed: " + error);
     }
-    SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
-    ctx_.renderer = renderer_;
 
     detail::setDarkFrame(window_, ctx_.theme.isDark);
     if (titleBar_) {
@@ -277,6 +267,37 @@ Window::~Window() {
     detail::oleRevokeDropTarget(dropTarget_);
     if (renderer_) SDL_DestroyRenderer(renderer_);
     if (window_) SDL_DestroyWindow(window_);
+}
+
+bool Window::createRenderer() {
+    // The software renderer unless the markup asks for the GPU: it opens the window
+    // at once, where a GPU renderer takes ~155 ms and ~35 MB. Hardware has vsync and
+    // falls back to software. SDL_RENDER_DRIVER, if set, overrides the choice.
+    if (SDL_GetHint(SDL_HINT_RENDER_DRIVER) || doc_.renderer == RenderBackend::Hardware) {
+        renderer_ = Application::createGpuRenderer(window_);
+        if (renderer_) SDL_SetRenderVSync(renderer_, 1);
+    }
+    if (!renderer_) renderer_ = SDL_CreateRenderer(window_, SDL_SOFTWARE_RENDERER);
+    ctx_.renderer = renderer_;
+    if (!renderer_) return false;
+    SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
+    rendererCreated_ = SDL_GetTicksNS();
+    return true;
+}
+
+void Window::replaceRenderer(const SDL_Event& event) {
+    // A popup's renderer is always software, which SDL never resets
+    if (event.render.windowID != SDL_GetWindowID(window_)) return;
+    // Queued before the renderer was replaced, e.g. a second reset: the new one is fine
+    if (event.render.timestamp < rendererCreated_) return;
+    // A reset GPU device keeps the renderer but loses every texture; a lost one
+    // can't draw at all. Either way a new renderer: the widgets' textures (text,
+    // shapes, images, the title bar's icon) see it isn't the one they were made
+    // for, and are made again as the next frame draws them.
+    SDL_DestroyRenderer(renderer_);
+    renderer_ = nullptr;
+    if (!createRenderer()) SDL_ClearError(); // renderFrame() tries again
+    dirty_ = true;
 }
 
 void Window::createTitleBar() {
@@ -456,6 +477,8 @@ void Window::handleEvent(const SDL_Event& event) {
             onFileDropped(event.drop.data, {toPixel(event.drop.x), toPixel(event.drop.y)});
             dirty_ = true;
         }
+    } else if (event.type == SDL_EVENT_RENDER_DEVICE_RESET || event.type == SDL_EVENT_RENDER_DEVICE_LOST) {
+        replaceRenderer(event); // Also under a dialog: the window still draws
     } else if (!hasDialog()) { // Modal: while a dialog is open, input belongs to it
         checkMenu();        // Code may have disabled the open menu since the last repaint
         checkContextMenu(); // Or the widget with the open context menu
@@ -1805,6 +1828,11 @@ void Window::paint() {
 }
 
 void Window::renderFrame() {
+    // None since the GPU device went and no renderer could be made: perhaps now
+    if (!renderer_ && !createRenderer()) {
+        SDL_ClearError();
+        return;
+    }
     const SDL_Color bg = background();
     SDL_SetRenderDrawColor(renderer_, bg.r, bg.g, bg.b, 255);
     SDL_RenderClear(renderer_);

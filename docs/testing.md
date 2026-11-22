@@ -44,6 +44,10 @@ ctest --test-dir build --output-on-failure
   - windows and dialogs: event routing, modality, closing and quitting,
     message boxes, sizing to content, `Application::post()` from another
     thread and waking the event loop, dropped files
+  - GPU device resets and losses: the window replacing its renderer and
+    drawing the same frame (text, shapes, images, the title bar's icon),
+    also with a dialog open; resets queued for an earlier renderer or
+    another window ignored
   - single instance: a later launch handing its arguments and working
     directory to the first, launches kept until there is an Application and
     a callback, several at once, one refused while quitting reaching the

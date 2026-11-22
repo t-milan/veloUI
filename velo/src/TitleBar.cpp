@@ -77,15 +77,22 @@ TitleBar::TitleBar(std::string title, bool minimizeButton, bool maximizeButton) 
 }
 
 TitleBar::~TitleBar() {
-    if (iconTexture_) SDL_DestroyTexture(iconTexture_);
+    releaseIconTexture();
     if (iconSurface_) SDL_DestroySurface(iconSurface_);
 }
 
 void TitleBar::setIcon(SDL_Surface* icon) {
-    if (iconTexture_) SDL_DestroyTexture(iconTexture_);
+    releaseIconTexture();
     if (iconSurface_) SDL_DestroySurface(iconSurface_);
-    iconTexture_ = nullptr;
     iconSurface_ = icon;
+}
+
+void TitleBar::releaseIconTexture() {
+    // The window replaces its renderer when the GPU device is reset or lost,
+    // which takes the texture with the old one. Every renderer has a name property.
+    if (iconTexture_ && SDL_HasProperty(iconRenderer_, SDL_PROP_RENDERER_NAME_STRING)) SDL_DestroyTexture(iconTexture_);
+    iconTexture_  = nullptr;
+    iconRenderer_ = 0;
 }
 
 std::vector<CaptionButton*> TitleBar::buttons() const {
@@ -144,8 +151,11 @@ void TitleBar::render(RenderContext& ctx) {
 
     int x = bounds.x + px(12);
 
+    const SDL_PropertiesID renderer = SDL_GetRendererProperties(ctx.renderer);
+    if (iconTexture_ && iconRenderer_ != renderer) releaseIconTexture(); // Made for another renderer
     if (iconSurface_ && !iconTexture_) {
-        iconTexture_ = SDL_CreateTextureFromSurface(ctx.renderer, iconSurface_);
+        iconTexture_  = SDL_CreateTextureFromSurface(ctx.renderer, iconSurface_);
+        iconRenderer_ = renderer;
         if (iconTexture_) SDL_SetTextureScaleMode(iconTexture_, SDL_SCALEMODE_LINEAR);
     }
     if (iconTexture_) {

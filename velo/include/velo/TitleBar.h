@@ -78,13 +78,15 @@ private:
     std::string title_;
     // Caption buttons, right to left; owned by children
     std::vector<CaptionButton*> buttons() const;
-    int buttonsLeft() const; // Left edge of the leftmost caption button
+    int buttonsLeft() const;   // Left edge of the leftmost caption button
+    void releaseIconTexture(); // Unless its renderer took it already
 
     CaptionButton* minimize_ = nullptr; // Null if left out
     CaptionButton* maximize_ = nullptr; // Null if left out
     CaptionButton* close_    = nullptr;
     SDL_Surface* iconSurface_ = nullptr;
     SDL_Texture* iconTexture_ = nullptr;
+    SDL_PropertiesID iconRenderer_ = 0; // The properties of iconTexture_'s renderer, which are gone with it
     CachedText titleCache_;
     bool maximized_ = false;
     bool active_    = true;

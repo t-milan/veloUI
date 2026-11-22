@@ -278,6 +278,8 @@ private:
     // window centered on the primary display
     Window(Application& app, UIDocument document, Window* parent, const WindowPlacement* placement);
 
+    bool createRenderer();                       // renderer_ and ctx_.renderer; false if none can be made
+    void replaceRenderer(const SDL_Event& event); // For a GPU device that was reset or lost, e.g. by Remote Desktop
     void createTitleBar();
     void useScale(float scale);         // Its fonts and contexts, no layout
     bool updateScale(bool resizeWindow); // Follows the display's scale; true if it changed
@@ -379,6 +381,7 @@ private:
     std::unique_ptr<TitleBar> titleBar_; // Only with custom chrome
     SDL_Window* window_     = nullptr;
     SDL_Renderer* renderer_ = nullptr;
+    Uint64 rendererCreated_ = 0; // SDL_GetTicksNS() as renderer_ was made: older render events were for another
     RenderContext ctx_;
     LayoutContext layoutCtx_;
     float scale_           = 1.0f;

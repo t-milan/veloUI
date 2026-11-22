@@ -74,7 +74,13 @@ taskbar and Alt+Tab: an SVG, PNG or BMP file, found as an `IconButton`'s is
 or `resource:1` for the program's own icon resource on Windows. Without it
 VeloUI draws a default icon. See [Window icons](window-chrome.md#window-icons).
 `renderer="hardware"` uses the GPU instead of SDL's CPU renderer (see
-[Benchmarks](benchmarks.md) for when that's the better choice).
+[Benchmarks](benchmarks.md) for when that's the better choice). When the
+GPU device is reset or lost, e.g. as a Remote Desktop session starts or
+ends or the graphics driver restarts, the window makes a new renderer and
+draws its text, shapes and images again. A custom widget that keeps its
+own textures should keep the renderer's properties
+(`SDL_GetRendererProperties()`) along with them and make them again for
+another renderer, as `CachedText` does.
 
 Colors must be `#RRGGBB`. Leave them out where you can: a `Label`'s
 `primary` and `secondary` colors, a `Border`'s `card` colors and the window

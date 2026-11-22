@@ -524,6 +524,9 @@ void Application::handleEvent(const SDL_Event& event) {
         case SDL_EVENT_MOUSE_WHEEL:       id = event.wheel.windowID; break;
         case SDL_EVENT_TEXT_INPUT:        id = event.text.windowID; break;
         case SDL_EVENT_DROP_FILE:         id = event.drop.windowID; break;
+        // The GPU device was reset or lost, e.g. as a Remote Desktop session starts or ends
+        case SDL_EVENT_RENDER_DEVICE_RESET:
+        case SDL_EVENT_RENDER_DEVICE_LOST: id = event.render.windowID; break;
         default:                          return;
         }
     }

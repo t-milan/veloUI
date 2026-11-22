@@ -12,6 +12,7 @@ add_executable(velo_tests
     test_combobox.cpp
     test_contextmenu.cpp
     test_custom_elements.cpp
+    test_device_reset.cpp
     test_document.cpp
     test_dragdrop.cpp
     test_enabled.cpp
