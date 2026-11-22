@@ -317,6 +317,7 @@ void TreeView::removing(TreeViewItem& item) {
         pressed_   = nullptr;
         dragArmed_ = false;
     }
+    if (TreeViewItem* const* waiting = presses_.waiting(); waiting && isInside(*waiting, item)) presses_.forget();
     changed();
 }
 
@@ -523,17 +524,25 @@ bool TreeView::handleEvent(const SDL_Event& e) {
 
 VELO_NOINLINE bool TreeView::pressed(const SDL_MouseButtonEvent& button) {
     const bool left = button.button == SDL_BUTTON_LEFT;
+    // Only a left press on an item pairs with the next one into a
+    // double-click; any other press breaks the run
+    if (!left) presses_.forget();
     if (!left && !(button.button == SDL_BUTTON_RIGHT && onDragStarting)) return false;
     pressed_   = nullptr;
     dragArmed_ = false;
     const int x = toPixel(button.x), y = toPixel(button.y);
     TreeViewItem* item = itemAt(x, y);
-    if (!item || !item->isEnabled()) return false;
+    if (!item || !item->isEnabled()) {
+        presses_.forget();
+        return false;
+    }
     if (contains(chevronRect(*item), x, y)) {
+        presses_.forget();
         if (left) toggle(*item); // Without selecting it
         return left;
     }
-    if (onDragStarting && (!left || button.clicks != 2)) {
+    const bool again = left && presses_.press(button.clicks, item); // The second press of a double-click
+    if (onDragStarting && (!left || !again)) {
         // It may become a drag, which doesn't select: a left press selects
         // on release instead. A right press only ever drags (the context
         // menu is the window's).
@@ -546,7 +555,7 @@ VELO_NOINLINE bool TreeView::pressed(const SDL_MouseButtonEvent& button) {
     if (!left) return false;
     select(item);
     if (onItemClicked && selected_ == item) onItemClicked(*item);
-    if (button.clicks == 2 && selected_ == item) { // Unless a callback selected another item (or removed it)
+    if (again && selected_ == item) { // Unless a callback selected another item (or removed it)
         toggle(*item);
         if (onItemInvoked) onItemInvoked(*item);
     }

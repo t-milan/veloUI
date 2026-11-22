@@ -12,6 +12,9 @@
 #include <check.h>
 #include <sdl_events.h>
 
+#include <algorithm>
+#include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -696,8 +699,83 @@ TEST_CASE(tree_view_calls_on_item_clicked_for_every_press_on_a_row) {
     // A click that selects another item skips the double-click
     t.log.clear();
     t.tree.onItemClicked = [&](TreeViewItem&) { t.tree.setSelectedItem(t.documents); };
+    t.pressRow(*t.pictures, 1);
     t.pressRow(*t.pictures, 2);
     CHECK(t.log.empty());
+}
+
+// SDL counts on past 2 while the presses come fast: Windows pairs them, 1 and 2, 3 and 4...
+TEST_CASE(tree_view_double_clicks_pair_the_presses_of_a_run) {
+    TreeFixture t;
+    std::string invoked;
+    for (int clicks = 1; clicks <= 4; ++clicks) {
+        t.pressRow(*t.documents, clicks);
+        invoked += std::to_string(std::count(t.log.begin(), t.log.end(), "!Documents"));
+    }
+    CHECK_EQ(invoked, std::string("0112"));
+    CHECK_EQ(joined(t.log), std::string("+Documents !Documents -Documents !Documents"));
+    t.log.clear();
+    for (int clicks = 1; clicks <= 6; ++clicks) t.pressRow(*t.documents, clicks);
+    CHECK_EQ(static_cast<int>(std::count(t.log.begin(), t.log.end(), "!Documents")), 3);
+
+    // On another item it starts again: 1 on Documents, 2 and 3 on Pictures
+    t.layOut(); // Documents expanded
+    t.log.clear();
+    t.pressRow(*t.documents, 1);
+    t.pressRow(*t.pictures, 2);
+    CHECK(t.log.empty());
+    t.pressRow(*t.pictures, 3);
+    CHECK_EQ(joined(t.log), std::string("!Pictures"));
+
+    // So does a press on a chevron between
+    t.log.clear();
+    t.pressRow(*t.letters, 1);
+    t.pressChevron(*t.letters); // Its own count: 2
+    t.pressRow(*t.letters, 3);
+    CHECK_EQ(joined(t.log), std::string("+Letters"));
+    t.layOut();
+    t.pressRow(*t.letters, 4);
+    CHECK_EQ(joined(t.log), std::string("+Letters -Letters !Letters"));
+}
+
+TEST_CASE(tree_view_double_click_second_presses_alone_skip_the_drag) {
+    TreeFixture t;
+    t.tree.onDragStarting = [](TreeViewItem&, bool) -> std::optional<velo::DragData> { return std::nullopt; };
+    // The first press of each pair may become a drag (it waits for the release);
+    // the second acts on the press
+    CHECK(!t.pressRow(*t.pictures, 1));
+    CHECK(t.pressRow(*t.pictures, 2));
+    CHECK(!t.pressRow(*t.pictures, 3));
+    CHECK(t.pressRow(*t.pictures, 4));
+    CHECK_EQ(joined(t.log), std::string("!Pictures !Pictures"));
+}
+
+// Going down through folders by double-clicking one after another, however fast
+TEST_CASE(tree_view_double_clicks_one_after_another_while_the_items_are_replaced) {
+    TreeFixture t;
+    int folder = 0;
+    t.tree.onItemInvoked = [&](TreeViewItem& item) {
+        t.log.push_back("!" + item.text());
+        t.tree.clearItems(); // Another folder's
+        for (int i = 0; i < 3; ++i) t.tree.addItem("Folder " + std::to_string(++folder));
+        t.layOut();
+    };
+    t.pressRow(*t.pictures, 1);
+    t.pressRow(*t.pictures, 2);
+    t.pressRow(*t.tree.item(1), 3); // The first press of the next was the second of a double-click
+    t.pressRow(*t.tree.item(1), 4);
+    CHECK_EQ(joined(t.log), std::string("!Pictures !Folder 2"));
+
+    // An item removed between the two presses: the second, on what has its place now, starts again
+    t.log.clear();
+    t.pressRow(*t.tree.item(0), 1);
+    t.tree.removeItem(0);
+    t.tree.insertItem(0, std::make_unique<TreeViewItem>("Folder 7"));
+    t.layOut();
+    t.pressRow(*t.tree.item(0), 2);
+    CHECK(t.log.empty());
+    t.pressRow(*t.tree.item(0), 3);
+    CHECK_EQ(joined(t.log), std::string("!Folder 7"));
 }
 
 TEST_CASE(tree_view_item_text_styles) {

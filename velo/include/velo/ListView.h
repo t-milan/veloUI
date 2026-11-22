@@ -914,6 +914,15 @@ private:
         bool operator!=(const BoxTarget& o) const { return !(*this == o); }
     };
     BoxTarget boxTarget() const;
+
+    // What a left press was on, for pairing presses into double-clicks: a
+    // row, or a column's border in the header (row kNone)
+    struct PressTarget {
+        size_t row  = kNone;
+        int divider = -1;
+        bool operator==(const PressTarget& o) const { return row == o.row && divider == o.divider; }
+    };
+    detail::PressPairs<PressTarget> presses_;
     bool trackBox();         // After the pointer or the state changed: true if the cell to ask for did
     bool boxShown() const;   // Asks cellPressable if the answer it has is for another cell or stale
     void boxStale(size_t first, size_t last); // The data of these rows changed
@@ -960,7 +969,6 @@ private:
     SDL_Point dragFrom_   = {0, 0}; // Where it went down
     size_t dragRow_       = kNone;  // On which row
     size_t dropRow_       = kNone;  // The row with the drop highlight
-    size_t lastPressed_   = kNone; // The row of the last left press, for double-clicks
     Uint32 held_          = 0;     // The buttons pressed in the list view and not released yet (SDL_BUTTON_MASK)
     SDL_Cursor* cursor_   = nullptr; // The resize cursor, made when first needed
 

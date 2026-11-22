@@ -407,6 +407,48 @@ TEST_CASE(list_view_double_click_on_a_border_fits_the_column) {
              34 * kCharWidth + 2 * ListView::kRegular.cellPadding + ListView::kIconSize + ListView::kRegular.iconGap);
 }
 
+// A fast run of presses on a border pairs as on rows: 1 and 2, 3 and 4...
+TEST_CASE(list_view_double_clicks_on_a_border_pair_the_presses_of_a_run) {
+    ListFixture t;
+    t.name = [](size_t row) { return row == 7 ? std::string("A much longer name than the others") : "Item"; };
+    t.list.refresh();
+    const int y = 100 + kHeader / 2;
+    auto click = [&](int x, int clicks) {
+        t.press(x, y, clicks);
+        t.release(x, y);
+    };
+    click(210, 1);
+    click(210, 2);
+    CHECK_EQ(t.list.column(0)->width(), 296);
+    t.list.column(0)->setWidth(200); // From code: the border is back under the pointer
+    click(210, 3);
+    CHECK_EQ(t.list.column(0)->width(), 200);
+    click(210, 4);
+    CHECK_EQ(t.list.column(0)->width(), 296);
+    CHECK_EQ(t.logged(), std::string("resized 0 to 296; resized 0 to 296"));
+
+    // A press on a row and then on the border, or the other way round, is no double-click
+    t.list.column(0)->setWidth(200);
+    const SDL_Point row = t.at(0);
+    t.press(row.x, row.y, 1);
+    t.release(row.x, row.y);
+    click(210, 2);
+    CHECK_EQ(t.list.column(0)->width(), 200);
+    t.press(row.x, row.y, 3);
+    t.release(row.x, row.y);
+    CHECK(t.log.empty());
+    t.press(row.x, row.y, 4);
+    t.release(row.x, row.y);
+    CHECK_EQ(t.logged(), std::string("!0"));
+
+    // Nor are two presses on different borders
+    click(210, 1);
+    click(210 + 80, 2);
+    CHECK_EQ(t.list.column(0)->width(), 200);
+    CHECK_EQ(t.list.column(1)->width(), 80);
+    CHECK(t.log.empty());
+}
+
 TEST_CASE(list_view_header_clicks_and_sort_arrow) {
     ListFixture t;
     const int y = 100 + kHeader / 2;

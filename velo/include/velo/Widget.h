@@ -260,6 +260,36 @@ protected:
     ~TreeHost() = default;
 };
 
+// Pairs the left presses of a run into double-clicks as Windows does. SDL
+// counts the presses of a run (SDL_MouseButtonEvent::clicks: 1, 2, 3...)
+// for as long as each comes within the double-click time and radius of the
+// one before. A press is the second of a double-click when the press right
+// before it in that run was on the same target and was not a second itself:
+// so 1 and 2, 3 and 4... are double-clicks, and a press on another target
+// starts again. A press the widget doesn't see, elsewhere in the window,
+// breaks the run too, as SDL's count then skips one.
+template <class Target>
+class PressPairs {
+public:
+    // A left press with SDL's count, on target: whether it is the second of a double-click
+    bool press(Uint8 clicks, const Target& target) {
+        const bool second = open_ && clicks >= 2 && clicks == clicks_ + 1 && target == target_;
+        clicks_           = clicks;
+        target_           = target;
+        open_             = !second;
+        return second;
+    }
+    // A press on nothing that pairs, or another button: the next press starts again
+    void forget() { open_ = false; }
+    // The target of a first press that the next one may pair with, or null
+    const Target* waiting() const { return open_ ? &target_ : nullptr; }
+
+private:
+    Target target_{};
+    Uint8 clicks_ = 0;
+    bool open_    = false;
+};
+
 } // namespace detail
 
 // Layout runs in two passes, started by layoutTree():

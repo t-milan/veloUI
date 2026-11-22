@@ -353,6 +353,7 @@ void ListView::columnsChanged(bool widths) {
     if (!widths) {
         // Another set of columns: nothing held on to by index stays
         hotHeader_ = hotDivider_ = pressedHeader_ = resizing_ = -1;
+        if (const PressTarget* waiting = presses_.waiting(); waiting && waiting->divider >= 0) presses_.forget();
     }
     tipPart_ = tipMiss_ = 0;
     whole_.row = kNone;
@@ -699,7 +700,12 @@ void ListView::refreshRows(size_t first, size_t last) {
 void ListView::dataChanged() {
     ++dataVersion_;
     selection_.clear();
-    anchor_ = pendingSelect_ = lastPressed_ = kNone;
+    anchor_ = pendingSelect_ = kNone;
+    // A press on a row may still pair with the next one on the same row
+    // number: on the item that has that number now, as in Explorer
+    if (const PressTarget* waiting = presses_.waiting(); waiting && waiting->row != kNone && waiting->row >= count_) {
+        presses_.forget();
+    }
     dragArmed_ = false;
     dropRow_   = kNone; // Until the drag over it is asked again
     if (focused_ >= count_) focused_ = kNone;
@@ -1615,6 +1621,7 @@ VELO_NOINLINE bool ListView::pressedEditing(const SDL_MouseButtonEvent& button) 
     const int x = toPixel(button.x), y = toPixel(button.y);
     const bool left = button.button == SDL_BUTTON_LEFT;
     if (overEditor(x, y)) {
+        presses_.forget(); // Not a press on a row
         SDL_Event press;
         press.button = button;
         editor_.handleEvent(press);
@@ -1913,7 +1920,11 @@ VELO_NOINLINE bool ListView::pressed(const SDL_MouseButtonEvent& button) {
     const int x = toPixel(button.x), y = toPixel(button.y);
     if (!contains(bounds, x, y)) return false;
     const bool left = button.button == SDL_BUTTON_LEFT;
+    // Only a left press on a row or a column's border pairs with the next one
+    // into a double-click; any other press breaks the run
+    if (!left) presses_.forget();
     if (left && overBar(x, y)) {
+        presses_.forget();
         SDL_Event event;
         event.button = button;
         return ScrollViewer::handleEvent(event);
@@ -1925,7 +1936,7 @@ VELO_NOINLINE bool ListView::pressed(const SDL_MouseButtonEvent& button) {
     if (inHeader(x, y)) {
         if (!left) return false;
         if (const int divider = dividerAt(x, y); divider >= 0) {
-            if (button.clicks == 2) {
+            if (presses_.press(button.clicks, {kNone, divider})) {
                 resizing_ = -1;
                 const int before = columns_[divider]->width_;
                 autoSizeColumn(divider);
@@ -1940,10 +1951,14 @@ VELO_NOINLINE bool ListView::pressed(const SDL_MouseButtonEvent& button) {
             updateCursor();
             return true;
         }
+        presses_.forget();
         pressedHeader_ = headerAt(x, y);
         return pressedHeader_ >= 0;
     }
-    if (!contains(viewport(), x, y)) return false; // The corner between the bars
+    if (!contains(viewport(), x, y)) { // The corner between the bars
+        presses_.forget();
+        return false;
+    }
 
     const SDL_Keymod mods = SDL_GetModState();
     const bool ctrl = (mods & SDL_KMOD_CTRL) != 0, shift = (mods & SDL_KMOD_SHIFT) != 0;
@@ -1975,13 +1990,13 @@ VELO_NOINLINE bool ListView::pressed(const SDL_MouseButtonEvent& button) {
     }
     if (row == kNone) {
         // The background, below the last row or right of the last column
-        pendingSelect_ = lastPressed_ = kNone;
+        pendingSelect_ = kNone;
+        presses_.forget();
         if (!ctrl && !shift && selection_.clear()) selectionChanged();
         armRect(x, y, ctrl, shift); // Dragged from here, it draws a rectangle
         return true;
     }
-    const bool again       = button.clicks == 2 && lastPressed_ == row;
-    lastPressed_           = row;
+    const bool again       = presses_.press(button.clicks, {row, -1}); // The second press of a double-click
     const unsigned version = dataVersion_;
     if (onItemPressed) {
         // The app may take it: then nothing more happens until the release,

@@ -94,6 +94,15 @@ pane. To show the whole text, give the item a tooltip with it.
   chevron expands or collapses its item without selecting it. Double-clicking
   a row expands or collapses it and calls `onItemInvoked`. A right-click
   doesn't select: it opens the context menu of the item under it.
+- **Double-clicks** pair up as in Windows: a left press is the second of a
+  double-click when the press right before it was on the same item, within
+  the system's double-click time and distance, and was not itself the
+  second of a double-click. In one fast run of presses on an item (SDL
+  counts on in `SDL_MouseButtonEvent::clicks`: 1, 2, 3, 4...), presses 1
+  and 2, 3 and 4 are two double-clicks. A press on another item, a chevron,
+  below the rows, with another button or elsewhere in the window starts
+  again, and so does removing the item pressed: the next press is a first
+  one, even if another item has its place.
 - **Up/Down** select the previous or next row, **Home/End** the first or last,
   and **PgUp/PgDn** a page of rows up or down (as many as the scroll viewer
   shows). At either end they do nothing, so the scroll viewer doesn't scroll

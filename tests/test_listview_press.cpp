@@ -431,6 +431,140 @@ TEST_CASE(list_view_item_press_in_the_other_views_has_no_column) {
     }
 }
 
+// --- Double-clicks ---
+
+namespace {
+
+// What onItemPressed was told of each press's clicks, as "1212"
+std::string clicksOf(const std::vector<ListView::ItemPress>& presses) {
+    std::string out;
+    for (const ListView::ItemPress& press : presses) out += std::to_string(press.clicks);
+    return out;
+}
+
+std::string joined(const std::vector<std::string>& parts) {
+    std::string out;
+    for (const std::string& part : parts) out += (out.empty() ? "" : "; ") + part;
+    return out;
+}
+
+} // namespace
+
+// SDL counts on past 2 while the presses come fast: Windows pairs them, 1 and 2, 3 and 4...
+TEST_CASE(list_view_double_clicks_pair_the_presses_of_a_run) {
+    Files t;
+    for (const ListViewMode mode : {ListViewMode::Details, ListViewMode::Icons, ListViewMode::List, ListViewMode::Tiles}) {
+        t.list.setViewMode(mode);
+        t.run();
+        const SDL_Point p = t.at(3);
+        // Presses 1 to 4: invoked after the second and the fourth
+        t.presses.clear();
+        t.log.clear();
+        std::string invoked;
+        for (int clicks = 1; clicks <= 4; ++clicks) {
+            t.clickAt(p, SDL_KMOD_NONE, clicks);
+            invoked += std::to_string(t.log.size());
+        }
+        CHECK_EQ(invoked, std::string("0112"));
+        CHECK_EQ(clicksOf(t.presses), std::string("1212"));
+        CHECK_EQ(joined(t.log), std::string("invoked 3; invoked 3"));
+
+        // 1 to 6: three double-clicks
+        t.presses.clear();
+        t.log.clear();
+        for (int clicks = 1; clicks <= 6; ++clicks) t.clickAt(p, SDL_KMOD_NONE, clicks);
+        CHECK_EQ(t.log.size(), size_t{3});
+        CHECK_EQ(clicksOf(t.presses), std::string("121212"));
+    }
+}
+
+TEST_CASE(list_view_double_click_starts_again_on_another_row) {
+    Files t;
+    // 1 on row 5, then 2 and 3 on row 6: row 6 is invoked once, after the third
+    t.clickAt(t.at(5), SDL_KMOD_NONE, 1);
+    t.clickAt(t.at(6), SDL_KMOD_NONE, 2);
+    CHECK(t.log.empty());
+    t.clickAt(t.at(6), SDL_KMOD_NONE, 3);
+    CHECK_EQ(joined(t.log), std::string("invoked 6"));
+    CHECK_EQ(clicksOf(t.presses), std::string("112"));
+
+    // A press elsewhere in the window between (on the text box) breaks the run:
+    // SDL's count goes on past what the list view saw
+    t.log.clear();
+    const SDL_Rect box = t.box.bounds;
+    t.clickAt(t.at(5), SDL_KMOD_NONE, 1);
+    t.clickAt({box.x + 5, box.y + box.h / 2}, SDL_KMOD_NONE, 2);
+    t.clickAt(t.at(5), SDL_KMOD_NONE, 3);
+    CHECK(t.log.empty());
+    t.clickAt(t.at(5), SDL_KMOD_NONE, 4);
+    CHECK_EQ(joined(t.log), std::string("invoked 5"));
+
+    // So does a press of another button, on the same row
+    t.log.clear();
+    t.clickAt(t.at(5), SDL_KMOD_NONE, 1);
+    t.down(t.at(5), 1, SDL_BUTTON_RIGHT);
+    t.up(t.at(5), SDL_BUTTON_RIGHT);
+    t.clickAt(t.at(5), SDL_KMOD_NONE, 2);
+    CHECK(t.log.empty());
+
+    // And a press on the background
+    t.clickAt(t.at(5), SDL_KMOD_NONE, 1);
+    t.clickAt(t.beside(5), SDL_KMOD_NONE, 2);
+    t.clickAt(t.at(5), SDL_KMOD_NONE, 3);
+    CHECK(t.log.empty());
+    t.clickAt(t.at(5), SDL_KMOD_NONE, 4);
+    CHECK_EQ(joined(t.log), std::string("invoked 5"));
+}
+
+// Going down through folders by double-clicking one after another, however fast
+TEST_CASE(list_view_double_clicks_one_after_another_while_the_rows_are_replaced) {
+    Files t;
+    t.list.onItemInvoked = [&](size_t row) {
+        t.log.push_back("invoked " + std::to_string(row));
+        t.list.setItemCount(20 + row); // The folder's contents
+    };
+    t.clickAt(t.at(2), SDL_KMOD_NONE, 1);
+    t.clickAt(t.at(2), SDL_KMOD_NONE, 2);
+    CHECK_EQ(t.list.itemCount(), size_t{22});
+    // The first press of the next was the second of a double-click, on another row
+    t.clickAt(t.at(3), SDL_KMOD_NONE, 3);
+    t.clickAt(t.at(3), SDL_KMOD_NONE, 4);
+    // And at the same place
+    t.clickAt(t.at(3), SDL_KMOD_NONE, 5);
+    t.clickAt(t.at(3), SDL_KMOD_NONE, 6);
+    CHECK_EQ(joined(t.log), std::string("invoked 2; invoked 3; invoked 3"));
+    CHECK_EQ(clicksOf(t.presses), std::string("121212"));
+}
+
+// A file appears in the folder between the two presses: the double-click is
+// on the row that has that number now
+TEST_CASE(list_view_double_click_across_a_change_of_the_rows) {
+    Files t;
+    t.clickAt(t.at(5), SDL_KMOD_NONE, 1);
+    t.list.setItemCount(41);
+    t.run();
+    t.clickAt(t.at(5), SDL_KMOD_NONE, 2);
+    CHECK_EQ(joined(t.log), std::string("invoked 5"));
+    CHECK_EQ(clicksOf(t.presses), std::string("12"));
+
+    t.log.clear();
+    t.clickAt(t.at(5), SDL_KMOD_NONE, 1);
+    t.list.refresh();
+    t.clickAt(t.at(5), SDL_KMOD_NONE, 2);
+    CHECK_EQ(joined(t.log), std::string("invoked 5"));
+
+    // Unless the row went past the end meanwhile, even if it came back
+    t.log.clear();
+    t.clickAt(t.at(9), SDL_KMOD_NONE, 1);
+    t.list.setItemCount(5);
+    t.list.setItemCount(40);
+    t.run();
+    t.clickAt(t.at(9), SDL_KMOD_NONE, 2);
+    CHECK(t.log.empty());
+    t.clickAt(t.at(9), SDL_KMOD_NONE, 3);
+    CHECK_EQ(joined(t.log), std::string("invoked 9"));
+}
+
 // --- The outline ---
 
 TEST_CASE(list_view_outline_follows_the_pointer_and_ctrl) {

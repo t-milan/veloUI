@@ -380,6 +380,7 @@ private:
     bool dragArmed_         = false;   // That press may become a drag
     bool dragRight_         = false;   // It is with the right button
     SDL_Point dragFrom_     = {0, 0};  // Where it went down
+    detail::PressPairs<TreeViewItem*> presses_; // Left presses on items, paired into double-clicks
     TTF_Font* font_         = nullptr; // The rows' font, from the last paint: the drag image's
     SDL_Point pointer_      = {-1, -1};
     bool monochrome_        = false;

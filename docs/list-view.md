@@ -124,7 +124,8 @@ Columns come from markup or from `addColumn(header, width)` and
   its minimum width, and the columns after it move. Double-clicking the
   border fits the column to its header and the widest of its cells among the
   rows in view (not the whole list, which would mean asking for every row);
-  `autoSizeColumn(column)` does the same from code. `onColumnResized(column,
+  `autoSizeColumn(column)` does the same from code; the presses pair up
+  as on rows ([double-clicks](#double-clicks)). `onColumnResized(column,
   width)` runs once when a drag ends and after a double-click, with the new
   width in logical pixels, so the app can save it. `setWidth()` runs no
   callback.
@@ -408,7 +409,7 @@ Mouse:
   nothing (with Ctrl or Shift held, the
   selection stays). Dragged from there, it
   [draws a rectangle](#selecting-by-dragging-a-rectangle).
-- A double-click on a row calls `onItemInvoked(row)`.
+- A [double-click](#double-clicks) on a row calls `onItemInvoked(row)`.
 - Before any of this, `onItemPressed` may
   [take a left press on an item](#taking-a-press-on-a-cell): then none of it
   happens.
@@ -455,6 +456,34 @@ edit box's.
 `singleselect="true"` (`setSingleSelect(true)`) keeps it to one row: Shift
 and Ctrl+A no longer select more, Ctrl+press still deselects, and no
 rectangle is drawn.
+
+### Double-clicks
+
+Presses pair up into double-clicks as in Windows, so that going down
+through folders by double-clicking one after another works however fast
+the user goes:
+
+- A left press is the **second of a double-click** when the press right
+  before it was on the same row (or the same column's border in the
+  header), within the system's double-click time and distance, and was not
+  itself the second of a double-click. SDL counts such a run of presses on
+  in `SDL_MouseButtonEvent::clicks` (1, 2, 3, 4...); the list view pairs
+  them: in one fast run on a row, presses 1 and 2, 3 and 4, 5 and 6 are
+  three double-clicks.
+- A press on **another row** starts again: it is a first press, and a
+  second one on that row is a double-click on it, however SDL counted them.
+- So does any press between the two that isn't on the same row: on the
+  background, the header, a bar, the edit box, with another button, or
+  elsewhere in the window.
+- If the rows change between the two presses (`setItemCount()`,
+  `refresh()`), the second still makes a double-click if it lands on the
+  same row number: on the row that has that number now, which may be
+  another item by then, as the item under the pointer can be in Explorer.
+  If the rows went down past that number meanwhile, it starts again.
+
+The second press of a double-click calls `onItemInvoked(row)` (not with Ctrl
+held), starts no drag and draws no rectangle; `ItemPress::clicks` is 2 for
+it, and 1 for every other press. The same goes for every view.
 
 ### Selecting by dragging a rectangle
 
@@ -610,7 +639,7 @@ It is told, in an `ItemPress`:
 | `row`    | The item                                                        |
 | `column` | In details, the index of the column whose cell the pointer is in, as `cellRect()` has it: the icon and the padding at the left of the first shown column are that column's, and hidden columns take no room but keep their indexes, as for `cellText`. -1 in the other views, where an item has no columns |
 | `mods`   | The modifier keys, as `SDL_GetModState()` has them               |
-| `clicks` | 1, or 2 for the second press of a double-click on the same item  |
+| `clicks` | 1, or 2 for the second press of a [double-click](#double-clicks) on the same item: in a fast run of presses, 1, 2, 1, 2... |
 | `at`     | Where, in window coordinates                                     |
 
 **Returning true takes the press.** The selection, the focused row and the
