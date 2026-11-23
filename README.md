@@ -5,6 +5,98 @@ while staying light enough for old hardware. UIs are declared in a XAML-like
 markup, and application logic follows Model–View–Presenter so it can be tested
 without a window.
 
+## Getting started
+
+A window with a label and a button, declared in markup and wired up in C++:
+
+```cpp
+#include <velo/Application.h>
+#include <velo/Widgets.h>
+
+#include <SDL3/SDL_main.h> // Entry point: WinMain on Windows
+
+int main(int argc, char* argv[]) {
+    velo::Application app(argc > 1 ? argv[1] : nullptr); // Font; null for the system default
+    velo::Window& window = app.createWindow(R"xaml(
+        <Window title="Hello" width="300" height="140">
+            <StackPanel padding="20" spacing="12">
+                <Label id="msg" text="Not clicked yet" />
+                <Button id="btn" text="Click me" />
+            </StackPanel>
+        </Window>
+    )xaml");
+
+    auto* msg = window.getById<velo::Label>("msg");
+    auto* btn = window.getById<velo::Button>("btn");
+    btn->onClick = [&] {
+        msg->setText("Clicked!"); // The window lays out again and repaints
+    };
+
+    return app.run(); // Returns once the last window has closed
+}
+```
+
+### Adding VeloUI to your project
+
+Put VeloUI in your source tree (a copy, or a git submodule) and add it with
+`add_subdirectory()`. That builds just the library, not VeloUI's examples
+and tests, and on MinGW downloads SDL3 and SDL3_ttf as described under
+[Building](#building), unless your project has found SDL3 already:
+
+```cmake
+cmake_minimum_required(VERSION 3.21) # For velo_copy_runtime_dlls()
+project(hello LANGUAGES CXX)
+
+add_subdirectory(external/VeloUI) # Wherever you put it
+
+add_executable(hello WIN32 main.cpp)
+target_link_libraries(hello PRIVATE velo::velo)
+velo_copy_runtime_dlls(hello)
+```
+
+- `WIN32` makes it a GUI program on Windows, without a console window.
+  `SDL_main.h` supplies its `WinMain` entry point, so include it in the file
+  that defines `main`.
+- `velo_copy_runtime_dlls()` copies `SDL3.dll` and `SDL3_ttf.dll` next to the
+  program after each build, so it starts from the build folder. In your own
+  project it needs CMake 3.21 or newer; VeloUI itself needs 3.16.
+- With MinGW, linking `velo::velo` also links the GCC runtime statically, so
+  the program doesn't depend on whichever `libstdc++-6.dll` comes first on
+  `PATH`.
+
+There's no install step yet, so `find_package(VeloUI)` isn't supported.
+
+### Errors
+
+`Application` initializes SDL and throws `std::runtime_error` if it can't;
+`createWindow()` throws `velo::MarkupError` for markup with mistakes. A
+`WIN32` program has no console to print an uncaught exception to, so it
+would just end without a word. The examples catch exceptions in `main` and
+show them with SDL's native message box, which needs no window or font and
+adds well under 1 KB:
+
+```cpp
+int main(int argc, char* argv[]) try {
+    velo::Application app;
+    // ...
+    return app.run();
+} catch (const std::exception& e) {
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Hello", e.what(), nullptr);
+    return 1;
+}
+```
+
+### Changing what a window shows
+
+Widget setters (`setText()`, `setWidth()`, `setMargin()`, `setChecked()`,
+`addItem()`...) tell their window to re-run layout (a new label text may
+change its size) or just repaint, and do nothing when the value is
+unchanged. Redraws caused by input (hover, press) are tracked too. The few
+public fields left (`id`, `tabStop`, callbacks such as `onClick`) don't change
+what a window shows. For anything beyond a toy,
+put the logic in a Presenter behind a View interface, as `examples/diagnostics`
+does, so it can be tested without SDL.
+
 ## Design
 
 - **0% CPU at idle.** The loop blocks in `SDL_WaitEvent` instead of spinning at
@@ -167,10 +259,10 @@ Only the Windows/MinGW build has been tested so far.
 
 | Option               | Default | Effect                     |
 | -------------------- | ------- | -------------------------- |
-| `VELO_BUILD_EXAMPLES` | `ON`   | Build `examples/`          |
-| `VELO_BUILD_TESTS`    | `ON`   | Build tests and register them with CTest |
+| `VELO_BUILD_EXAMPLES` | `ON` when built on its own, `OFF` when added to a project | Build `examples/` |
+| `VELO_BUILD_TESTS`    | `ON` when built on its own, `OFF` when added to a project | Build tests and register them with CTest |
 | `VELO_BUILD_BENCHMARKS` | `OFF` | Build `velo_bench` (see [Benchmarks](docs/benchmarks.md)) |
-| `VELO_FETCH_SDL`      | `ON` with MinGW, otherwise `OFF` | Download the SDL3/SDL3_ttf MinGW packages into `external/` |
+| `VELO_FETCH_SDL`      | `ON` with MinGW unless SDL3 was found already, otherwise `OFF` | Download the SDL3/SDL3_ttf MinGW packages into VeloUI's `external/` |
 
 ## Running
 
@@ -200,72 +292,6 @@ ctest --test-dir build --output-on-failure
 tests on SDL's offscreen "dummy" video driver, so nothing appears on screen.
 `diagnostics_tests` drives the example's Presenter through a fake View,
 without velo or SDL. See [Testing](docs/testing.md) for what they cover.
-
-## Using the library
-
-```cpp
-#include <velo/Application.h>
-#include <velo/Widgets.h>
-
-#include <SDL3/SDL_main.h> // Entry point: WinMain on Windows
-
-int main(int argc, char* argv[]) {
-    velo::Application app(argc > 1 ? argv[1] : nullptr); // Font; null for the system default
-    velo::Window& window = app.createWindow(R"xaml(
-        <Window title="Hello" width="300" height="140">
-            <StackPanel padding="20" spacing="12">
-                <Label id="msg" text="Not clicked yet" />
-                <Button id="btn" text="Click me" />
-            </StackPanel>
-        </Window>
-    )xaml");
-
-    auto* msg = window.getById<velo::Label>("msg");
-    auto* btn = window.getById<velo::Button>("btn");
-    btn->onClick = [&] {
-        msg->setText("Clicked!"); // The window lays out again and repaints
-    };
-
-    return app.run(); // Returns once the last window has closed
-}
-```
-
-Link against `velo::velo`. `WIN32` makes it a GUI program on Windows, without
-a console window; `SDL_main.h` supplies its `WinMain` entry point, so include
-it in the file that defines `main`:
-
-```cmake
-add_executable(hello WIN32 main.cpp)
-target_link_libraries(hello PRIVATE velo::velo)
-velo_copy_runtime_dlls(hello)
-```
-
-`Application` initializes SDL and throws `std::runtime_error` if it can't;
-`createWindow()` throws `velo::MarkupError` for markup with mistakes. A
-`WIN32` program has no console to print an uncaught exception to, so it
-would just end without a word. The examples catch exceptions in `main` and
-show them with SDL's native message box, which needs no window or font and
-adds well under 1 KB:
-
-```cpp
-int main(int argc, char* argv[]) try {
-    velo::Application app;
-    // ...
-    return app.run();
-} catch (const std::exception& e) {
-    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Hello", e.what(), nullptr);
-    return 1;
-}
-```
-
-Widget setters (`setText()`, `setWidth()`, `setMargin()`, `setChecked()`,
-`addItem()`...) tell their window to re-run layout (a new label text may
-change its size) or just repaint, and do nothing when the value is
-unchanged. Redraws caused by input (hover, press) are tracked too. The few
-public fields left (`id`, `tabStop`, callbacks such as `onClick`) don't change
-what a window shows. For anything beyond a toy,
-put the logic in a Presenter behind a View interface, as `examples/diagnostics`
-does, so it can be tested without SDL.
 
 ## Documentation
 

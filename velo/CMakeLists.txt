@@ -44,6 +44,12 @@ if(WIN32)
     target_link_libraries(velo PRIVATE ole32 shell32 uuid) # Drag and drop between programs
 endif()
 
+# Programs that link velo, in other projects too, bake in the GCC runtime
+# as VeloUI's own do (see the top-level CMakeLists.txt)
+if(MINGW)
+    target_link_options(velo INTERFACE -static-libgcc -static-libstdc++)
+endif()
+
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(velo PRIVATE -Wall -Wextra)
 endif()
