@@ -1,9 +1,15 @@
 # VeloUI documentation
 
-Start with the [README](../README.md) for building VeloUI and a first program.
+Start with the [README](../README.md) for a first program and adding VeloUI
+to a project, then [Concepts](concepts.md).
 
 ## Guides
 
+- [Concepts](concepts.md): the Application and its windows, markup and the
+  widget tree, callbacks, setters and repainting, threads and structuring
+  an app
+- [Custom widgets](custom-widgets.md): writing a widget of your own, from
+  measuring and drawing to the mouse, keys and markup
 - [Markup reference](markup.md): elements, attributes, an app's own widgets
   as elements, and markup errors
 - [Layout](layout.md): the two layout passes, `StackPanel`, `Grid`,

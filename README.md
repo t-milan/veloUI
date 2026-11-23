@@ -5,6 +5,44 @@ while staying light enough for old hardware. UIs are declared in a XAML-like
 markup, and application logic follows Model–View–Presenter so it can be tested
 without a window.
 
+![The layout demo in the light and dark themes](docs/images/layout-demo.png)
+
+## Features
+
+- **Markup** declares windows in a XAML-like language, with errors that
+  give the line and column, and an app's own widgets as elements; see the
+  [Markup reference](docs/markup.md).
+- **Layout** with `StackPanel`, `Grid` and splitters, `Border`, margins,
+  wrapping text and `ScrollViewer`s that can glide; see
+  [Layout](docs/layout.md) and [Scrolling](docs/scrolling.md).
+- **Controls**: buttons, text boxes with suggestions, check boxes, radio
+  buttons, combo boxes, sliders, toolbars of SVG, PNG or BMP icon buttons,
+  and an address bar of breadcrumbs, as in Explorer; see
+  [Text boxes](docs/text-boxes.md), [Choices](docs/choices.md),
+  [Toolbars](docs/toolbars.md) and [Breadcrumb bars](docs/breadcrumb-bar.md).
+- **Tabs** on any side, reordered, renamed and closed by the user, and
+  dragged between windows; see [Tabs](docs/tabs.md).
+- **Tree and list views**: a tree that loads children as they expand, and
+  an Explorer-like list view for any number of rows, in details, icons,
+  list and tiles views; see [Tree views](docs/tree-view.md) and
+  [List views](docs/list-view.md).
+- **Menus, context menus and tooltips** with access keys and shortcuts;
+  see [Menus](docs/menus.md).
+- **Windows and dialogs**: any number of windows, modal dialogs and message
+  boxes that never block the event loop, a custom title bar that behaves
+  natively, and single-instance apps; see
+  [Windows and dialogs](docs/windows-and-dialogs.md).
+- **Drag and drop** of list and tree items, within the app and to and from
+  other programs; see [Drag and drop](docs/drag-and-drop.md).
+- **Windows 11's look**: light and dark themes that follow the system,
+  Windows 11's type ramp, and sharp drawing at every display scale; see
+  [Themes](docs/themes.md) and [High DPI](docs/high-dpi.md).
+- **Native keyboard behavior**: Tab order, default and cancel buttons, and
+  the keys each control has on Windows; see
+  [Keyboard focus](docs/keyboard-focus.md).
+- **Testable**: app logic can follow Model-View-Presenter, and UI tests run
+  headless on SDL's offscreen driver; see [Testing](docs/testing.md).
+
 ## Getting started
 
 A window with a label and a button, declared in markup and wired up in C++:
@@ -97,105 +135,26 @@ what a window shows. For anything beyond a toy,
 put the logic in a Presenter behind a View interface, as `examples/diagnostics`
 does, so it can be tested without SDL.
 
-## Design
+## How it works
 
-- **0% CPU at idle.** The loop blocks in `SDL_WaitEvent` instead of spinning at
-  60 FPS, drains all queued events with `SDL_PollEvent`, then repaints at most
-  once and only if something changed. A fast mouse over a button costs one
-  redraw per batch of events, not one per event. A text box's caret blinks
-  by waking the loop on a timeout, and stops blinking after 10 s without
-  input, so an idle window with a focused text box sleeps too.
-- **Retained widget tree.** Widgets keep their geometry and hover/press state;
-  `handleEvent` returns whether a redraw is needed.
-- **Two-pass layout.** Widgets measure their desired size in the space
-  their parent has for them, then parents arrange them in slots with
-  alignment. Layout only re-runs on resize or
-  when a setter changes something that can affect sizes (a new text), not on
-  every hover repaint; see [Layout](docs/layout.md).
-- **Cached text.** Each widget holds its rendered text as an `SDL_Texture`
-  and only re-runs `TTF_RenderText_Blended` when the text or color changes.
-- **Zero-dependency markup parser.** A single-pass `std::string_view` parser,
-  no XML library.
-- **Renderer choice.** Uses SDL's software renderer, which opens a window in
-  well under a millisecond and a few MB; `renderer="hardware"` opts into the
-  GPU renderer with vsync for large or maximized windows, falling back to
-  software when acceleration is unavailable.
-- **MVP.** Models and Presenters have no SDL dependency; only the concrete View
-  touches widgets.
-- **High DPI.** Every window draws its UI at its monitor's scale (125%,
-  150%, ...): text is rendered at the larger size and borders, corners and
-  glyphs are drawn for it, so nothing is stretched or blurry. Sizes in markup
-  are logical pixels; see [High DPI](docs/high-dpi.md).
-- **Custom window chrome.** Windows are borderless with a title bar drawn by
-  VeloUI (icon, title, minimize/maximize/close) that still behaves natively;
-  see [Window chrome](docs/window-chrome.md).
-- **Menu bar.** An optional `File`/`Edit`/`Help` style menu bar with dropdowns,
-  access keys, shortcuts, item icons and native keyboard and mouse behavior, room
-  for a widget after the menus, and an optional line under the row that
-  folder tabs there open onto; see
-  [Menus](docs/menus.md).
-- **Context menus and tooltips.** Any widget can have a right-click menu,
-  also opened with Shift+F10 or the Menu key, and a tooltip; a panel's covers
-  the widgets inside it. Text boxes come with Cut, Copy and Paste. See
-  [Context menus](docs/context-menus.md) and [Tooltips](docs/tooltips.md).
-- **Windows and dialogs.** Any number of windows, modal dialogs and message
-  boxes in VeloUI's style. Dialogs never block the event loop: results arrive
-  in callbacks; see [Windows and dialogs](docs/windows-and-dialogs.md).
-- **Keyboard focus.** Tab and Shift+Tab move between the widgets that take
-  focus, Space and Enter press buttons, and Enter and Esc reach a dialog's
-  default and cancel buttons; see [Keyboard focus](docs/keyboard-focus.md).
-- **Themes.** Windows 11 light and dark, following the OS's dark mode as it
-  changes, plus a classic and a Nord theme; see [Themes](docs/themes.md).
-- **Text styles.** Labels in caption, caption strong, body, body strong,
-  subtitle and title styles after Windows 11's type ramp, using a variable
-  font's own weights and optical sizes; see [Text styles](docs/text-styles.md).
-  Labels can wrap their text to the width they get; see
-  [Wrapping](docs/layout.md#wrapping).
-- **Text entry.** A single-line `TextBox` with selection, clipboard, undo and
-  word movement that behaves like a native edit box, and a list of
-  suggestions the app gives it as the user types; see [Text boxes](docs/text-boxes.md).
-- **Choices.** `CheckBox`, `RadioButton` groups and a `ComboBox` drop-down
-  list with native mouse and keyboard behavior; see
-  [Check boxes, radio buttons and combo boxes](docs/choices.md).
-- **Toolbars.** Flat `IconButton`s showing PNG, BMP or SVG icons (SVG
-  sharp at any scale, monochrome icons following the theme), checkable,
-  grouped like radio buttons or dropping down a menu, and a Windows 11
-  style `Slider`; see
-  [Icon buttons, images and sliders](docs/toolbars.md).
-- **Address bars.** A `BreadcrumbBar` shows a path as crumbs, as Windows
-  Explorer does: click one to go there, its chevron for a menu the app
-  fills (20,000 subfolders scroll), or beside them to type a path; see
-  [Breadcrumb bars](docs/breadcrumb-bar.md).
-- **Margins and scrolling.** Any widget can have a `margin`, and a
-  `ScrollViewer` scrolls its content with Windows 11 style scroll bars, the
-  wheel and the keyboard (optionally gliding smoothly), follows the
-  keyboard focus, reports its scroll position, passes on Ctrl+wheel for
-  zooming and can show a range of the app's own on its bar; see
-  [Margins](docs/layout.md#margins) and [Scrolling](docs/scrolling.md).
-- **Tabs.** A `TabControl` with horizontal or vertical tabs on any side,
-  Qt-like folder tabs or Windows 11 selector tabs, regular or compact,
-  optionally reordered by dragging, renamed by double-clicking and closed
-  with close buttons, with a strip that can hide while there is only one
-  tab or live outside the control in a `TabStrip`, e.g. in the menu bar's
-  row; see
-  [Tabs](docs/tabs.md).
-- **Tree views.** A collapsible `TreeView` of items with icons, expanded and
-  collapsed with the mouse or the keys of Windows' tree view, items that load
-  their children when first expanded, and per-item tooltips and context
-  menus, in regular or compact rows; only the rows in view are drawn. See
-  [Tree views](docs/tree-view.md).
-- **List views.** A details view like Explorer's, `ListView`, for any number
-  of rows: the app says how many there are and supplies the texts and icons
-  of the rows in view, so a million rows cost what forty do. Resizable
-  columns with sort arrows, Explorer's multiple selection with the mouse and
-  keys, also by dragging a rectangle over the rows, type-ahead, tooltips for
-  texts that are cut short, and renaming in place: a text box over a cell,
-  as Explorer's F2. The app can take a press on a cell for a command of its
-  own, such as Ctrl+click on a file's type to select all of that type, and
-  the cells that take one are outlined under the pointer. The same items show as icons of any size up to 256 px
-  (thumbnails for pictures, asked for at the size drawn), as a list of small
-  icons, or as tiles. See
-  [List views](docs/list-view.md).
+- **0% CPU at idle.** The event loop sleeps in `SDL_WaitEvent` instead of
+  spinning at 60 FPS, handles everything queued when it wakes, then lays
+  out and repaints only the windows that changed, at most once. A fast mouse
+  over a button costs one redraw per batch of events, not one per event. A
+  text box's caret blinks by waking the loop on a timeout, and stops after
+  10 s without input.
+- **Retained widget tree.** Widgets keep their geometry and state between
+  frames. Layout runs in two passes (measure, then arrange) and only when
+  something that can change sizes changed, not on every hover repaint; see
+  [Layout](docs/layout.md).
+- **Cached text.** Each widget keeps its rendered text as an `SDL_Texture`
+  and renders it again only when the text, color or font changes.
+- **Zero-dependency markup parser.** A single-pass `std::string_view`
+  parser, no XML library.
+- **Software rendering by default.** SDL's software renderer opens a window
+  in well under a millisecond and a few MB; `renderer="hardware"` opts into
+  the GPU, with vsync, for large or maximized windows (see
+  [Benchmarks](docs/benchmarks.md)).
 
 ## Project layout
 
@@ -295,7 +254,9 @@ without velo or SDL. See [Testing](docs/testing.md) for what they cover.
 
 ## Documentation
 
-The [docs](docs/README.md) cover each part of the library in depth:
+The [docs](docs/README.md) cover each part of the library in depth. New to
+VeloUI? Start with [Concepts](docs/concepts.md), then
+[Custom widgets](docs/custom-widgets.md) once the built-in ones aren't enough.
 
 - [Markup reference](docs/markup.md)
 - [Layout](docs/layout.md) and [Scrolling](docs/scrolling.md)
