@@ -60,11 +60,11 @@ compact rows (about 28 in view), `software` renderer:
 | Operation                                 | Time     |
 | ----------------------------------------- | -------- |
 | `setItemCount()`, 100 or 1,000,000 rows   | ~55 ns   |
-| Repaint, nothing changed                  | ~30 µs   |
+| Repaint, nothing changed                  | ~30 Âµs   |
 | Scroll a row and repaint                  | ~0.2 ms  |
 | Scroll a page, or jump anywhere, and repaint | ~1.5 ms |
 
-A page of new rows is about 110 texts to render, ~13 µs each; dragging the
+A page of new rows is about 110 texts to render, ~13 Âµs each; dragging the
 thumb through the whole list costs that per frame at most.
 
 ### Smooth scrolling
