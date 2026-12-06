@@ -50,14 +50,33 @@ enum class TextStyle { Body, Caption, BodyStrong, Subtitle, Title, CaptionStrong
 using StyleFonts = std::function<TTF_Font*(TextStyle)>;
 
 struct RenderContext {
-    SDL_Renderer* renderer = nullptr;
-    TTF_Font* font         = nullptr; // TextStyle::Body
+    SDL_Renderer* renderer                 = nullptr;
+    mutable SDL_PropertiesID rendererProps = 0; // Cached SDL_GetRendererProperties(renderer); 0 queries on demand
+    TTF_Font* font                         = nullptr; // TextStyle::Body
     Theme theme;
-    TTF_Font* captionFont  = nullptr; // Smaller font for window chrome; falls back to font
-    bool focusVisible      = false;   // Draw focus rings: the keyboard was used to move focus
-    float scale            = 1.0f;    // Window pixels per logical pixel; the fonts are sized for it
+    TTF_Font* captionFont                  = nullptr; // Smaller font for window chrome; falls back to font
+    bool focusVisible                      = false;   // Draw focus rings: the keyboard was used to move focus
+    float scale                            = 1.0f;    // Window pixels per logical pixel; the fonts are sized for it
     StyleFonts styleFonts;
     StyleFonts italicFonts; // The italics of the text styles, Body's included
+    mutable SDL_Renderer* cachedFor        = nullptr;
+    mutable bool softwareRenderer          = false;
+
+    SDL_PropertiesID rendererProperties() const {
+        if (!renderer) return 0;
+        if (cachedFor != renderer) {
+            if (cachedFor || !rendererProps) rendererProps = SDL_GetRendererProperties(renderer);
+            cachedFor        = renderer;
+            const char* name = SDL_GetRendererName(renderer);
+            softwareRenderer = name && SDL_strcmp(name, SDL_SOFTWARE_RENDERER) == 0;
+        }
+        return rendererProps;
+    }
+    bool isSoftwareRenderer() const {
+        if (cachedFor != renderer) rendererProperties();
+        return softwareRenderer;
+    }
+    TTF_Font* chromeFont() const { return captionFont ? captionFont : font; }
 
     // The font for style; falls back to font
     TTF_Font* fontFor(TextStyle style) const;
@@ -154,7 +173,7 @@ struct LayoutContext {
 class TextMeasureCache {
 public:
     // A null font uses ctx.font
-    SDL_Point measure(const LayoutContext& ctx, const std::string& text, TTF_Font* font = nullptr);
+    SDL_Point measure(const LayoutContext& ctx, std::string_view text, TTF_Font* font = nullptr);
 
 private:
     std::string text_;
@@ -584,6 +603,11 @@ public:
     // top of each other, each arranged in the full rect.
     virtual void layout(const SDL_Rect& rect);
 
+    // Translates bounds (and any cached window-space sub-rects) by (dx, dy)
+    // without re-running layout, used by ScrollViewer when scrolling moves
+    // content without changing its size.
+    virtual void offsetBounds(int dx, int dy);
+
     void addChild(std::unique_ptr<Widget> child);
 
     // Takes child out of the tree and returns it; null if it isn't a child.
@@ -741,14 +765,17 @@ public:
     CachedText() = default;
     CachedText(const CachedText&)            = delete;
     CachedText& operator=(const CachedText&) = delete;
+    CachedText(CachedText&& other) noexcept;
+    CachedText& operator=(CachedText&& other) noexcept;
     ~CachedText() { destroy(); }
 
     void destroy();
-    // Re-renders only when text, color, font or renderer changed, also for a
-    // widget that moved to another window, whose renderer may be gone. A null font
-    // uses ctx.font. Lines separated by '\n' are drawn one under the other, a
-    // line skip apart, as WrappedText measures them.
-    void update(RenderContext& ctx, const std::string& newText, SDL_Color newColor, TTF_Font* newFont = nullptr);
+    // Re-renders only when text, font or renderer changed, also for a
+    // widget that moved to another window, whose renderer may be gone; a color
+    // change only tints the cached texture. A null font uses ctx.font. Lines
+    // separated by '\n' are drawn one under the other, a line skip apart, as
+    // WrappedText measures them.
+    void update(RenderContext& ctx, std::string_view newText, SDL_Color newColor, TTF_Font* newFont = nullptr);
 
     SDL_Texture* texture = nullptr;
     int width            = 0;

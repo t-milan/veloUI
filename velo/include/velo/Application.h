@@ -3,6 +3,7 @@
 #include "velo/Theme.h"
 #include "velo/Window.h"
 
+#include <deque>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -209,8 +210,8 @@ private:
 
     // The font for a text style at scale, opened on first use; null if there
     // is no font. The first call works out the style sources.
-    TTF_Font* styleFont(TextStyle style, float scale);
-    TTF_Font* italicFont(TextStyle style, float scale); // The same, italic
+    TTF_Font* styleFont(Fonts& fonts, TextStyle style);
+    TTF_Font* italicFont(Fonts& fonts, TextStyle style); // The same, italic
 
     // Where a text style's font comes from: a variant of the font (the named
     // instance of a variable font), another file of its family, or SDL_ttf's
@@ -243,7 +244,7 @@ private:
     bool followSystemTheme_ = true; // Theme::system(), switching along with the OS
     std::string fontPath_;
     bool fontFailed_        = false; // The font can't be loaded: no text at any scale
-    std::vector<Fonts> fonts_;
+    std::deque<Fonts> fonts_;        // Pointer-stable: Window contexts reference their scale's entry directly
     float scaleFactor_      = 1.0f;
     ToolTipTimes toolTipTimes_;
     std::optional<bool> animations_; // Overrides the system's setting

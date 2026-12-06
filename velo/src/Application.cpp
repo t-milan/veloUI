@@ -205,9 +205,8 @@ Application::Fonts& Application::fontsFor(float scale) {
     return fonts_.back();
 }
 
-TTF_Font* Application::styleFont(TextStyle style, float scale) {
+TTF_Font* Application::styleFont(Fonts& fonts, TextStyle style) {
     static_assert(sizeof(kStyleSpecs) / sizeof(kStyleSpecs[0]) == kTextStyles, "One spec per TextStyle");
-    Fonts& fonts = fontsFor(scale);
     const auto index = static_cast<size_t>(style);
     if (style == TextStyle::Body || index >= static_cast<size_t>(kTextStyles)) return fonts.font;
     if (!fonts.opened[index]) {
@@ -215,15 +214,14 @@ TTF_Font* Application::styleFont(TextStyle style, float scale) {
         if (fonts.font) { // Not without the font itself
             if (styleSources_.empty()) findStyleSources();
             const StyleSource& source = styleSources_[index];
-            fonts.styles[index] = openFont(source.path, source.face, kStyleSpecs[index].size * scale);
+            fonts.styles[index] = openFont(source.path, source.face, kStyleSpecs[index].size * fonts.scale);
             if (fonts.styles[index] && source.bold) TTF_SetFontStyle(fonts.styles[index], TTF_STYLE_BOLD);
         }
     }
     return fonts.styles[index];
 }
 
-TTF_Font* Application::italicFont(TextStyle style, float scale) {
-    Fonts& fonts     = fontsFor(scale);
+TTF_Font* Application::italicFont(Fonts& fonts, TextStyle style) {
     const auto index = static_cast<size_t>(style);
     if (index >= static_cast<size_t>(kTextStyles)) return nullptr;
     if (!fonts.italicOpened[index]) {
@@ -231,7 +229,7 @@ TTF_Font* Application::italicFont(TextStyle style, float scale) {
         if (fonts.font) {
             if (styleSources_.empty()) findStyleSources();
             const StyleSource& source = italicSources_[index];
-            TTF_Font* font            = openFont(source.path, source.face, kStyleSpecs[index].size * scale);
+            TTF_Font* font            = openFont(source.path, source.face, kStyleSpecs[index].size * fonts.scale);
             if (font && (source.bold || source.italic)) {
                 TTF_SetFontStyle(font, (source.bold ? TTF_STYLE_BOLD : 0) | (source.italic ? TTF_STYLE_ITALIC : 0));
             }
@@ -243,15 +241,33 @@ TTF_Font* Application::italicFont(TextStyle style, float scale) {
 
 void Application::findStyleSources() {
     // Named instances 1, 2... of a variable font, until one doesn't open;
-    // a static font has none. Opening one takes under a millisecond.
+    // a static font has none. Read the file into memory once so probing doesn't
+    // reopen the font file from disk ~20 times.
     std::vector<std::string> variants;
+    size_t fileSize = 0;
+    void* fileData  = SDL_LoadFile(fontPath_.c_str(), &fileSize);
     for (long i = 1; i < 256; ++i) {
-        TTF_Font* font = openFont(fontPath_, i << 16, 12.0f);
+        TTF_Font* font = nullptr;
+        if (fileData && fileSize > 0) {
+            SDL_IOStream* io = SDL_IOFromConstMem(fileData, fileSize);
+            if (io) {
+                const SDL_PropertiesID props = SDL_CreateProperties();
+                SDL_SetPointerProperty(props, TTF_PROP_FONT_CREATE_IOSTREAM_POINTER, io);
+                SDL_SetBooleanProperty(props, TTF_PROP_FONT_CREATE_IOSTREAM_AUTOCLOSE_BOOLEAN, true);
+                SDL_SetFloatProperty(props, TTF_PROP_FONT_CREATE_SIZE_FLOAT, 12.0f);
+                SDL_SetNumberProperty(props, TTF_PROP_FONT_CREATE_FACE_NUMBER, i << 16);
+                font = TTF_OpenFontWithProperties(props);
+                SDL_DestroyProperties(props);
+            }
+        } else {
+            font = openFont(fontPath_, i << 16, 12.0f);
+        }
         if (!font) break;
         const char* name = TTF_GetFontStyleName(font);
         variants.emplace_back(name ? name : "");
         TTF_CloseFont(font);
     }
+    if (fileData) SDL_free(fileData);
     SDL_ClearError(); // The variant that doesn't exist
 
     const char* family = fonts_.front().font ? TTF_GetFontFamilyName(fonts_.front().font) : nullptr;
@@ -573,6 +589,8 @@ bool SDLCALL Application::liveResizeWatch(void* data, SDL_Event* event) {
         if (window && SDL_GetWindowID(window->window_) == event->window.windowID) {
             window->layoutWindow(event->window.data1, event->window.data2);
             window->renderFrame();
+            window->dirty_      = false;
+            window->popupDirty_ = false;
         }
     }
     return true; // Event watches can't drop events; the value is ignored

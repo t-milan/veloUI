@@ -125,6 +125,7 @@ void TextBox::setText(std::string_view newText) {
     std::string text   = singleLine(newText);
     const bool changed = text != text_ || caret_ != text.size() || anchor_ != text.size();
     text_  = std::move(text);
+    ++textVersion_;
     caret_ = anchor_ = text_.size();
     undo_.clear();
     redo_.clear();
@@ -144,8 +145,20 @@ void TextBox::setWrapping(bool wrap) {
 }
 
 int TextBox::heightFor(int width) const {
+    const int room = width - 2 * px(paddingX_);
+    if (!measureText_ && wrappedVersion_ == textVersion_ && wrappedWidth_ == room && wrappedFont_ == font_ &&
+        !lines_.empty()) {
+        return 2 * px(1) + 2 * px(kWrapPaddingY) + lineHeight_ + lineSkip() * (static_cast<int>(lines_.size()) - 1);
+    }
+    if (wrapping_ && !measureText_) {
+        breakLines(room, lines_);
+        wrappedWidth_   = room;
+        wrappedFont_    = font_;
+        wrappedVersion_ = textVersion_;
+        return 2 * px(1) + 2 * px(kWrapPaddingY) + lineHeight_ + lineSkip() * (static_cast<int>(lines_.size()) - 1);
+    }
     std::vector<Line> lines;
-    breakLines(width - 2 * px(paddingX_), lines);
+    breakLines(room, lines);
     return 2 * px(1) + 2 * px(kWrapPaddingY) + lineHeight_ + lineSkip() * (static_cast<int>(lines.size()) - 1);
 }
 
@@ -194,6 +207,14 @@ void TextBox::layout(const SDL_Rect& rect) {
     if (list_ && list_->open) placeSuggestions();
 }
 
+void TextBox::offsetBounds(int dx, int dy) {
+    if (bounds.w > 0 || bounds.h > 0) {
+        bounds.x += dx;
+        bounds.y += dy;
+    }
+    if (list_ && list_->open) placeSuggestions();
+}
+
 // --- Wrapping ---
 
 int TextBox::spanWidth(size_t start, size_t end) const {
@@ -226,9 +247,18 @@ void TextBox::breakLines(int width, std::vector<Line>& out) const {
 void TextBox::wrapLines() {
     if (!wrapping_) {
         lines_.clear();
+        wrappedVersion_ = 0;
         return;
     }
-    breakLines(bounds.w - 2 * px(paddingX_), lines_);
+    const int room = bounds.w - 2 * px(paddingX_);
+    if (!measureText_ && wrappedVersion_ == textVersion_ && wrappedWidth_ == room && wrappedFont_ == font_ &&
+        !lines_.empty()) {
+        return;
+    }
+    breakLines(room, lines_);
+    wrappedWidth_   = room;
+    wrappedFont_    = font_;
+    wrappedVersion_ = textVersion_;
 }
 
 size_t TextBox::lineOf(size_t index) const {
@@ -259,7 +289,21 @@ int TextBox::lineX(size_t index) const {
 size_t TextBox::indexOnLine(size_t line, int x) const {
     const Line& on   = lines_[line];
     const int target = x - lineLeft(line);
-    if (target <= 0) return on.start;
+    if (target <= 0 || on.end <= on.start) return on.start;
+    // Fast single-pass hit-test with TTF_MeasureString (avoids O(L^2) shaping)
+    if (!measureText_ && font_) {
+        int before        = 0;
+        size_t measured   = 0;
+        const size_t span = on.end - on.start;
+        TTF_MeasureString(font_, text_.c_str() + on.start, span, target, &before, &measured);
+        size_t at = toBoundary(text_, on.start + measured);
+        if (at < on.start) at = on.start;
+        if (at >= on.end) return on.end;
+        const size_t next = std::min(nextBoundary(text_, at), on.end);
+        const int wBefore = at == on.start + measured ? before : spanWidth(on.start, at);
+        const int wAfter  = spanWidth(on.start, next);
+        return target - wBefore < wAfter - target ? at : next;
+    }
     // The nearest boundary: widths only grow along the line
     size_t best = on.start;
     int bestDistance = target;
@@ -292,6 +336,19 @@ int TextBox::textWidth(size_t bytes) const {
 size_t TextBox::indexAt(int x) const {
     const int target = x - (bounds.x + px(paddingX_)) + scrollX_;
     if (target <= 0 || text_.empty()) return 0;
+
+    // Fast single-pass hit-test with TTF_MeasureString (zero heap allocations)
+    if (!measureText_ && font_) {
+        int before      = 0;
+        size_t measured = 0;
+        TTF_MeasureString(font_, text_.c_str(), text_.size(), target, &before, &measured);
+        const size_t at = toBoundary(text_, measured);
+        if (at >= text_.size()) return text_.size();
+        const size_t next = nextBoundary(text_, at);
+        const int wBefore = at == measured ? before : textWidth(at);
+        const int wAfter  = textWidth(next);
+        return target - wBefore < wAfter - target ? at : next;
+    }
 
     std::vector<size_t> stops = {0};
     for (size_t i = 0; i < text_.size();) {
@@ -388,6 +445,7 @@ void TextBox::replaceSelection(std::string_view replacement, Edit kind) {
 
     const size_t start = selectionStart();
     text_.replace(start, selectionEnd() - start, replacement);
+    ++textVersion_;
     caret_ = anchor_ = start + replacement.size();
 }
 
@@ -483,6 +541,7 @@ void TextBox::restore(std::vector<Snapshot>& from, std::vector<Snapshot>& to) {
     to.push_back({text_, caret_, anchor_});
     Snapshot& state = from.back();
     text_   = std::move(state.text);
+    ++textVersion_;
     caret_  = state.caret;
     anchor_ = state.anchor;
     from.pop_back();
@@ -750,7 +809,6 @@ void TextBox::renderWrapped(RenderContext& ctx, TTF_Font* font, const SDL_Rect& 
             }
         }
     }
-    while (lineTexts_.size() < lines_.size()) lineTexts_.push_back(std::make_unique<CachedText>());
     lineTexts_.resize(lines_.size());
     for (size_t i = 0; i < lines_.size(); ++i) {
         const Line& line = lines_[i];
@@ -765,9 +823,9 @@ void TextBox::renderWrapped(RenderContext& ctx, TTF_Font* font, const SDL_Rect& 
             }
         }
         if (line.end <= line.start) continue;
-        CachedText& text = *lineTexts_[i];
-        text.update(ctx, text_.substr(line.start, line.end - line.start), enabled ? theme.textPrimary : theme.textDisabled,
-                    font);
+        CachedText& text = lineTexts_[i];
+        text.update(ctx, std::string_view(text_.data() + line.start, line.end - line.start),
+                    enabled ? theme.textPrimary : theme.textDisabled, font);
         if (text.texture) drawTexture(renderer, text.texture, {left, y + (lineH - text.height) / 2, text.width, text.height});
     }
     if (focused && caretOn_) {
@@ -943,6 +1001,7 @@ void TextBox::highlightSuggestion(std::optional<size_t> row) {
     list.highlight = row;
     if (row) {
         text_  = singleLine(list.rows[*row].text);
+        ++textVersion_;
         caret_ = anchor_ = text_.size();
         const size_t visible = static_cast<size_t>(std::max(list.visible, 1));
         if (*row < list.top) {
@@ -952,6 +1011,7 @@ void TextBox::highlightSuggestion(std::optional<size_t> row) {
         }
     } else {
         text_   = list.typed.text;
+        ++textVersion_;
         caret_  = list.typed.caret;
         anchor_ = list.typed.anchor;
     }
@@ -966,6 +1026,7 @@ void TextBox::chooseSuggestion(size_t row) {
     const std::string text = singleLine(list_->rows[row].text);
     if (text != text_) pushSuggestionUndo();
     text_     = text;
+    ++textVersion_;
     caret_    = anchor_ = text_.size();
     lastEdit_ = Edit::None;
     wrapLines();
@@ -1119,9 +1180,13 @@ void TextBox::renderPopup(RenderContext& ctx, SDL_Point origin) {
         }
         drawn->text.update(ctx, drawn->shown, theme.menuText);
         if (drawn->text.texture) {
-            ClipScope scope(renderer, {x, slot.y, room, slot.h});
-            drawTexture(renderer, drawn->text.texture,
-                        {x, cy - drawn->text.height / 2, drawn->text.width, drawn->text.height});
+            const SDL_Rect dst = {x, cy - drawn->text.height / 2, drawn->text.width, drawn->text.height};
+            if (drawn->text.width > room || drawn->text.height > slot.h) {
+                ClipScope scope(renderer, {x, slot.y, room, slot.h});
+                drawTexture(renderer, drawn->text.texture, dst);
+            } else {
+                drawTexture(renderer, drawn->text.texture, dst);
+            }
         }
     }
 

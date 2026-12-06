@@ -198,6 +198,28 @@ void BreadcrumbBar::layout(const SDL_Rect& rect) {
     placeCrumbs();
 }
 
+void BreadcrumbBar::offsetBounds(int dx, int dy) {
+    if (bounds.w > 0 || bounds.h > 0) {
+        bounds.x += dx;
+        bounds.y += dy;
+    }
+    if (overflow_.w > 0 || overflow_.h > 0) {
+        overflow_.x += dx;
+        overflow_.y += dy;
+    }
+    for (auto& view : views_) {
+        if (view->rect.w > 0 || view->rect.h > 0) {
+            view->rect.x += dx;
+            view->rect.y += dy;
+        }
+        if (view->chevron.w > 0 || view->chevron.h > 0) {
+            view->chevron.x += dx;
+            view->chevron.y += dy;
+        }
+    }
+    editor_->offsetBounds(dx, dy);
+}
+
 void BreadcrumbBar::placeCrumbs() {
     const size_t count = crumbs_.size();
     const int border = px(1), padding = px(kCrumbPadding), overflowW = px(kOverflowWidth);
@@ -210,13 +232,14 @@ void BreadcrumbBar::placeCrumbs() {
     const auto chevronWidth = [&](size_t i) { return hasChevron(i) ? px(kChevronWidth) : 0; };
 
     // The crumbs from the left go into the overflow menu until the rest fit
-    // beside its button; the last one always shows
-    std::vector<int> fromHere(count + 1, 0); // The width of crumb i and those after it
-    for (size_t i = count; i-- > 0;) fromHere[i] = fromHere[i + 1] + crumbWidth(i) + chevronWidth(i);
+    // beside its button; the last one always shows (reverse scan, zero heap allocations)
     firstShown_ = count > 0 ? count - 1 : 0;
-    for (size_t i = 0; i < count; ++i) {
-        if (fromHere[i] + (i > 0 ? overflowW : 0) <= room) {
+    int tailWidth = 0;
+    for (size_t i = count; i-- > 0;) {
+        tailWidth += crumbWidth(i) + chevronWidth(i);
+        if (tailWidth + (i > 0 ? overflowW : 0) <= room) {
             firstShown_ = i;
+        } else {
             break;
         }
     }
@@ -407,6 +430,20 @@ bool BreadcrumbBar::handleKey(const SDL_KeyboardEvent& key) {
         return true;
     }
 
+    switch (key.key) {
+    case SDLK_LEFT:
+    case SDLK_RIGHT:
+    case SDLK_HOME:
+    case SDLK_END:
+    case SDLK_RETURN:
+    case SDLK_KP_ENTER:
+    case SDLK_SPACE:
+    case SDLK_DOWN:
+        break;
+    default:
+        return false;
+    }
+
     const std::vector<Part> parts = focusOrder();
     if (parts.empty()) return false;
     const auto current = std::find(parts.begin(), parts.end(), focusPart_);
@@ -567,8 +604,13 @@ void BreadcrumbBar::render(RenderContext& ctx) {
         }
         view.text.update(ctx, view.shown, textColor);
         if (view.text.texture) {
-            const ClipScope inside(renderer, view.rect);
-            drawTexture(renderer, view.text.texture, {x, cy - view.text.height / 2, view.text.width, view.text.height});
+            const SDL_Rect dst = {x, cy - view.text.height / 2, view.text.width, view.text.height};
+            if (x + view.text.width > view.rect.x + view.rect.w || view.text.height > view.rect.h) {
+                const ClipScope inside(renderer, view.rect);
+                drawTexture(renderer, view.text.texture, dst);
+            } else {
+                drawTexture(renderer, view.text.texture, dst);
+            }
         }
 
         if (view.chevron.w <= 0) continue;

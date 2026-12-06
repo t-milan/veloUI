@@ -370,7 +370,8 @@ private:
     void layoutTrees(int w, int h);  // One layout pass over the title bar, menu bar and content
     void relayout();     // Lays out for the current window size, unless already done
     void paint();        // Lays out if needed and renders, if anything changed
-    void renderFrame();
+    void markPopupDirty();
+    void renderFrame(bool main = true, bool popups = true);
     bool runPendingCommands(); // Menu commands chosen since the last call
 
     static SDL_HitTestResult SDLCALL hitTest(SDL_Window* window, const SDL_Point* point, void* data);
@@ -386,9 +387,11 @@ private:
     LayoutContext layoutCtx_;
     float scale_           = 1.0f;
     bool open_             = true;
-    bool dirty_            = true;    // Repaint needed
+    bool dirty_            = true;    // Main window repaint needed
+    bool popupDirty_       = false;   // Popup/submenu repaint needed (without repainting main window)
     bool layoutDirty_      = true;    // Layout needed before the next repaint
-    SDL_Point laidOutSize_ = {0, 0}; // Window size of the last layout
+    SDL_Point laidOutSize_  = {0, 0}; // Window size of the last layout
+    SDL_Point renderedSize_ = {0, 0}; // Window size of the last main-window render
     SDL_Rect restored_     = {0, 0, 0, 0}; // Where the window restores to: screen position, size in window pixels
     float restoredScale_   = 1.0f;         // The scale restored_'s size was taken at
     bool fullscreen_       = false;
@@ -451,23 +454,25 @@ private:
     // Popup window for menu dropdowns and widget popups, created along with the
     // menu bar or when a widget's popup first opens. If that fails, they are
     // drawn inside the window.
-    SDL_Window* popup_           = nullptr;
-    SDL_Renderer* popupRenderer_ = nullptr;
-    SDL_WindowID popupID_        = 0;
-    SDL_Rect popupRect_          = {0, 0, 0, 0}; // Its placement, in window coordinates
-    bool popupShown_             = false;
-    bool popupHoldsToolTip_      = false; // Not a menu: the pointer is taken where SDL reports it
-    bool popupFailed_            = false;
-    SDL_Rect popupArea_          = {0, 0, 0, 0}; // The monitor's work area, or the window after popupFailed_
+    SDL_Window* popup_                 = nullptr;
+    SDL_Renderer* popupRenderer_       = nullptr;
+    SDL_PropertiesID popupRendererProps_ = 0;
+    SDL_WindowID popupID_              = 0;
+    SDL_Rect popupRect_                = {0, 0, 0, 0}; // Its placement, in window coordinates
+    bool popupShown_                   = false;
+    bool popupHoldsToolTip_            = false; // Not a menu: the pointer is taken where SDL reports it
+    bool popupFailed_                  = false;
+    SDL_Rect popupArea_                = {0, 0, 0, 0}; // The monitor's work area, or the window after popupFailed_
 
     // One more popup per open submenu, created when one first opens: a submenu
     // overlaps its menu, so they can't share a window. [i] holds level i + 1.
     struct SubmenuPopup {
-        SDL_Window* window     = nullptr;
-        SDL_Renderer* renderer = nullptr;
-        SDL_WindowID id        = 0;
-        SDL_Rect rect          = {0, 0, 0, 0}; // Its placement, in window coordinates
-        bool shown             = false;
+        SDL_Window* window             = nullptr;
+        SDL_Renderer* renderer         = nullptr;
+        SDL_PropertiesID rendererProps = 0;
+        SDL_WindowID id                = 0;
+        SDL_Rect rect                  = {0, 0, 0, 0}; // Its placement, in window coordinates
+        bool shown                     = false;
     };
     std::vector<SubmenuPopup> submenuPopups_;
 };

@@ -204,8 +204,8 @@ void Button::render(RenderContext& ctx) {
     // Focus ring inside the body, clear of the default border and of neighbouring widgets
     if (isFocused() && ctx.focusVisible) {
         const int inset = px(3);
-        fillRoundedRectWithBorder(ctx.renderer, {body.x + inset, body.y + inset, body.w - inset * 2, body.h - inset * 2},
-                                  std::max(radius - inset, 0), bg, theme.focusRing, px(1));
+        strokeRoundedRect(ctx.renderer, {body.x + inset, body.y + inset, body.w - inset * 2, body.h - inset * 2},
+                          std::max(radius - inset, 0), theme.focusRing, px(1));
     }
 
     // Centered cached label

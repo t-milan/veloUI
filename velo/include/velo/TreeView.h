@@ -306,6 +306,7 @@ public:
     bool handleEvent(const SDL_Event& e) override;
     bool handleKey(const SDL_KeyboardEvent& key) override;
     void layout(const SDL_Rect& rect) override;
+    void offsetBounds(int dx, int dy) override;
     void render(RenderContext& ctx) override;
     Widget* contextTargetAt(int x, int y) override; // The item at x, y
     SDL_Rect contextAnchor() const override;        // The selected row

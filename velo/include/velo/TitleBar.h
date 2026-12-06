@@ -76,8 +76,7 @@ public:
 
 private:
     std::string title_;
-    // Caption buttons, right to left; owned by children
-    std::vector<CaptionButton*> buttons() const;
+    int buttonCount() const;   // Number of visible caption buttons (1-3)
     int buttonsLeft() const;   // Left edge of the leftmost caption button
     void releaseIconTexture(); // Unless its renderer took it already
 

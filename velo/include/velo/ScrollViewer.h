@@ -174,6 +174,7 @@ public:
     bool handleEvent(const SDL_Event& e) override;
     void render(RenderContext& ctx) override;
     void layout(const SDL_Rect& rect) override;
+    void offsetBounds(int dx, int dy) override;
     Uint64 nextTick() const override; // The next frame while it glides
     bool tick(Uint64 now) override;
 
@@ -266,6 +267,7 @@ private:
     double dragPosition_ = 0;          // The bar range's position when the drag started
     double barMovedTo_   = 0;          // The position last reported during the drag
     bool contentPressed_ = false;      // A press began in the viewport: the content gets the mouse until release
+    bool pointerInside_  = false;      // Last mouse motion was inside the viewport (avoids redundant kFarAway broadcasts)
 };
 
 // Scrolls the scroll viewers around widget, innermost first, as little as

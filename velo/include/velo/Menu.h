@@ -46,6 +46,13 @@ struct MenuBox {
     size_t wanted   = 0;           // How many to have measured by the next layout
     size_t shownFirst = 0, shownLast = 0; // The items last drawn, which hold textures
     bool sweep        = true;             // Others may hold textures too
+    int maxTextW      = 0;                // Running max widths across [0, measured) for incremental batches
+    int maxShortcutW  = 0;
+    size_t separators = 0;                // Cached separator count for incremental batches
+    float measuredScale     = 0.0f;
+    TTF_Font* measuredFont  = nullptr;
+    uint64_t measurePass    = 0;
+    bool incremental        = false;      // Next measure() may resume from measured
 
     int maxScroll() const { return size.y > rect.h ? size.y - rect.h : 0; }
 };
@@ -294,7 +301,7 @@ public:
     // it measures the open submenus, whose items the owner's own pass may
     // not have reached.
     bool measureMore();
-    void measureSubmenus(const LayoutContext& ctx, float scale);
+    void measureSubmenus(const LayoutContext& ctx, float scale, uint64_t pass = 0);
 
     // Keys act on the top level: Up/Down/Home/End move the highlight
     // (skipping separators and disabled items) and PgUp/PgDn move it by what
@@ -563,7 +570,8 @@ private:
     int adjacentMenu(int from, int step) const; // Next menu that can open, wrapping
     int menuAt(int x, int y) const;
     int menuWithAccessKey(char key) const;
-    void placeDropdowns(); // Positions every dropdown and its items for the bar and area
+    void placeDropdown(MenuItem& menu); // Positions one dropdown and its items for the bar and area
+    void placeDropdowns();              // Positions the open dropdown and submenus for the bar and area
 
     std::vector<std::unique_ptr<MenuItem>> menus_;
     MenuCommands commands_;

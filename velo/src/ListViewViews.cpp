@@ -334,19 +334,25 @@ void ListView::scrollToItem(size_t item, Scroll how) {
 
 // --- Drawing ---
 
-void ListView::wrapName(std::string_view name, int room, TTF_Font* font, std::vector<std::string_view>& lines) const {
+void ListView::wrapName(std::string_view name, int room, TTF_Font* font, std::vector<std::string_view>& lines,
+                        size_t maxLines) const {
     lines.clear();
-    detail::wrapParagraph(name, std::max(room, 1), [&](std::string_view part) { return textWidth(part, font); }, lines);
+    detail::wrapParagraph(name, std::max(room, 1), [&](std::string_view part) { return textWidth(part, font); }, lines,
+                          maxLines);
     if (lines.empty()) lines.push_back(name);
 }
 
 ListView::Label& ListView::prepareLabel(RowSlot& slot, int room, TTF_Font* font) {
+    if (slot.label && slot.label->room == room && slot.label->font == font) return *slot.label;
+    return fillLabel(slot, room, font);
+}
+
+VELO_NOINLINE ListView::Label& ListView::fillLabel(RowSlot& slot, int room, TTF_Font* font) {
     if (!slot.label) slot.label = std::make_unique<Label>();
-    Label& label = *slot.label;
-    if (label.room == room && label.font == font) return label; // As asked before
+    Label& label                = *slot.label;
     const std::string_view name = cellText ? cellText(slot.row, nameColumn()) : std::string_view();
     std::vector<std::string_view> lines;
-    wrapName(name, room, font, lines);
+    wrapName(name, room, font, lines, 3);
     label.room  = room;
     label.font  = font;
     label.count = static_cast<int>(std::min<size_t>(lines.size(), 2));
@@ -439,7 +445,7 @@ void ListView::drawItem(RenderContext& ctx, RowSlot& slot, const SDL_Rect& cell,
         };
         if (whole) {
             for (size_t i = 0; i < whole_.lines.size(); ++i) {
-                CachedText& text = *whole_.texts[i];
+                CachedText& text = whole_.texts[i];
                 text.update(ctx, whole_.lines[i], ink, font);
                 drawLine(text, static_cast<int>(i));
             }
@@ -505,8 +511,23 @@ void ListView::renderFlow(RenderContext& ctx, TTF_Font* font) {
 
     SDL_Rect visible;
     SDL_GetRenderClipRect(renderer, &visible); // Inside whatever clips the list view
+    const bool isList    = mode_ == ListViewMode::List;
+    size_t cachedLine    = kNone;
+    long long cachedLeft = 0;
+    int cachedWidth      = 0;
     for (size_t item = shown->first; item <= shown->last; ++item) {
-        const SDL_Rect cell = toWindow(itemBox(item));
+        SDL_Rect cell;
+        if (isList) {
+            const size_t line = item / flow_.perLine, pos = item % flow_.perLine;
+            if (line != cachedLine) {
+                cachedLine  = line;
+                cachedLeft  = listLeft(line);
+                cachedWidth = listWidth(line);
+            }
+            cell = toWindow({cachedLeft, posStart(pos), cachedWidth, flow_.cellH});
+        } else {
+            cell = toWindow(itemBox(item));
+        }
         if (!SDL_HasRectIntersection(&cell, &visible)) continue;
         RowSlot& slot = *slotFor(item);
         askSlot(slot);
@@ -528,7 +549,6 @@ void ListView::renderFlow(RenderContext& ctx, TTF_Font* font) {
         whole_.room = room;
         whole_.font = font;
         whole_.lines.assign(lines.begin(), lines.end());
-        while (whole_.texts.size() < lines.size()) whole_.texts.push_back(std::make_unique<CachedText>());
         whole_.texts.resize(lines.size());
     }
     const int below = px(kUnderPad) + flow_.icon + px(kUnderGap) + static_cast<int>(whole_.lines.size()) * textSkip() +

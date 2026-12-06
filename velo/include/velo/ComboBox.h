@@ -70,6 +70,7 @@ public:
     bool handleEvent(const SDL_Event& e) override;
     bool handleKey(const SDL_KeyboardEvent& key) override;
     void layout(const SDL_Rect& rect) override;
+    void offsetBounds(int dx, int dy) override;
     void render(RenderContext& ctx) override;
 
     const SDL_Rect* popup() const override { return open_ ? &list_ : nullptr; }

@@ -101,7 +101,7 @@ bool TabDrag::begin(TabControl& control, SDL_Point pointer) {
             SDL_GetWindowSize(window->sdlWindow(), &wide, &high);
             const WindowPlacement restored = window->placement();
             drag->wasMaximized_            = true;
-            drag->startPosition_           = *restored.position;
+            if (restored.position) drag->startPosition_ = *restored.position;
             SDL_RestoreWindow(window->sdlWindow());
             SDL_SyncWindow(window->sdlWindow());
             int narrow = wide;
@@ -143,7 +143,7 @@ bool TabDrag::begin(TabControl& control, SDL_Point pointer) {
 }
 
 bool TabDrag::handleEvent(const SDL_Event& event) {
-    if (!isOpen(input_) || !isOpen(holderWindow_) || !isOpen(originWindow_)) {
+    if (!isOpen(input_) || !isOpen(holderWindow_) || !isOpen(originWindow_) || !isOpen(floating_)) {
         abandon(); // A window it needs went
         return false;
     }
@@ -360,6 +360,9 @@ TabControl* TabDrag::targetAt(SDL_Point screen) const {
         if (!window.open_ || window.parent() || &window == floating_ || window.hasDialog()) continue;
         if (SDL_GetWindowFlags(window.sdlWindow()) & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED)) continue;
         const SDL_Point local = minus(screen, positionOf(window));
+        int w = 0, h = 0;
+        SDL_GetWindowSize(window.sdlWindow(), &w, &h);
+        if (local.x < 0 || local.y < 0 || local.x >= w || local.y >= h) continue;
         for (TabControl* tabs : tabControlsOf(window)) {
             if (tabs->dragGroup != group_ || !tabs->isStripShown() || !tabs->isVisible() || !tabs->isEnabled()) continue;
             if (contains(tabs->stripRect(), local.x, local.y)) return tabs;

@@ -179,6 +179,7 @@ public:
     Uint64 nextTick() const override;
     bool tick(Uint64 now) override;
     void layout(const SDL_Rect& rect) override;
+    void offsetBounds(int dx, int dy) override;
     void render(RenderContext& ctx) override;
 
     const SDL_Rect* popup() const override;
@@ -291,8 +292,12 @@ private:
     int lineSkip_   = 0;
 
     bool wrapping_ = false;
-    std::vector<Line> lines_; // With wrapping, at the bounds' width; at least one
-    std::vector<std::unique_ptr<CachedText>> lineTexts_; // A line each, as drawn
+    mutable std::vector<Line> lines_; // With wrapping, at wrappedWidth_; at least one
+    mutable int wrappedWidth_       = -1;
+    mutable TTF_Font* wrappedFont_  = nullptr;
+    mutable Uint64 wrappedVersion_  = 0;
+    Uint64 textVersion_             = 1;
+    std::vector<CachedText> lineTexts_; // A line each, as drawn (movable CachedText, contiguous storage)
 
     std::string placeholder_;
     bool captionFont_ = false;

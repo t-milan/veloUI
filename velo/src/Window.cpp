@@ -240,11 +240,14 @@ Window::Window(Application& app, UIDocument document, Window* parent, const Wind
         maximized_ = (SDL_GetWindowFlags(window_) & SDL_WINDOW_MAXIMIZED) != 0;
         if (titleBar_) titleBar_->setMaximized(maximized_);
         relayout();
+        renderFrame();
     } else {
+        // Paint the first frame before showing so the window never flashes blank
+        renderFrame();
         SDL_ShowWindow(window_);
     }
-    renderFrame();
-    dirty_ = false;
+    dirty_      = false;
+    popupDirty_ = false;
 }
 
 Window::~Window() {
@@ -278,7 +281,8 @@ bool Window::createRenderer() {
         if (renderer_) SDL_SetRenderVSync(renderer_, 1);
     }
     if (!renderer_) renderer_ = SDL_CreateRenderer(window_, SDL_SOFTWARE_RENDERER);
-    ctx_.renderer = renderer_;
+    ctx_.renderer      = renderer_;
+    ctx_.rendererProps = renderer_ ? SDL_GetRendererProperties(renderer_) : 0;
     if (!renderer_) return false;
     SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
     rendererCreated_ = SDL_GetTicksNS();
@@ -315,19 +319,19 @@ void Window::createTitleBar() {
 }
 
 void Window::useScale(float scale) {
-    const Application::Fonts& fonts = app_.fontsFor(scale);
-    scale_                 = scale;
-    layoutCtx_.scale       = scale;
-    layoutCtx_.font        = fonts.font;
-    layoutCtx_.captionFont = fonts.captionFont;
-    ctx_.scale             = scale;
-    ctx_.font              = fonts.font;
-    ctx_.captionFont       = fonts.captionFont;
-    Application* app       = &app_;
-    layoutCtx_.styleFonts  = [app, scale](TextStyle style) { return app->styleFont(style, scale); };
-    ctx_.styleFonts        = layoutCtx_.styleFonts;
-    layoutCtx_.italicFonts = [app, scale](TextStyle style) { return app->italicFont(style, scale); };
-    ctx_.italicFonts       = layoutCtx_.italicFonts;
+    Application::Fonts* fonts = &app_.fontsFor(scale);
+    scale_                    = scale;
+    layoutCtx_.scale          = scale;
+    layoutCtx_.font           = fonts->font;
+    layoutCtx_.captionFont    = fonts->captionFont;
+    ctx_.scale                = scale;
+    ctx_.font                 = fonts->font;
+    ctx_.captionFont          = fonts->captionFont;
+    Application* app          = &app_;
+    layoutCtx_.styleFonts     = [app, fonts](TextStyle style) { return app->styleFont(*fonts, style); };
+    ctx_.styleFonts           = layoutCtx_.styleFonts;
+    layoutCtx_.italicFonts    = [app, fonts](TextStyle style) { return app->italicFont(*fonts, style); };
+    ctx_.italicFonts          = layoutCtx_.italicFonts;
 }
 
 bool Window::updateScale(bool resizeWindow) {
@@ -493,7 +497,7 @@ void Window::handleEvent(const SDL_Event& event) {
 void Window::handleWindowEvent(const SDL_Event& event) {
     if (isPopupEvent(event)) {
         if (event.type == SDL_EVENT_WINDOW_EXPOSED) {
-            dirty_ = true;
+            markPopupDirty();
         } else if (event.type == SDL_EVENT_WINDOW_MOUSE_LEAVE) {
             pointerLeft(); // Clears the item highlight
         }
@@ -514,12 +518,17 @@ void Window::handleWindowEvent(const SDL_Event& event) {
     case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED: // Moved to another monitor, or the user changed the scale
         updateScale(true);
         break;
-    case SDL_EVENT_WINDOW_RESIZED:
+    case SDL_EVENT_WINDOW_RESIZED: {
         trackRestored();
+        int w = 0, h = 0;
+        SDL_GetWindowSize(window_, &w, &h);
+        const bool alreadyRendered = !layoutDirty_ && !dirty_ && w == laidOutSize_.x && h == laidOutSize_.y &&
+                                     w == renderedSize_.x && h == renderedSize_.y;
         relayout(); // No-op if the live resize watch already laid out this size
         if (popupFailed_) updatePopupArea(); // Popups stay inside the window
-        dirty_ = true;
+        if (!alreadyRendered) dirty_ = true;
         break;
+    }
     case SDL_EVENT_WINDOW_EXPOSED:
         dirty_ = true; // Repaint only: the size, and so the layout, is unchanged
         break;
@@ -685,14 +694,32 @@ void Window::dispatch(const SDL_Event& input) {
     // So it does to an open context menu, except that a right press which
     // closes it goes on, to open the menu where it is released, as on Windows
     if (ContextMenu* contextMenu = openContextMenu()) {
-        dirty_ |= contextMenu->handleEvent(event);
+        const bool changed = contextMenu->handleEvent(event);
+        if (changed) {
+            if (contextMenu->isOpen()) {
+                markPopupDirty(); // Only the popup changed while the menu stays open
+            } else {
+                dirty_ = true;
+            }
+        }
         if (!rightButton || event.type != SDL_EVENT_MOUSE_BUTTON_DOWN || contextMenu->isOpen()) return;
     }
     if (MenuBar* menu = doc_.menu.get()) {
         // While a menu is open or has keyboard focus, input belongs to it alone,
         // including the click outside that closes it
         const bool captured = menu->capturesInput();
-        dirty_ |= menu->handleEvent(event);
+        const bool wasOpen  = menu->isOpen();
+        const int prevIndex = menu->openIndex();
+        const bool changed  = menu->handleEvent(event);
+        if (changed) {
+            const bool popupOnly = wasOpen && menu->isOpen() && menu->openIndex() == prevIndex &&
+                                   (event.type == SDL_EVENT_MOUSE_MOTION || event.type == SDL_EVENT_MOUSE_WHEEL);
+            if (popupOnly) {
+                markPopupDirty();
+            } else {
+                dirty_ = true;
+            }
+        }
         if (captured) return;
         if (menu->capturesInput()) {
             releasePointer(); // Just opened: nothing under the menu stays hovered or pressed
@@ -731,7 +758,11 @@ void Window::dispatchKey(const SDL_Event& event) {
     // While a context menu is open, keys belong to it alone
     if (ContextMenu* contextMenu = openContextMenu()) {
         contextMenu->handleKey(key);
-        dirty_ = true;
+        if (contextMenu->isOpen()) {
+            markPopupDirty();
+        } else {
+            dirty_ = true;
+        }
         dropText_ |= key.down; // An access key that closed it isn't typed
         return;
     }
@@ -1180,8 +1211,8 @@ void Window::tick(Uint64 now) {
         const Uint64 due = focus_->nextTick();
         if (due && now >= due) dirty_ |= focus_->tick(now);
     }
-    if (doc_.menu) dirty_ |= doc_.menu->tick(now); // Opens or closes a submenu after the hover delay
-    if (ContextMenu* menu = openContextMenu()) dirty_ |= menu->tick(now);
+    if (doc_.menu && doc_.menu->tick(now)) markPopupDirty(); // Opens or closes a submenu after the hover delay
+    if (ContextMenu* menu = openContextMenu(); menu && menu->tick(now)) markPopupDirty();
 
     // Callbacks a tick raises (a scroll viewer's onScrolled) may remove
     // widgets, this one included: look at the list afresh after each
@@ -1406,7 +1437,7 @@ void Window::hideToolTip(bool block) {
     if (block) tipBlock_ = true; // The widget under the pointer, once updateToolTip() knows which
     if (!toolTip_->shown()) return;
     toolTip_->hide();
-    dirty_ = true;
+    markPopupDirty();
 }
 
 void Window::checkToolTip() {
@@ -1431,7 +1462,7 @@ void Window::updateToolTip(Uint64 now) {
         if (at != tipWidget_ || part != tipPart_) {
             if (toolTip_->shown()) {
                 toolTip_->hide();
-                dirty_       = true;
+                markPopupDirty();
                 reshowUntil_ = now + times.initialDelay; // The next one follows sooner
             }
             tipWidget_  = at;
@@ -1454,14 +1485,14 @@ void Window::updateToolTip(Uint64 now) {
         tipShownAt_    = now;
         tipShownPoint_ = tipPointer_;
         toolTip_->show(text, tipShownPoint_, popupArea_, layoutCtx_);
-        dirty_ = true;
+        markPopupDirty();
     } else if ((times.duration && now - tipShownAt_ >= times.duration) || text.empty()) {
         toolTip_->hide();
         tipBlocked_ = true;
-        dirty_      = true;
+        markPopupDirty();
     } else if (text != toolTip_->text()) {
         toolTip_->show(text, tipShownPoint_, popupArea_, layoutCtx_); // Changed while up: in place
-        dirty_ = true;
+        markPopupDirty();
     }
 }
 
@@ -1490,7 +1521,8 @@ bool Window::createPopup() {
         popupFailed_ = true;
         return false;
     }
-    popupID_ = SDL_GetWindowID(popup_);
+    popupRendererProps_ = SDL_GetRendererProperties(popupRenderer_);
+    popupID_            = SDL_GetWindowID(popup_);
     return true;
 }
 
@@ -1533,10 +1565,10 @@ void Window::updatePopupArea() {
                                                     : SDL_GetDisplayUsableBounds(display, &usable));
         if (!bounds || !SDL_GetWindowPosition(window_, &x, &y)) return;
         popupArea_ = {usable.x - x, usable.y - y, usable.w, usable.h};
-        if (popup_ && doc_.menu) doc_.menu->setDropdownArea(popupArea_); // Else its dropdowns stay in the window
+        if (popup_ && doc_.menu && doc_.menu->isOpen()) doc_.menu->setDropdownArea(popupArea_);
     }
     if (focus_) focus_->setPopupArea(popupArea_);
-    dirty_ = true;
+    if (popupShown_ || openPopup()) markPopupDirty();
 }
 
 const SDL_Rect* Window::openPopup() const {
@@ -1549,6 +1581,7 @@ const SDL_Rect* Window::openPopup() const {
 void Window::syncPopup() {
     checkMenu();        // A dropdown that code has disabled closes before it is shown again
     checkContextMenu(); // So does a context menu
+    if (popup_ && doc_.menu && doc_.menu->isOpen()) doc_.menu->setDropdownArea(popupArea_);
     if (!popupShown_ && !openPopup()) return;
     if (layoutDirty_) layoutWindow(laidOutSize_.x, laidOutSize_.y); // Popup placement is part of layout
 
@@ -1566,7 +1599,7 @@ void Window::syncPopup() {
         popupRect_ = *rect;
         SDL_SetWindowPosition(popup_, popupRect_.x, popupRect_.y); // Relative to the window
         SDL_SetWindowSize(popup_, popupRect_.w, popupRect_.h);
-        dirty_ = true;
+        markPopupDirty();
     }
     if (!popupShown_) {
         SDL_ShowWindow(popup_);
@@ -1601,7 +1634,8 @@ void Window::syncSubmenuPopups() {
         if (i == static_cast<int>(submenuPopups_.size())) {
             SubmenuPopup popup;
             if (!createPopupWindow(popup.window, popup.renderer)) break; // The submenu works, unseen
-            popup.id = SDL_GetWindowID(popup.window);
+            popup.rendererProps = SDL_GetRendererProperties(popup.renderer);
+            popup.id            = SDL_GetWindowID(popup.window);
             submenuPopups_.push_back(popup);
         }
         SubmenuPopup& popup  = submenuPopups_[i];
@@ -1610,7 +1644,7 @@ void Window::syncSubmenuPopups() {
             popup.rect = rect;
             SDL_SetWindowPosition(popup.window, rect.x, rect.y); // Relative to the window
             SDL_SetWindowSize(popup.window, rect.w, rect.h);
-            dirty_ = true;
+            markPopupDirty();
         }
         if (!popup.shown) {
             SDL_ShowWindow(popup.window); // Over the menu it overlaps, which was shown before it
@@ -1811,9 +1845,17 @@ void Window::relayout() {
     }
 }
 
+void Window::markPopupDirty() {
+    if (popup_) {
+        popupDirty_ = true;
+    } else {
+        dirty_ = true;
+    }
+}
+
 void Window::paint() {
     if (!later_.empty()) runLater(); // Raised outside an event, by the app's own calls
-    if (!dirty_) return;
+    if (!dirty_ && !popupDirty_) return;
     if (layoutDirty_) layoutWindow(laidOutSize_.x, laidOutSize_.y);
     checkMenu();        // Code may have disabled the open menu
     checkContextMenu(); // Or the widget with the open context menu
@@ -1823,48 +1865,54 @@ void Window::paint() {
     if (layoutDirty_) layoutWindow(laidOutSize_.x, laidOutSize_.y); // Moving the focus ended a tab rename
 
     updateTextInput();  // The text box may have moved (e.g. scrolled), or the focus started or stopped wanting text
-    renderFrame();
-    dirty_ = false;
+    renderFrame(dirty_, dirty_ || popupDirty_);
+    dirty_      = false;
+    popupDirty_ = false;
 }
 
-void Window::renderFrame() {
-    // None since the GPU device went and no renderer could be made: perhaps now
-    if (!renderer_ && !createRenderer()) {
-        SDL_ClearError();
-        return;
-    }
+void Window::renderFrame(bool main, bool popups) {
     const SDL_Color bg = background();
-    SDL_SetRenderDrawColor(renderer_, bg.r, bg.g, bg.b, 255);
-    SDL_RenderClear(renderer_);
-    ctx_.focusVisible = focusVisible_;
-    if (doc_.root && doc_.root->isVisible()) {
-        doc_.root->render(ctx_);
-    }
-    if (showsTitleBar()) {
-        titleBar_->render(ctx_); // Drawn after the content so it never overlaps the chrome
-    }
-    if (showsMenu()) {
-        doc_.menu->render(ctx_); // An in-window dropdown covers the content
-    }
-    if (!popup_) { // Without a popup window: over everything else
-        if (ContextMenu* menu = openContextMenu()) {
-            menu->renderMenu(ctx_, {0, 0}, true);
-        } else if (focus_ && focus_->popup()) {
-            focus_->renderPopup(ctx_, {0, 0});
-        } else {
-            toolTip_->render(ctx_, {0, 0});
+    if (main) {
+        // None since the GPU device went and no renderer could be made: perhaps now
+        if (!renderer_ && !createRenderer()) {
+            SDL_ClearError();
+            return;
         }
+        SDL_SetRenderDrawColor(renderer_, bg.r, bg.g, bg.b, 255);
+        SDL_RenderClear(renderer_);
+        ctx_.focusVisible = focusVisible_;
+        if (doc_.root && doc_.root->isVisible()) {
+            doc_.root->render(ctx_);
+        }
+        if (showsTitleBar()) {
+            titleBar_->render(ctx_); // Drawn after the content so it never overlaps the chrome
+        }
+        if (showsMenu()) {
+            doc_.menu->render(ctx_); // An in-window dropdown covers the content
+        }
+        if (!popup_) { // Without a popup window: over everything else
+            if (ContextMenu* menu = openContextMenu()) {
+                menu->renderMenu(ctx_, {0, 0}, true);
+            } else if (focus_ && focus_->popup()) {
+                focus_->renderPopup(ctx_, {0, 0});
+            } else {
+                toolTip_->render(ctx_, {0, 0});
+            }
+        }
+        if (parent_) {
+            // Dialogs share their parent's background: a border shows where they end
+            strokeRoundedRect(renderer_, {0, 0, laidOutSize_.x, laidOutSize_.y}, 0, ctx_.theme.dialogBorder,
+                              scaled(1, scale_));
+        }
+        SDL_RenderPresent(renderer_);
+        renderedSize_ = laidOutSize_;
     }
-    if (parent_) {
-        // Dialogs share their parent's background: a border shows where they end
-        strokeRoundedRect(renderer_, {0, 0, laidOutSize_.x, laidOutSize_.y}, 0, ctx_.theme.dialogBorder,
-                          scaled(1, scale_));
-    }
-    SDL_RenderPresent(renderer_);
 
+    if (!popups) return;
     if (popupShown_) {
         RenderContext popupCtx = ctx_; // Same fonts and theme
         popupCtx.renderer      = popupRenderer_;
+        popupCtx.rendererProps = popupRendererProps_;
         SDL_SetRenderDrawColor(popupRenderer_, bg.r, bg.g, bg.b, 255);
         SDL_RenderClear(popupRenderer_);
         const SDL_Point origin = {popupRect_.x, popupRect_.y};
@@ -1884,6 +1932,7 @@ void Window::renderFrame() {
         if (!popup.shown) continue;
         RenderContext popupCtx = ctx_;
         popupCtx.renderer      = popup.renderer;
+        popupCtx.rendererProps = popup.rendererProps;
         SDL_SetRenderDrawColor(popup.renderer, bg.r, bg.g, bg.b, 255);
         SDL_RenderClear(popup.renderer);
         renderMenuLevel(popupCtx, static_cast<int>(i) + 1, {popup.rect.x, popup.rect.y});

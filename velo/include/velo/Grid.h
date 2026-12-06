@@ -2,6 +2,7 @@
 
 #include "velo/Widget.h"
 
+#include <cstdint>
 #include <optional>
 #include <string_view>
 #include <vector>
@@ -72,8 +73,10 @@ private:
     std::vector<int> naturalColumns_;
     std::vector<int> rowSizes_;    // Final track sizes (arrange pass)
     std::vector<int> columnSizes_;
-    std::vector<bool> collapsedRows_; // Tracks whose widgets are all hidden (measure pass)
-    std::vector<bool> collapsedColumns_;
+    std::vector<int> columnX_;     // Reusable scratch buffers for layout()
+    std::vector<int> rowY_;
+    std::vector<uint8_t> collapsedRows_; // Tracks whose widgets are all hidden (measure pass)
+    std::vector<uint8_t> collapsedColumns_;
 };
 
 } // namespace velo

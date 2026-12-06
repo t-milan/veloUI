@@ -69,7 +69,7 @@ int sum(const std::vector<int>& sizes, int start, int count) {
 
 // Tracks that hold widgets, all of them hidden, collapse: they take no
 // space, nor the spacing next to them. Empty tracks keep their size.
-using Collapsed = std::vector<bool>;
+using Collapsed = std::vector<uint8_t>;
 
 // The spacing between the tracks of span that haven't collapsed
 int gaps(const Collapsed& collapsed, Span span, int spacing) {
@@ -116,10 +116,10 @@ std::vector<int> naturalSizes(const std::vector<GridLength>& tracks, const Colla
 
 // Final track sizes within the available length: fixed and auto tracks get
 // their natural size, star tracks share the remainder by weight. Collapsed
-// tracks get nothing.
-std::vector<int> finalSizes(const std::vector<GridLength>& tracks, const Collapsed& collapsed,
-                            const std::vector<int>& natural, int available) {
-    std::vector<int> sizes(tracks.size(), 0);
+// tracks get nothing. Writes into `sizes` reusing its capacity.
+void computeFinalSizes(const std::vector<GridLength>& tracks, const Collapsed& collapsed,
+                       const std::vector<int>& natural, int available, std::vector<int>& sizes) {
+    sizes.assign(tracks.size(), 0);
     int used          = 0;
     float totalWeight = 0.0f;
     for (size_t i = 0; i < tracks.size(); ++i) {
@@ -144,6 +144,12 @@ std::vector<int> finalSizes(const std::vector<GridLength>& tracks, const Collaps
         }
         sizes[lastStar] += remaining - given; // Rounding leftovers
     }
+}
+
+std::vector<int> finalSizes(const std::vector<GridLength>& tracks, const Collapsed& collapsed,
+                            const std::vector<int>& natural, int available) {
+    std::vector<int> sizes;
+    computeFinalSizes(tracks, collapsed, natural, available, sizes);
     return sizes;
 }
 
@@ -185,13 +191,13 @@ int spanLength(const std::vector<int>& lengths, const Collapsed& collapsed, Span
 }
 
 // Where each track starts; a collapsed one where the next one does
-std::vector<int> trackOffsets(const std::vector<int>& sizes, const Collapsed& collapsed, int start, int spacing) {
-    std::vector<int> offsets(sizes.size());
+void computeTrackOffsets(const std::vector<int>& sizes, const Collapsed& collapsed, int start, int spacing,
+                         std::vector<int>& offsets) {
+    offsets.resize(sizes.size());
     for (size_t i = 0; i < sizes.size(); ++i) {
         offsets[i] = start;
         if (!collapsed[i]) start += sizes[i] + spacing;
     }
-    return offsets;
 }
 
 // The tracks that hold widgets, all of them hidden; spanOf gives a child's
@@ -343,7 +349,7 @@ SDL_Point Grid::measureContent(const LayoutContext& ctx, SDL_Point available) {
         widths = &shareColumns();
         measureGroup(StarColumn, *widths, fixedHeights);
         measureGroup(StarRow, fixedWidths, shareRows());
-        widths = &shareColumns();
+        if (inGroup[Both] > 0) widths = &shareColumns();
     }
     if (inGroup[Both] > 0) measureGroup(Both, *widths, shareRows());
     naturalRows_    = natural(true);
@@ -363,21 +369,22 @@ void Grid::layout(const SDL_Rect& rect) {
     // Tracks may have changed since the last measure pass
     naturalRows_.resize(rowCount, 0);
     naturalColumns_.resize(columnCount, 0);
-    collapsedRows_.resize(rowCount, false);
-    collapsedColumns_.resize(columnCount, false);
+    collapsedRows_.resize(rowCount, 0);
+    collapsedColumns_.resize(columnCount, 0);
 
     const int pad = px(padding_), rowGap = px(rowSpacing_), columnGap = px(columnSpacing_);
-    columnSizes_ = finalSizes(columnTracks, collapsedColumns_, naturalColumns_,
-                              rect.w - pad * 2 - gaps(collapsedColumns_, columnGap));
-    rowSizes_ = finalSizes(rowTracks, collapsedRows_, naturalRows_, rect.h - pad * 2 - gaps(collapsedRows_, rowGap));
+    computeFinalSizes(columnTracks, collapsedColumns_, naturalColumns_,
+                      rect.w - pad * 2 - gaps(collapsedColumns_, columnGap), columnSizes_);
+    computeFinalSizes(rowTracks, collapsedRows_, naturalRows_,
+                      rect.h - pad * 2 - gaps(collapsedRows_, rowGap), rowSizes_);
 
-    const std::vector<int> columnX = trackOffsets(columnSizes_, collapsedColumns_, rect.x + pad, columnGap);
-    const std::vector<int> rowY    = trackOffsets(rowSizes_, collapsedRows_, rect.y + pad, rowGap);
+    computeTrackOffsets(columnSizes_, collapsedColumns_, rect.x + pad, columnGap, columnX_);
+    computeTrackOffsets(rowSizes_, collapsedRows_, rect.y + pad, rowGap, rowY_);
 
     for (auto& child : children) {
         Span r = clampSpan(child->cell().row, child->cell().rowSpan, rowCount);
         Span c = clampSpan(child->cell().column, child->cell().columnSpan, columnCount);
-        child->arrange({columnX[c.start], rowY[r.start],
+        child->arrange({columnX_[c.start], rowY_[r.start],
                         sum(columnSizes_, c.start, c.count) + gaps(collapsedColumns_, c, columnGap),
                         sum(rowSizes_, r.start, r.count) + gaps(collapsedRows_, r, rowGap)});
     }

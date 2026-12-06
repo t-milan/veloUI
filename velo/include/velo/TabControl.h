@@ -342,6 +342,7 @@ public:
     Uint64 nextTick() const override { return isRenaming() && !stripWidget_ ? editor_.nextTick() : 0; }
     bool tick(Uint64 now) override { return isRenaming() && !stripWidget_ && editor_.tick(now); }
     void layout(const SDL_Rect& rect) override;
+    void offsetBounds(int dx, int dy) override;
     void render(RenderContext& ctx) override;
 
 protected:
@@ -367,7 +368,13 @@ private:
     bool vertical() const { return placement_ == Placement::Left || placement_ == Placement::Right; }
     TabItem& item(int index) const { return static_cast<TabItem&>(*children[index]); }
     bool usable(int index) const { return tab(index) && item(index).isEnabled(); } // Its tab can be picked
-    int usableTabAt(int x, int y) const { return usable(tabAt(x, y)) ? tabAt(x, y) : -1; }
+    int usableTabAt(int x, int y) const {
+        const int index = tabAt(x, y);
+        return usable(index) ? index : -1;
+    }
+    int closeButtonIn(int index, int x, int y) const {
+        return index >= 0 && !dragging_ && contains(closeButtonRect(index), x, y) ? index : -1;
+    }
     int nextUsable(int from, int step, bool wrap) const; // The next usable tab after from; -1 if none
 
     void select(int index, bool byUser);
@@ -511,6 +518,7 @@ public:
     Uint64 nextTick() const override;
     bool tick(Uint64 now) override;
     void layout(const SDL_Rect& rect) override;
+    void offsetBounds(int dx, int dy) override;
     void render(RenderContext& ctx) override;
 
 protected:

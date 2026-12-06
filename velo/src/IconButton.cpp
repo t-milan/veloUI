@@ -55,6 +55,7 @@ void IconButton::setChecked(bool checked) {
 }
 
 void IconButton::setDropdownMenu(std::unique_ptr<ContextMenu> menu) {
+    if (dropdown_) disown(*dropdown_);
     if (menu) adopt(*menu);
     dropdown_ = std::move(menu); // The window finds the menu through the button: an open one it had is gone
     invalidate();                // The chevron comes or goes

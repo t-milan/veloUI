@@ -96,6 +96,14 @@ void ComboBox::layout(const SDL_Rect& rect) {
     if (open_) place();
 }
 
+void ComboBox::offsetBounds(int dx, int dy) {
+    if (bounds.w > 0 || bounds.h > 0) {
+        bounds.x += dx;
+        bounds.y += dy;
+    }
+    if (open_) place();
+}
+
 void ComboBox::setPopupArea(const SDL_Rect& area) {
     area_    = area;
     hasArea_ = area.w > 0 && area.h > 0;
@@ -376,8 +384,13 @@ void ComboBox::renderPopup(RenderContext& ctx, SDL_Point origin) {
         cache->update(ctx, items_[i], theme.menuText);
         const SDL_Rect clip = {box.x + padding, slot.y, hot.x + hot.w - (box.x + padding), slot.h};
         if (cache->texture && clip.w > 0) {
-            ClipScope scope(renderer, clip);
-            drawTexture(renderer, cache->texture, {clip.x, cy - cache->height / 2, cache->width, cache->height});
+            const SDL_Rect dst = {clip.x, cy - cache->height / 2, cache->width, cache->height};
+            if (cache->width > clip.w || cache->height > clip.h) {
+                ClipScope scope(renderer, clip);
+                drawTexture(renderer, cache->texture, dst);
+            } else {
+                drawTexture(renderer, cache->texture, dst);
+            }
         }
     }
 

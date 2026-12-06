@@ -105,6 +105,7 @@ private:
     int startSize_   = 0; // The track's size then, logical pixels
     int dragRoom_    = -1; // roomFor() then
     SDL_Cursor* cursor_ = nullptr;
+    bool cursorColumns_ = true;
 };
 
 } // namespace velo

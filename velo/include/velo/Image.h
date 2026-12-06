@@ -72,10 +72,15 @@ private:
 
     // The texture of rect's size, made on first use
     SDL_Texture* texture(SDL_Renderer* renderer, int w, int h, bool mask) const;
+    SDL_Texture* createTexture(SDL_Renderer* renderer, SDL_PropertiesID props, int w, int h, bool mask) const;
     SDL_Rect fitted(const SDL_Rect& rect) const; // Within rect, at its own aspect ratio
 
     struct CachedTexture {
+        SDL_Renderer* sdlRenderer = nullptr;
         SDL_PropertiesID renderer = 0; // The renderer's properties, which hold the texture
+        int w                     = 0;
+        int h                     = 0;
+        bool mask                 = false;
         std::string name;
         SDL_Texture* texture = nullptr;
     };

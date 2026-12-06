@@ -114,7 +114,10 @@ int TreeViewItem::indexOf(const TreeViewItem& item) const {
     return -1;
 }
 
-TreeViewItem* TreeViewItem::parentItem() const { return dynamic_cast<TreeViewItem*>(parent()); }
+TreeViewItem* TreeViewItem::parentItem() const {
+    Widget* p = parent();
+    return p && p != tree_ ? static_cast<TreeViewItem*>(p) : nullptr;
+}
 
 int TreeViewItem::depth() const {
     int depth = 0;
@@ -701,6 +704,21 @@ void TreeView::layout(const SDL_Rect& rect) {
     }
 }
 
+void TreeView::offsetBounds(int dx, int dy) {
+    if (bounds.w > 0 || bounds.h > 0) {
+        bounds.x += dx;
+        bounds.y += dy;
+    }
+    ensureRows();
+    for (TreeViewItem* item : rows_) {
+        if (item->bounds.w > 0 || item->bounds.h > 0) {
+            item->bounds.x += dx;
+            item->bounds.y += dy;
+        }
+    }
+    updateHot();
+}
+
 Widget* TreeView::contextTargetAt(int x, int y) {
     // Over a row, the window finds its item itself; this is for the keyboard,
     // which asks at the selected row
@@ -735,7 +753,29 @@ void TreeView::render(RenderContext& ctx) {
     const int first     = std::max((visible.y - bounds.y) / rowHeight, 0);
     const int last      = std::min((visible.y + visible.h - 1 - bounds.y) / rowHeight, count - 1);
 
-    font_                  = ctx.fontFor(textStyle(*rows_.front()));
+    // Pre-resolve the 4 font variants (regular/bold x upright/italic) once per frame
+    TTF_Font* regularFont = ctx.fontFor(compact_ ? TextStyle::Caption : TextStyle::Body);
+    TTF_Font* boldFont    = nullptr;
+    TTF_Font* italicFont  = nullptr;
+    TTF_Font* boldItFont  = nullptr;
+    auto fontForItem      = [&](const TreeViewItem& item) -> TTF_Font* {
+        if (!item.bold_ && !item.italic_) return regularFont;
+        if (item.bold_ && !item.italic_) {
+            if (!boldFont) boldFont = ctx.fontFor(compact_ ? TextStyle::CaptionStrong : TextStyle::BodyStrong);
+            return boldFont;
+        }
+        if (!item.bold_) {
+            if (!italicFont) italicFont = ctx.fontFor(compact_ ? TextStyle::Caption : TextStyle::Body, true);
+            return italicFont;
+        }
+        if (!boldItFont) boldItFont = ctx.fontFor(compact_ ? TextStyle::CaptionStrong : TextStyle::BodyStrong, true);
+        return boldItFont;
+    };
+    // Double highlight pre-composited for selected + hovered rows (avoids 2x rounded-rect draw)
+    SDL_Color doubleHighlight = theme.menuHighlight;
+    doubleHighlight.a = static_cast<Uint8>(255 - (255 - theme.menuHighlight.a) * (255 - theme.menuHighlight.a) / 255);
+
+    font_                  = regularFont;
     const bool treeEnabled = isEnabled();
     const int caret        = isFocused() && ctx.focusVisible ? caretRow() : -1;
     const int radius = px(theme.cornerRadius), chevronSize = px(size.chevronSize), iconSize = px(kIconSize);
@@ -749,9 +789,14 @@ void TreeView::render(RenderContext& ctx) {
 
         // As in the combo box list: the selected item is shaded and marked
         // with an accent bar, the hovered one shaded on top
-        if (&item == selected_) fillRoundedRect(renderer, face, radius, theme.menuHighlight);
-        if (&item == hot_ && enabled) fillRoundedRect(renderer, face, radius, theme.menuHighlight);
-        if (&item == selected_) {
+        const bool selected = &item == selected_;
+        const bool hot      = &item == hot_ && enabled;
+        if (selected && hot) {
+            fillRoundedRect(renderer, face, radius, doubleHighlight);
+        } else if (selected || hot) {
+            fillRoundedRect(renderer, face, radius, theme.menuHighlight);
+        }
+        if (selected) {
             fillRoundedRect(renderer, {face.x, cy - barHeight / 2, px(3), barHeight}, px(1),
                             treeEnabled ? theme.accentNormal : theme.accentDisabled);
         }
@@ -780,7 +825,7 @@ void TreeView::render(RenderContext& ctx) {
             x += iconSize + px(size.iconGap);
         }
         // Cut short with an ellipsis where it would reach into the padding
-        TTF_Font* font      = ctx.fontFor(textStyle(item), item.italic_);
+        TTF_Font* font      = fontForItem(item);
         const int room      = bounds.x + bounds.w - paddingX - x;
         const SDL_Color ink = !enabled ? theme.textDisabled : item.color_ ? *item.color_ : theme.textPrimary;
         item.cache_.update(ctx, item.textWidth_ <= room ? item.text_ : item.fittedText(font, room), ink, font);

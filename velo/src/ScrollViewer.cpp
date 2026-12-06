@@ -74,13 +74,15 @@ SDL_Point ScrollViewer::measureContent(const LayoutContext& ctx, SDL_Point avail
     // the content then needs others (text wrapped beside a bar it turns out not
     // to need, or without one it does).
     const int barSize = px(kBarSize);
+    const int top     = std::min(topInset(), available.y);
+    const SDL_Point viewSpace = {available.x, shrink(available.y, top)};
     bool barV = measuredBarV_, barH = measuredBarH_;
     SDL_Point content = {0, 0};
     for (int pass = 0; pass < 2; ++pass) {
         const SDL_Point space = {scrolls(horizontal_) ? kUnbounded : shrink(available.x, barV ? barSize : 0),
-                                 scrolls(vertical_) ? kUnbounded : shrink(available.y, barH ? barSize : 0)};
+                                 scrolls(vertical_) ? kUnbounded : shrink(viewSpace.y, barH ? barSize : 0)};
         content             = Widget::measureContent(ctx, space);
-        const auto [v, h]   = barsFor(content, available);
+        const auto [v, h]   = barsFor(content, viewSpace);
         const bool changedW = v != barV && !scrolls(horizontal_);
         const bool changedH = h != barH && !scrolls(vertical_);
         barV                = v;
@@ -160,6 +162,20 @@ void ScrollViewer::scrolled() {
     });
 }
 
+void ScrollViewer::offsetBounds(int dx, int dy) {
+    if (bounds.w > 0 || bounds.h > 0) {
+        bounds.x += dx;
+        bounds.y += dy;
+    }
+    if (viewport_.w > 0 || viewport_.h > 0) {
+        viewport_.x += dx;
+        viewport_.y += dy;
+    }
+    for (auto& child : children) {
+        child->offsetBounds(dx, dy);
+    }
+}
+
 void ScrollViewer::arrangeContent() {
     for (auto& child : children) {
         child->arrange({viewport_.x - offset_.x, viewport_.y - offset_.y, extent_.x, extent_.y});
@@ -184,10 +200,14 @@ bool ScrollViewer::scrollTo(int x, int y, Scroll how) {
     if (how == Scroll::Smooth && glides()) return glideTo(to);
     stopGliding();
     if (to.x == offset_.x && to.y == offset_.y) return false;
+    const SDL_Point before = offset_;
     offset_ = target_ = to;
     glide_            = {static_cast<double>(to.x), static_cast<double>(to.y)};
-    if (laidOut_) arrangeContent();
-    invalidate(false); // Moves the content without measuring it
+    if (laidOut_ && bounds.w > 0 && bounds.h > 0) {
+        const int dx = before.x - offset_.x, dy = before.y - offset_.y;
+        for (auto& child : children) child->offsetBounds(dx, dy);
+    }
+    invalidate(false); // Moves the content without re-running layout
     scrolled();
     return true;
 }
@@ -269,10 +289,14 @@ bool ScrollViewer::tick(Uint64 now) {
     }
     const SDL_Point at = {static_cast<int>(std::lround(glide_.x)), static_cast<int>(std::lround(glide_.y))};
     if (at.x == offset_.x && at.y == offset_.y) return false;
-    offset_ = at;
+    const SDL_Point before = offset_;
+    offset_                = at;
     // On a page that isn't shown (a tab control's), the content keeps its empty
     // bounds; the layout that shows it again arranges it
-    if (bounds.w > 0 && bounds.h > 0) arrangeContent();
+    if (bounds.w > 0 && bounds.h > 0) {
+        const int dx = before.x - offset_.x, dy = before.y - offset_.y;
+        for (auto& child : children) child->offsetBounds(dx, dy);
+    }
     scrolled(); // Last: onScrolled may remove this scroll viewer
     return true;
 }
@@ -381,7 +405,13 @@ bool ScrollViewer::handleEvent(const SDL_Event& e) {
 // The content only sees the pointer inside the viewport, unless a press there
 // is still held (e.g. selecting text by dragging out of view)
 bool ScrollViewer::passToContent(const SDL_Event& e, int x, int y) {
-    if (contentPressed_ || contains(viewport_, x, y)) return Widget::handleEvent(e);
+    const bool inside = contains(viewport_, x, y);
+    if (contentPressed_ || inside) {
+        if (e.type == SDL_EVENT_MOUSE_MOTION) pointerInside_ = inside;
+        return Widget::handleEvent(e);
+    }
+    if (e.type == SDL_EVENT_MOUSE_MOTION && !pointerInside_) return false;
+    if (e.type == SDL_EVENT_MOUSE_MOTION) pointerInside_ = false;
     SDL_Event outside = e;
     if (e.type == SDL_EVENT_MOUSE_MOTION) {
         outside.motion.x = outside.motion.y = kFarAway;

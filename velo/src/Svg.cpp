@@ -35,15 +35,24 @@ std::unique_ptr<SvgDocument> parseSvg(std::string text) {
 SDL_FPoint svgSize(const SvgDocument& svg) { return {svg.image->width, svg.image->height}; }
 
 bool rasterizeSvg(const SvgDocument& svg, Uint8* rgba, int w, int h, int pitch) {
-    NSVGrasterizer* rasterizer = nsvgCreateRasterizer();
+    struct RasterizerPool {
+        NSVGrasterizer* rast = nullptr;
+        ~RasterizerPool() {
+            if (rast) nsvgDeleteRasterizer(rast);
+        }
+        NSVGrasterizer* get() {
+            if (!rast) rast = nsvgCreateRasterizer();
+            return rast;
+        }
+    };
+    thread_local RasterizerPool pool;
+    NSVGrasterizer* rasterizer = pool.get();
     if (!rasterizer) return false;
-    for (int y = 0; y < h; ++y) std::memset(rgba + y * pitch, 0, static_cast<size_t>(w) * 4);
-    // nanosvg scales both axes alike: fit the longer one, center the other
-    const float sx = w / svg.image->width, sy = h / svg.image->height;
+    // nanosvg clears dst and scales both axes alike: fit the longer one, center the other
+    const float sx    = w / svg.image->width, sy = h / svg.image->height;
     const float scale = sx < sy ? sx : sy;
-    const float tx = (w - svg.image->width * scale) / 2, ty = (h - svg.image->height * scale) / 2;
+    const float tx    = (w - svg.image->width * scale) / 2, ty = (h - svg.image->height * scale) / 2;
     nsvgRasterize(rasterizer, svg.image, tx, ty, scale, rgba, w, h, pitch);
-    nsvgDeleteRasterizer(rasterizer);
     return true;
 }
 

@@ -176,6 +176,27 @@ public:
         entries_.push_back(entry);
     }
 
+    // Lazily produces CFSTR_SHELLIDLIST only when a drop target actually asks for it
+    void setLazyIdList(CLIPFORMAT format, std::vector<std::wstring> paths) {
+        idListFormat_ = format;
+        idListPaths_  = std::move(paths);
+    }
+
+    // Fast zero-allocation DWORD lookup for DropSource::GiveFeedback
+    bool readDwordDirect(CLIPFORMAT format, DWORD& out) const {
+        for (const Entry& entry : entries_) {
+            if (entry.format.cfFormat == format && entry.medium.tymed == TYMED_HGLOBAL && entry.medium.hGlobal &&
+                GlobalSize(entry.medium.hGlobal) >= sizeof(DWORD)) {
+                if (const void* bytes = GlobalLock(entry.medium.hGlobal)) {
+                    std::memcpy(&out, bytes, sizeof(out));
+                    GlobalUnlock(entry.medium.hGlobal);
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     // IUnknown
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** out) override {
         if (!out) return E_POINTER;
@@ -197,6 +218,7 @@ public:
     // IDataObject
     HRESULT STDMETHODCALLTYPE GetData(FORMATETC* format, STGMEDIUM* medium) override {
         if (!format || !medium) return E_INVALIDARG;
+        materializeIdList(format->cfFormat);
         const Entry* entry = find(*format);
         if (!entry) return DV_E_FORMATETC;
         *medium = STGMEDIUM{};
@@ -218,6 +240,7 @@ public:
     HRESULT STDMETHODCALLTYPE GetDataHere(FORMATETC*, STGMEDIUM*) override { return E_NOTIMPL; }
     HRESULT STDMETHODCALLTYPE QueryGetData(FORMATETC* format) override {
         if (!format) return E_INVALIDARG;
+        materializeIdList(format->cfFormat);
         return find(*format) ? S_OK : DV_E_FORMATETC;
     }
     HRESULT STDMETHODCALLTYPE GetCanonicalFormatEtc(FORMATETC*, FORMATETC* out) override {
@@ -256,8 +279,9 @@ public:
         if (direction != DATADIR_GET) return E_NOTIMPL;
         std::vector<FORMATETC> formats;
         for (const Entry& entry : entries_) formats.push_back(entry.format);
+        if (!idListPaths_.empty()) formats.push_back(formatEtc(idListFormat_));
         if (formats.empty()) formats.push_back(formatEtc(0));
-        return SHCreateStdEnumFmtEtc(static_cast<UINT>(entries_.size()), formats.data(), out);
+        return SHCreateStdEnumFmtEtc(static_cast<UINT>(entries_.size() + (!idListPaths_.empty() ? 1 : 0)), formats.data(), out);
     }
     HRESULT STDMETHODCALLTYPE DAdvise(FORMATETC*, DWORD, IAdviseSink*, DWORD*) override { return OLE_E_ADVISENOTSUPPORTED; }
     HRESULT STDMETHODCALLTYPE DUnadvise(DWORD) override { return OLE_E_ADVISENOTSUPPORTED; }
@@ -283,8 +307,12 @@ private:
         return nullptr;
     }
 
+    void materializeIdList(CLIPFORMAT cf);
+
     LONG refs_ = 1;
     std::vector<Entry> entries_;
+    CLIPFORMAT idListFormat_ = 0;
+    std::vector<std::wstring> idListPaths_;
 };
 
 // CF_HDROP: the paths, as Explorer gives files
@@ -349,12 +377,20 @@ HGLOBAL makeIdList(const std::vector<std::wstring>& paths) {
     return global;
 }
 
+void DataObject::materializeIdList(CLIPFORMAT cf) {
+    if (idListPaths_.empty() || cf != idListFormat_) return;
+    std::vector<std::wstring> paths;
+    paths.swap(idListPaths_);
+    add(idListFormat_, makeIdList(paths));
+}
+
 // --- The source of a drag that starts here ---
 class DropSource final : public IDropSource {
 public:
-    DropSource(DragSession& session, bool rightButton, IDataObject* data)
+    DropSource(DragSession& session, bool rightButton, DataObject* data)
         : session_(session), rightButton_(rightButton), data_(data),
-          layered_(formatOf(L"IsShowingLayered")), dragWindow_(formatOf(L"DragWindow")) {}
+          layered_(formatOf(L"IsShowingLayered")), dragWindow_(formatOf(L"DragWindow")),
+          arrowCursor_(LoadCursorW(nullptr, MAKEINTRESOURCEW(32512))) {}
 
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** out) override {
         if (!out) return E_POINTER;
@@ -387,22 +423,29 @@ public:
         // While the shell shows the drag image with its own effect symbol, the
         // cursor stays an arrow; otherwise OLE's cursors tell the effect
         DWORD layered = 0;
-        if (readDword(data_, layered_, layered) && layered) {
+        if (data_->readDwordDirect(layered_, layered) && layered) {
             // The drag image's window, which the target's process makes and
             // whose handle its helper leaves in the data (32 bits of it),
             // draws the symbol and the label (the target's drop description)
-            // only for the effect the source tells it, each time
+            // only for the effect the source tells it
             DWORD window = 0;
-            if (readDword(data_, dragWindow_, window) && window) {
+            if (data_->readDwordDirect(dragWindow_, window) && window) {
+                const HWND dragHwnd = reinterpret_cast<HWND>(static_cast<ULONG_PTR>(window));
                 const WPARAM symbol = (effect & DROPEFFECT_MOVE)   ? kDragCursorMove
                                       : (effect & DROPEFFECT_COPY) ? kDragCursorCopy
                                       : (effect & DROPEFFECT_LINK) ? kDragCursorLink
                                                                    : kDragCursorNone;
-                SendMessageW(reinterpret_cast<HWND>(static_cast<ULONG_PTR>(window)), kSetDragCursor, symbol, 0);
+                if (dragHwnd != lastDragWindow_ || symbol != lastSymbol_) {
+                    lastDragWindow_ = dragHwnd;
+                    lastSymbol_     = symbol;
+                    SendMessageW(dragHwnd, kSetDragCursor, symbol, 0);
+                }
             }
-            SetCursor(LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)));
+            if (arrowCursor_) SetCursor(arrowCursor_);
             return S_OK;
         }
+        lastDragWindow_ = nullptr;
+        lastSymbol_     = 0;
         return DRAGDROP_S_USEDEFAULTCURSORS;
     }
 
@@ -412,15 +455,19 @@ private:
     LONG refs_ = 1;
     DragSession& session_;
     bool rightButton_;
-    IDataObject* data_; // Outlives the drag
+    DataObject* data_; // Outlives the drag
     CLIPFORMAT layered_;
     CLIPFORMAT dragWindow_;
+    HCURSOR arrowCursor_ = nullptr;
+    HWND lastDragWindow_ = nullptr;
+    WPARAM lastSymbol_   = 0;
 };
 
 // The surface as a 32-bit bitmap with premultiplied alpha, which the shell's
 // drag image wants; null if that fails
 HBITMAP bitmapOf(SDL_Surface* surface) {
-    SDL_Surface* argb = SDL_ConvertSurface(surface, SDL_PIXELFORMAT_ARGB8888);
+    const bool converted = surface->format != SDL_PIXELFORMAT_ARGB8888;
+    SDL_Surface* argb    = converted ? SDL_ConvertSurface(surface, SDL_PIXELFORMAT_ARGB8888) : surface;
     if (!argb) return nullptr;
     BITMAPINFO info{};
     info.bmiHeader.biSize        = sizeof(BITMAPINFOHEADER);
@@ -445,7 +492,7 @@ HBITMAP bitmapOf(SDL_Surface* surface) {
         }
         SDL_UnlockSurface(argb);
     }
-    SDL_DestroySurface(argb);
+    if (converted) SDL_DestroySurface(argb);
     return bitmap;
 }
 
@@ -486,8 +533,12 @@ public:
     }
 
     bool hasFiles() override {
-        FORMATETC etc = formatEtc(CF_HDROP);
-        return data_->QueryGetData(&etc) == S_OK;
+        if (!hasFilesAsked_) {
+            FORMATETC etc  = formatEtc(CF_HDROP);
+            hasFiles_      = data_->QueryGetData(&etc) == S_OK;
+            hasFilesAsked_ = true;
+        }
+        return hasFiles_;
     }
 
     std::optional<std::string> format(std::string_view name) override {
@@ -520,16 +571,15 @@ public:
 private:
     IDataObject* data_;
     std::vector<std::string> files_;
-    bool read_ = false;
+    bool read_          = false;
+    bool hasFilesAsked_ = false;
+    bool hasFiles_      = false;
 };
 
 // --- A window as a drop target ---
 class DropTarget final : public IDropTarget {
 public:
-    DropTarget(Window& window, HWND hwnd, DragSession& session) : window_(window), hwnd_(hwnd), session_(session) {
-        CoCreateInstance(CLSID_DragDropHelper, nullptr, CLSCTX_INPROC_SERVER, IID_IDropTargetHelper,
-                         reinterpret_cast<void**>(&helper_));
-    }
+    DropTarget(Window& window, HWND hwnd, DragSession& session) : window_(window), hwnd_(hwnd), session_(session) {}
 
     HWND hwnd() const { return hwnd_; }
 
@@ -578,6 +628,11 @@ public:
                                       : DropEffect::None;
         describe(answer);
         *effect = toOle(answer);
+        if (!helperTried_) {
+            helperTried_ = true;
+            CoCreateInstance(CLSID_DragDropHelper, nullptr, CLSCTX_INPROC_SERVER, IID_IDropTargetHelper,
+                             reinterpret_cast<void**>(&helper_));
+        }
         if (helper_) {
             POINT screen = {point.x, point.y};
             helper_->DragEnter(hwnd_, data, &screen, *effect);
@@ -596,7 +651,7 @@ public:
             POINT screen = {point.x, point.y};
             helper_->DragOver(&screen, *effect);
         }
-        session_.frame(true);
+        session_.frame(false);
         return S_OK;
     }
 
@@ -660,6 +715,7 @@ private:
     HWND hwnd_;
     DragSession& session_;
     IDropTargetHelper* helper_ = nullptr; // Draws other programs' drag images over the window
+    bool helperTried_          = false;
     std::unique_ptr<OlePayload> payload_;
     bool rightButton_ = false;
     bool described_   = false;
@@ -718,7 +774,7 @@ DropResult oleDoDragDrop(DragSession& session, const DragData& data, bool rightB
             paths.push_back(std::move(widePath));
         }
         object->add(CF_HDROP, makeHdrop(paths));
-        object->add(formatOf(L"Shell IDList Array"), makeIdList(paths));
+        object->setLazyIdList(formatOf(L"Shell IDList Array"), std::move(paths));
     }
     for (const auto& [name, bytes] : data.formats) {
         const std::wstring wideName = wide(name);

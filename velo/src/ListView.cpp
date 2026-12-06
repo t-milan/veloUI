@@ -366,7 +366,7 @@ void ListView::columnsChanged(bool widths) {
     if (hidden) closeEdit();
     relayout();
     placeEditor(); // Also where relayout() had nothing to lay out yet
-    invalidate(); // Its desired width goes with the columns
+    invalidate(!(widths && resizing_ >= 0)); // Column drag already laid out the view; no full-window relayout
     updateHot();
     if (hidden) editCancelled(editedRow, editedColumn);
 }
@@ -683,9 +683,15 @@ void ListView::refresh() {
 }
 
 void ListView::refreshRows(size_t first, size_t last) {
-    for (RowSlot& slot : slots_) {
-        if (slot.row < first || slot.row > last) continue; // Also the empty ones
-        slot.forget(); // Its icon goes too: the app may have another
+    if (!slots_.empty() && first <= last && last - first < slots_.size()) {
+        for (size_t row = first; row <= last; ++row) {
+            if (RowSlot* slot = slotOf(row)) slot->forget(); // Its icon goes too: the app may have another
+        }
+    } else {
+        for (RowSlot& slot : slots_) {
+            if (slot.row < first || slot.row > last) continue; // Also the empty ones
+            slot.forget(); // Its icon goes too: the app may have another
+        }
     }
     if (whole_.row != kNone && whole_.row >= first && whole_.row <= last) whole_.row = kNone;
     tipPart_ = tipMiss_ = 0;
@@ -806,8 +812,8 @@ void ListView::fitText(std::string& out, std::string_view text, int room, TTF_Fo
 ListView::Cell& ListView::prepareCell(RowSlot& slot, int column, int room, TTF_Font* font) {
     Cell& cell = slot.cells[column];
     if (cell.room == room && cell.font == font) return cell; // As asked before
-    if (flows() && cell.room >= 0 && cell.font == font && !cell.cut && cell.fullWidth <= room) {
-        cell.room = room; // It all fits still: the List view's columns are measured with more room
+    if (cell.room >= 0 && cell.font == font && !cell.cut && (flows() ? cell.fullWidth <= room : room > cell.room)) {
+        cell.room = room; // It all fits still: no need to re-measure or re-ellipsize
         return cell;
     }
     const std::string_view text = cellText ? cellText(slot.row, column) : std::string_view();
@@ -1159,7 +1165,7 @@ VELO_NOINLINE void ListView::updateRect() {
     bool changed = false;
     const auto whole = [this](const Block& b) { return b.empty() || (b.from == 0 && b.to == flow_.perLine - 1); };
     if (flows() && (!whole(block) || !whole(rectBlock_))) {
-        changed = applyBlock(block);
+        if (!(block == rectBlock_)) changed = applyBlock(block);
     } else if (rectMode_ == RectMode::Replace) {
         changed = first == kNone ? selection_.clear() : selection_.set({first, last});
     } else if (first != rectFirst_ || last != rectLast_) {
@@ -2290,6 +2296,17 @@ void ListView::layout(const SDL_Rect& rect) {
     if (const std::optional<RowRange> rows = visibleRows(); rows != shownRows_) shownRowsChanged(rows);
 }
 
+void ListView::offsetBounds(int dx, int dy) {
+    ScrollViewer::offsetBounds(dx, dy);
+    if (isEditing()) editor_.offsetBounds(dx, dy);
+    if (rectActive_) {
+        rectFrom_.x += dx;
+        rectFrom_.y += dy;
+        updateRect();
+    }
+    updateHot();
+}
+
 // Kept out of layout(), which runs for every change of the count
 VELO_NOINLINE void ListView::shownRowsChanged(std::optional<RowRange> rows) {
     shownRows_ = rows;
@@ -2442,6 +2459,8 @@ void ListView::renderRows(RenderContext& ctx, TTF_Font* font, int originX, int f
     const int rowsWidth = columnsWidth(); // A row ends with its last column, as in Explorer
     const int columns   = columnCount();
     const bool shaded   = rowsWidth > 2 * insetX; // There is a row to shade
+    SDL_Color doubleHighlight = theme.menuHighlight;
+    doubleHighlight.a = static_cast<Uint8>(255 - (255 - theme.menuHighlight.a) * (255 - theme.menuHighlight.a) / 255);
     for (size_t row = first; row <= last; ++row) {
         RowSlot& slot = *slotFor(row);
         askSlot(slot);
@@ -2451,8 +2470,12 @@ void ListView::renderRows(RenderContext& ctx, TTF_Font* font, int originX, int f
         // As in the tree view: a selected row is shaded and marked with an
         // accent bar, the hovered one shaded on top
         const bool selected = shaded && selection_.contains(row);
-        if (selected) fillRoundedRect(renderer, face, radius, theme.menuHighlight);
-        if (row == hotRow_ && enabled && shaded) fillRoundedRect(renderer, face, radius, theme.menuHighlight);
+        const bool hovered  = row == hotRow_ && enabled && shaded;
+        if (selected && hovered) {
+            fillRoundedRect(renderer, face, radius, doubleHighlight);
+        } else if (selected || hovered) {
+            fillRoundedRect(renderer, face, radius, theme.menuHighlight);
+        }
         if (selected) {
             fillRoundedRect(renderer, {face.x, cy - barHeight / 2, px(3), barHeight}, px(1),
                             enabled ? theme.accentNormal : theme.accentDisabled);

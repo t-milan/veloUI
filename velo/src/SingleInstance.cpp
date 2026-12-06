@@ -169,12 +169,7 @@ bool SingleInstance::claim(const std::string& name, const std::vector<std::strin
     if (!mutex) return true; // Can't tell: carry on as an instance of its own
 
     std::string payload;
-    try {
-        payload = encode(currentDirectory(), args);
-    } catch (...) {
-        CloseHandle(mutex);
-        return true;
-    }
+    bool encoded             = false;
     const ULONGLONG deadline = GetTickCount64() + kHandOverMs;
     for (;;) {
         const DWORD wait = WaitForSingleObject(mutex, 0);
@@ -195,6 +190,15 @@ bool SingleInstance::claim(const std::string& name, const std::vector<std::strin
         // The first instance creates its listener right after taking the
         // mutex; until then (or after it has gone while quitting) try again
         if (HWND listener = FindWindowExW(HWND_MESSAGE, nullptr, kListenerClass, key.c_str())) {
+            if (!encoded) {
+                try {
+                    payload = encode(currentDirectory(), args);
+                } catch (...) {
+                    CloseHandle(mutex);
+                    return true;
+                }
+                encoded = true;
+            }
             // This process may take the foreground, having just been launched; pass that on
             DWORD process = 0;
             GetWindowThreadProcessId(listener, &process);
@@ -209,16 +213,12 @@ bool SingleInstance::claim(const std::string& name, const std::vector<std::strin
             DWORD_PTR accepted  = 0;
             SetLastError(ERROR_SUCCESS);
             // Waits while the first instance is still starting or busy; it
-            // handles the message once its event loop runs
+            // handles the message once its event loop runs. On ERROR_TIMEOUT,
+            // WM_COPYDATA is cancelled (synchronous, not queued), so fall
+            // through and let this instance handle the launch rather than drop it.
             if (SendMessageTimeoutW(listener, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&copy), SMTO_NORMAL, timeout,
-                                    &accepted)) {
-                if (accepted) {
-                    CloseHandle(mutex);
-                    return false;
-                }
-            } else if (GetLastError() == ERROR_TIMEOUT) {
-                // Busy until the deadline, but running: the message stays
-                // queued for it, so this launch has been handed over
+                                    &accepted) &&
+                accepted) {
                 CloseHandle(mutex);
                 return false;
             }

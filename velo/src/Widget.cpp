@@ -45,14 +45,66 @@ ClipScope::~ClipScope() {
 
 namespace {
 
-// A white mask whose alpha is how much of each pixel (4x4 samples) covered(x, y)
-// covers, made once per renderer and name. The texture lives in the renderer's
-// properties, so it goes when the renderer does.
-template <typename Covered>
-SDL_Texture* maskTexture(SDL_Renderer* renderer, const char* name, int w, int h, Covered covered) {
-    const SDL_PropertiesID props = SDL_GetRendererProperties(renderer);
-    if (auto* texture = static_cast<SDL_Texture*>(SDL_GetPointerProperty(props, name, nullptr))) return texture;
+// Per-renderer cache of antialiased disc, ring and glyph mask textures. Stored
+// once in the renderer's properties so it goes when the renderer does, and
+// fronted by a tiny thread-local lookup so hot draw calls avoid SDL property
+// locks and string formatting.
+struct MaskCache {
+    struct Disc {
+        int radius;
+        int width;
+        SDL_Texture* texture;
+    };
+    struct GlyphEntry {
+        int glyph;
+        int w;
+        int h;
+        SDL_Texture* texture;
+    };
+    std::vector<Disc> discs;
+    std::vector<GlyphEntry> glyphs;
+};
 
+struct MaskCacheSlot {
+    SDL_Renderer* renderer = nullptr;
+    MaskCache* cache       = nullptr;
+};
+
+constexpr int kMaskCacheSlots = 4;
+thread_local MaskCacheSlot g_maskSlots[kMaskCacheSlots];
+thread_local int g_maskNextSlot = 0;
+
+void SDLCALL destroyMaskCache(void*, void* value) {
+    auto* cache = static_cast<MaskCache*>(value);
+    for (MaskCacheSlot& slot : g_maskSlots) {
+        if (slot.cache == cache) {
+            slot.renderer = nullptr;
+            slot.cache    = nullptr;
+        }
+    }
+    delete cache;
+}
+
+MaskCache& maskCacheFor(SDL_Renderer* renderer) {
+    for (const MaskCacheSlot& slot : g_maskSlots) {
+        if (slot.renderer == renderer && slot.cache) return *slot.cache;
+    }
+    const SDL_PropertiesID props = SDL_GetRendererProperties(renderer);
+    static constexpr const char* kProp = "velo.maskCache";
+    auto* cache = static_cast<MaskCache*>(SDL_GetPointerProperty(props, kProp, nullptr));
+    if (!cache) {
+        cache = new MaskCache();
+        SDL_SetPointerPropertyWithCleanup(props, kProp, cache, &destroyMaskCache, nullptr);
+    }
+    g_maskSlots[g_maskNextSlot] = {renderer, cache};
+    g_maskNextSlot              = (g_maskNextSlot + 1) % kMaskCacheSlots;
+    return *cache;
+}
+
+// A white mask whose alpha is how much of each pixel (4x4 samples) covered(x, y)
+// covers, made once per renderer and cached in MaskCache.
+template <typename Covered>
+SDL_Texture* makeMaskTexture(SDL_Renderer* renderer, int w, int h, Covered covered) {
     SDL_Surface* surface = SDL_CreateSurface(w, h, SDL_PIXELFORMAT_RGBA32);
     if (!surface) return nullptr;
     constexpr int kSamples = 4;
@@ -75,25 +127,24 @@ SDL_Texture* maskTexture(SDL_Renderer* renderer, const char* name, int w, int h,
     if (!texture) return nullptr;
     SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
     SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_NEAREST);
-    SDL_SetPointerProperty(props, name, texture);
     return texture;
 }
 
 // A disc of the given radius, or with a width less than the radius, a ring of
 // that width along its edge
 SDL_Texture* discTexture(SDL_Renderer* renderer, int radius, int width = 0) {
-    char name[40];
-    if (width <= 0 || width >= radius) {
-        SDL_snprintf(name, sizeof name, "velo.disc.%d", radius);
-        width = radius;
-    } else {
-        SDL_snprintf(name, sizeof name, "velo.ring.%d.%d", radius, width);
+    if (width <= 0 || width >= radius) width = radius;
+    MaskCache& cache = maskCacheFor(renderer);
+    for (const MaskCache::Disc& entry : cache.discs) {
+        if (entry.radius == radius && entry.width == width) return entry.texture;
     }
     const float outer = static_cast<float>(radius), inner = outer - width;
-    return maskTexture(renderer, name, radius * 2, radius * 2, [=](float x, float y) {
+    SDL_Texture* texture = makeMaskTexture(renderer, radius * 2, radius * 2, [=](float x, float y) {
         const float d = (x - outer) * (x - outer) + (y - outer) * (y - outer);
         return d <= outer * outer && d >= inner * inner;
     });
+    if (texture) cache.discs.push_back({radius, width, texture});
+    return texture;
 }
 
 // Distance from (x, y) to the segment from a to b
@@ -137,14 +188,60 @@ void fillRoundedRect(SDL_Renderer* renderer, const SDL_Rect& rect, int radius, S
 
 void fillRoundedRectWithBorder(SDL_Renderer* renderer, const SDL_Rect& rect, int radius, SDL_Color fill,
                                SDL_Color border, int borderWidth) {
-    // The border over the fill, so the inner shape can simply cover the middle
+    if (rect.w <= 0 || rect.h <= 0) return;
+    if (borderWidth <= 0) {
+        fillRoundedRect(renderer, rect, radius, fill);
+        return;
+    }
+    // The border over the fill, so the inner shape can cover the middle cleanly
     const float a = border.a / 255.0f;
     auto mix      = [a](Uint8 top, Uint8 bottom) { return static_cast<Uint8>(top * a + bottom * (1 - a) + 0.5f); };
     const SDL_Color outer = {mix(border.r, fill.r), mix(border.g, fill.g), mix(border.b, fill.b), fill.a};
+    radius                = std::min({radius, rect.w / 2, rect.h / 2});
+    const SDL_Rect inner  = {rect.x + borderWidth, rect.y + borderWidth, rect.w - borderWidth * 2,
+                             rect.h - borderWidth * 2};
+    if (inner.w <= 0 || inner.h <= 0) {
+        fillRoundedRect(renderer, rect, radius, outer);
+        return;
+    }
+    if (radius <= 0) {
+        // Zero interior overdraw: 4 border edges + inner fill
+        strokeRoundedRect(renderer, rect, 0, outer, borderWidth);
+        SDL_SetRenderDrawColor(renderer, fill.r, fill.g, fill.b, fill.a);
+        fillRect(renderer, inner);
+        return;
+    }
+    if (borderWidth <= radius) {
+        // Draw only the 4 thin outer border strips and 4 r x r corner discs,
+        // avoiding 100% interior overdraw on large cards/panels
+        SDL_Texture* disc = discTexture(renderer, radius);
+        if (disc) {
+            const float x = static_cast<float>(rect.x), y = static_cast<float>(rect.y);
+            const float w = static_cast<float>(rect.w), h = static_cast<float>(rect.h);
+            const float r = static_cast<float>(radius), bw = static_cast<float>(borderWidth);
+            SDL_SetRenderDrawColor(renderer, outer.r, outer.g, outer.b, outer.a);
+            const SDL_FRect strips[4] = {
+                {x + r, y, w - r * 2, bw},
+                {x + r, y + h - bw, w - r * 2, bw},
+                {x, y + r, bw, h - r * 2},
+                {x + w - bw, y + r, bw, h - r * 2},
+            };
+            SDL_RenderFillRects(renderer, strips, 4);
+            SDL_SetTextureColorMod(disc, outer.r, outer.g, outer.b);
+            SDL_SetTextureAlphaMod(disc, outer.a);
+            const SDL_FRect corners[4][2] = {
+                {{0, 0, r, r}, {x, y, r, r}},
+                {{r, 0, r, r}, {x + w - r, y, r, r}},
+                {{0, r, r, r}, {x, y + h - r, r, r}},
+                {{r, r, r, r}, {x + w - r, y + h - r, r, r}},
+            };
+            for (const auto& corner : corners) SDL_RenderTexture(renderer, disc, &corner[0], &corner[1]);
+            fillRoundedRect(renderer, inner, radius - borderWidth, fill);
+            return;
+        }
+    }
     fillRoundedRect(renderer, rect, radius, outer);
-    fillRoundedRect(renderer,
-                    {rect.x + borderWidth, rect.y + borderWidth, rect.w - borderWidth * 2, rect.h - borderWidth * 2},
-                    std::max(radius - borderWidth, 0), fill);
+    fillRoundedRect(renderer, inner, std::max(radius - borderWidth, 0), fill);
 }
 
 void strokeRoundedRect(SDL_Renderer* renderer, const SDL_Rect& rect, int radius, SDL_Color color, int width) {
@@ -214,16 +311,26 @@ void drawGlyph(SDL_Renderer* renderer, Glyph glyph, const SDL_Rect& rect, SDL_Co
 
     const float halfStroke = std::max(std::min(rect.w, rect.h) * stroke, 1.0f) / 2;
 
-    char name[48];
-    SDL_snprintf(name, sizeof name, "velo.glyph.%d.%dx%d", static_cast<int>(glyph), rect.w, rect.h);
-    const float w = static_cast<float>(rect.w), h = static_cast<float>(rect.h);
-    SDL_Texture* texture = maskTexture(renderer, name, rect.w, rect.h, [&](float x, float y) {
-        for (int i = 0; i + 1 < count; i += 2) {
-            const SDL_FPoint a = {points[i].x * w, points[i].y * h}, b = {points[i + 1].x * w, points[i + 1].y * h};
-            if (segmentDistance(x, y, a, b) <= halfStroke) return true;
+    const int glyphId    = static_cast<int>(glyph);
+    MaskCache& cache     = maskCacheFor(renderer);
+    SDL_Texture* texture = nullptr;
+    for (const MaskCache::GlyphEntry& entry : cache.glyphs) {
+        if (entry.glyph == glyphId && entry.w == rect.w && entry.h == rect.h) {
+            texture = entry.texture;
+            break;
         }
-        return false;
-    });
+    }
+    if (!texture) {
+        const float w = static_cast<float>(rect.w), h = static_cast<float>(rect.h);
+        texture = makeMaskTexture(renderer, rect.w, rect.h, [&](float x, float y) {
+            for (int i = 0; i + 1 < count; i += 2) {
+                const SDL_FPoint a = {points[i].x * w, points[i].y * h}, b = {points[i + 1].x * w, points[i + 1].y * h};
+                if (segmentDistance(x, y, a, b) <= halfStroke) return true;
+            }
+            return false;
+        });
+        if (texture) cache.glyphs.push_back({glyphId, rect.w, rect.h, texture});
+    }
     if (!texture) return;
     SDL_SetTextureColorMod(texture, color.r, color.g, color.b);
     SDL_SetTextureAlphaMod(texture, color.a);
@@ -288,12 +395,22 @@ int LayoutContext::lineSkip(TTF_Font* withFont) const {
     return withFont ? TTF_GetFontLineSkip(withFont) : 0;
 }
 
-SDL_Point TextMeasureCache::measure(const LayoutContext& ctx, const std::string& text, TTF_Font* font) {
-    if (ctx.measureText) return ctx.measureText(text);
+namespace {
+
+VELO_NOINLINE SDL_Point measureWithCallback(const LayoutContext& ctx, std::string_view text) {
+    return ctx.measureText(std::string(text));
+}
+
+} // namespace
+
+SDL_Point TextMeasureCache::measure(const LayoutContext& ctx, std::string_view text, TTF_Font* font) {
+    if (ctx.measureText) return measureWithCallback(ctx, text);
     if (!font) font = ctx.font;
     if (!valid_ || font_ != font || text_ != text) {
-        size_  = ctx.textSize(text, font);
-        text_  = text;
+        SDL_Point size = {0, 0};
+        if (font && !text.empty()) TTF_GetStringSize(font, text.data(), text.size(), &size.x, &size.y);
+        size_  = size;
+        text_.assign(text.data(), text.size());
         font_  = font;
         valid_ = true;
     }
@@ -334,7 +451,12 @@ SDL_Point WrappedText::measure(const LayoutContext& ctx, const std::string& text
 
 VELO_NOINLINE void WrappedText::wrap(const LayoutContext& ctx, const std::string& text, int maxWidth,
                                      TTF_Font* font) {
-    auto width = [&](std::string_view line) { return ctx.textSize(std::string(line), font).x; };
+    auto width = [&](std::string_view line) {
+        if (ctx.measureText) return ctx.measureText(std::string(line)).x;
+        int w = 0;
+        if (font && !line.empty()) TTF_GetStringSize(font, line.data(), line.size(), &w, nullptr);
+        return w;
+    };
     std::vector<std::string_view> lines;
     const std::string_view all(text);
     for (size_t start = 0;;) {
@@ -582,6 +704,16 @@ void Widget::layout(const SDL_Rect& rect) {
     }
 }
 
+void Widget::offsetBounds(int dx, int dy) {
+    if (bounds.w > 0 || bounds.h > 0) {
+        bounds.x += dx;
+        bounds.y += dy;
+    }
+    for (auto& child : children) {
+        child->offsetBounds(dx, dy);
+    }
+}
+
 void layoutTree(Widget& root, const SDL_Rect& area, const LayoutContext& ctx) {
     root.measure(ctx, {area.w, area.h});
     root.arrange(area);
@@ -621,6 +753,7 @@ bool Widget::startTicking() {
 }
 
 void Widget::setContextMenu(std::unique_ptr<ContextMenu> menu) {
+    if (contextMenu_) disown(*contextMenu_);
     if (menu) adopt(*menu);
     contextMenu_ = std::move(menu);
 }
@@ -692,25 +825,28 @@ void Widget::setFocused(bool focused) {
 
 namespace {
 
-// text in color, its lines one under the other, a line skip apart. SDL_ttf
-// draws the same with TTF_RenderText_Blended_Wrapped, but leaves out an empty
-// last line, which WrappedText counts.
-SDL_Surface* renderLines(TTF_Font* font, const std::string& text, SDL_Color color) {
-    if (text.find('\n') == std::string::npos) return TTF_RenderText_Blended(font, text.c_str(), 0, color);
+// text in color, its lines one under the other, a line skip apart. GPU renderers
+// rasterize white and tint via SDL_SetTextureColorMod (zero FreeType re-rasterization
+// on color changes), while the software renderer bakes color directly to stay on
+// SDL's fast unmodulated alpha blitter.
+VELO_NOINLINE SDL_Surface* renderLines(TTF_Font* font, std::string_view text, SDL_Color color) {
+    if (text.find('\n') == std::string_view::npos) {
+        return TTF_RenderText_Blended(font, text.data(), text.size(), color);
+    }
 
     std::vector<SDL_Surface*> lines; // Null for an empty line
     int width = 0;
     for (size_t start = 0;;) {
         const size_t end    = text.find('\n', start);
-        const size_t length = (end == std::string::npos ? text.size() : end) - start;
-        SDL_Surface* line   = length > 0 ? TTF_RenderText_Blended(font, text.c_str() + start, length, color) : nullptr;
+        const size_t length = (end == std::string_view::npos ? text.size() : end) - start;
+        SDL_Surface* line   = length > 0 ? TTF_RenderText_Blended(font, text.data() + start, length, color) : nullptr;
         if (line) width = std::max(width, line->w);
         lines.push_back(line);
-        if (end == std::string::npos) break;
+        if (end == std::string_view::npos) break;
         start = end + 1;
     }
 
-    // Lines blended over the color at no opacity keep their color and alpha,
+    // Lines blended over their own color at no opacity keep their color and alpha,
     // also where a line's descenders reach into the next
     const int skip     = TTF_GetFontLineSkip(font);
     const int height   = TTF_GetFontHeight(font) + skip * static_cast<int>(lines.size() - 1);
@@ -730,6 +866,31 @@ SDL_Surface* renderLines(TTF_Font* font, const std::string& text, SDL_Color colo
 
 } // namespace
 
+CachedText::CachedText(CachedText&& other) noexcept
+    : texture(std::exchange(other.texture, nullptr)),
+      width(std::exchange(other.width, 0)),
+      height(std::exchange(other.height, 0)),
+      text(std::move(other.text)),
+      color(other.color),
+      font(std::exchange(other.font, nullptr)),
+      renderer(std::exchange(other.renderer, nullptr)),
+      rendererProps(std::exchange(other.rendererProps, 0)) {}
+
+CachedText& CachedText::operator=(CachedText&& other) noexcept {
+    if (this != &other) {
+        destroy();
+        texture       = std::exchange(other.texture, nullptr);
+        width         = std::exchange(other.width, 0);
+        height        = std::exchange(other.height, 0);
+        text          = std::move(other.text);
+        color         = other.color;
+        font          = std::exchange(other.font, nullptr);
+        renderer      = std::exchange(other.renderer, nullptr);
+        rendererProps = std::exchange(other.rendererProps, 0);
+    }
+    return *this;
+}
+
 void CachedText::destroy() {
     // A widget that moved to another window can outlive its old renderer,
     // which took the texture with it. Every renderer has a name property;
@@ -738,28 +899,41 @@ void CachedText::destroy() {
     texture = nullptr;
 }
 
-void CachedText::update(RenderContext& ctx, const std::string& newText, SDL_Color newColor, TTF_Font* newFont) {
+void CachedText::update(RenderContext& ctx, std::string_view newText, SDL_Color newColor, TTF_Font* newFont) {
     if (!newFont) newFont = ctx.font;
+    const SDL_PropertiesID props = ctx.rendererProperties();
+    const bool software          = ctx.isSoftwareRenderer();
+    const bool sameColor =
+        color.r == newColor.r && color.g == newColor.g && color.b == newColor.b && color.a == newColor.a;
     // The properties tell a new renderer from a destroyed one at the same address
-    if (texture && text == newText && font == newFont && renderer == ctx.renderer &&
-        color.r == newColor.r && color.g == newColor.g && color.b == newColor.b &&
-        SDL_GetRendererProperties(ctx.renderer) == rendererProps) {
-        return; // Cache hit! Zero work needed.
+    if (texture && font == newFont && renderer == ctx.renderer && props == rendererProps && text == newText &&
+        (!software || sameColor)) {
+        if (!sameColor) {
+            color = newColor;
+            SDL_SetTextureColorMod(texture, color.r, color.g, color.b);
+            SDL_SetTextureAlphaMod(texture, color.a);
+        }
+        return; // Cache hit!
     }
     destroy();
-    text          = newText;
+    text.assign(newText.data(), newText.size());
     color         = newColor;
     font          = newFont;
     renderer      = ctx.renderer;
-    rendererProps = SDL_GetRendererProperties(ctx.renderer);
+    rendererProps = props;
     if (text.empty() || !font) return;
 
-    SDL_Surface* surf = renderLines(font, text, color);
+    const SDL_Color bake = software ? color : SDL_Color{255, 255, 255, 255};
+    SDL_Surface* surf    = renderLines(font, text, bake);
     if (surf) {
         texture = SDL_CreateTextureFromSurface(ctx.renderer, surf);
         width   = surf->w;
         height  = surf->h;
         SDL_DestroySurface(surf);
+        if (texture && !software) {
+            SDL_SetTextureColorMod(texture, color.r, color.g, color.b);
+            SDL_SetTextureAlphaMod(texture, color.a);
+        }
     }
 }
 

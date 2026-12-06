@@ -170,6 +170,7 @@ public:
     const std::string& toolTipAt(int x, int y, Uint64& part) override;
     SDL_Rect contextAnchor() const override;
     void layout(const SDL_Rect& rect) override;
+    void offsetBounds(int dx, int dy) override;
     void render(RenderContext& ctx) override;
 
 protected:

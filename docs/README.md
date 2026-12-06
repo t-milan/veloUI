@@ -54,6 +54,7 @@ to a project, then [Concepts](concepts.md).
 - [Window chrome](window-chrome.md): the custom title bar
 - [Benchmarks](benchmarks.md): `velo_bench` and reference numbers
 - [Testing](testing.md): what the tests cover
+- [Performance & Architecture Notes](performance-and-architecture.md): prioritized optimization and architecture roadmap
 
 Most guides end with what isn't supported yet in their area.
 

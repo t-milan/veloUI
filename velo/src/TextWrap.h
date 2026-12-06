@@ -14,10 +14,17 @@ namespace velo::detail {
 inline bool isContinuationByte(char c) { return (static_cast<unsigned char>(c) & 0xC0) == 0x80; }
 
 // How many of candidates[first...] (ascending) fits() is true for, counting
-// from first: a binary search, as text gets no narrower when it gets longer
+// from first: exponential (galloping) search then binary search, so a line of
+// ~10 words in a 500-word paragraph never probes 250-word prefixes
 template <typename Fits>
 size_t countFitting(const std::vector<size_t>& candidates, size_t first, Fits fits) {
-    size_t lo = first, hi = candidates.size(); // Fits before lo, doesn't from hi
+    const size_t n = candidates.size();
+    size_t lo = first, hi = first, step = 1;
+    while (hi < n && fits(candidates[hi])) {
+        lo = hi + 1;
+        hi = std::min(hi + step, n);
+        step *= 2;
+    }
     while (lo < hi) {
         const size_t mid = lo + (hi - lo) / 2;
         if (fits(candidates[mid])) {
@@ -33,9 +40,11 @@ size_t countFitting(const std::vector<size_t>& candidates, size_t first, Fits fi
 // before a word that would make the line wider, and between the characters
 // of a word too wide for a line of its own; the spaces at a break belong to
 // no line. width(text) measures a part of paragraph. Each line is a view
-// into paragraph. Returns true if it had to break it.
+// into paragraph. maxLines > 0 stops once that many lines have been produced
+// (returning true if more text remains). Returns true if it had to break it.
 template <typename Width>
-bool wrapParagraph(std::string_view paragraph, int maxWidth, Width width, std::vector<std::string_view>& lines) {
+bool wrapParagraph(std::string_view paragraph, int maxWidth, Width width, std::vector<std::string_view>& lines,
+                   size_t maxLines = 0) {
     if (maxWidth == kUnbounded || width(paragraph) <= maxWidth) {
         lines.push_back(paragraph);
         return false;
@@ -47,8 +56,10 @@ bool wrapParagraph(std::string_view paragraph, int maxWidth, Width width, std::v
         if (i == paragraph.size() || (paragraph[i] == ' ' && paragraph[i - 1] != ' ')) wordEnds.push_back(i);
     }
 
+    std::vector<size_t> chars; // Reused across long-word breaks
     size_t start = 0, word = 0; // The line's start, and the first word that ends after it
     while (start < paragraph.size()) {
+        if (maxLines > 0 && lines.size() >= maxLines) break;
         while (wordEnds[word] <= start) ++word;
         auto fits = [&](size_t end) { return width(paragraph.substr(start, end - start)) <= maxWidth; };
 
@@ -59,7 +70,7 @@ bool wrapParagraph(std::string_view paragraph, int maxWidth, Width width, std::v
         if (fit > 0) {
             end = wordEnds[word + fit - 1];
         } else {
-            std::vector<size_t> chars;
+            chars.clear();
             for (size_t i = start + 1; i <= wordEnds[word]; ++i) {
                 if (i == wordEnds[word] || !isContinuationByte(paragraph[i])) chars.push_back(i);
             }

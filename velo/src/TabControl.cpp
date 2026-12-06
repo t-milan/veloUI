@@ -351,6 +351,19 @@ void TabControl::layout(const SDL_Rect& rect) {
     arrangePages();
 }
 
+void TabControl::offsetBounds(int dx, int dy) {
+    bounds.x += dx;
+    bounds.y += dy;
+    strip_.x += dx;
+    strip_.y += dy;
+    pane_.x += dx;
+    pane_.y += dy;
+    content_.x += dx;
+    content_.y += dy;
+    if (TabItem* page = selectedTab()) page->offsetBounds(dx, dy);
+    if (isRenaming() && !stripWidget_) editor_.offsetBounds(dx, dy);
+}
+
 void TabControl::placeStrip() {
     placeTabs();
     scrollStrip(offset_); // Clamped: the strip may have grown, or its tabs shrunk
@@ -368,7 +381,12 @@ void TabControl::placeTabs() {
 
 void TabControl::arrangePages() {
     for (int i = 0; i < tabCount(); ++i) {
-        item(i).arrange(i == selected_ ? content_ : SDL_Rect{content_.x, content_.y, 0, 0});
+        TabItem& page = item(i);
+        if (i == selected_) {
+            page.arrange(content_);
+        } else if (page.bounds.w > 0 || page.bounds.h > 0) {
+            page.arrange({content_.x, content_.y, 0, 0});
+        }
     }
 }
 
@@ -605,7 +623,7 @@ bool TabControl::handleStripEvent(const SDL_Event& e, bool& dirty) {
             hot_  = hot;
             dirty = true;
         }
-        const int closeHot = closeButtonAt(x, y);
+        const int closeHot = closeButtonIn(hot, x, y);
         if (closeHot != closeHot_) {
             closeHot_ = closeHot;
             dirty     = true;
@@ -632,20 +650,23 @@ bool TabControl::handleStripEvent(const SDL_Event& e, bool& dirty) {
         }
         // A close button acts on release over it, without selecting its tab; a
         // middle-click closes a tab with a close button
-        if (e.button.button == SDL_BUTTON_LEFT && closeButtonAt(x, y) >= 0) {
-            closePressed_ = closeButtonAt(x, y);
-            dirty         = true;
-            return true;
+        const int hit = usableTabAt(x, y);
+        if (e.button.button == SDL_BUTTON_LEFT) {
+            const int closeHit = closeButtonIn(hit, x, y);
+            if (closeHit >= 0) {
+                closePressed_ = closeHit;
+                dirty         = true;
+                return true;
+            }
         }
         if (e.button.button == SDL_BUTTON_MIDDLE) {
-            const int middle = usableTabAt(x, y);
-            if (middle >= 0 && hasCloseButton(item(middle))) {
-                middlePressed_ = middle;
+            if (hit >= 0 && hasCloseButton(item(hit))) {
+                middlePressed_ = hit;
                 dirty          = true;
                 return true;
             }
         }
-        const int index = e.button.button == SDL_BUTTON_LEFT ? usableTabAt(x, y) : -1;
+        const int index = e.button.button == SDL_BUTTON_LEFT ? hit : -1;
         if (index >= 0) {
             dirty = true;
             if (e.button.clicks >= 2 && index == selected_ && startRename(index)) {
@@ -667,11 +688,11 @@ bool TabControl::handleStripEvent(const SDL_Event& e, bool& dirty) {
                             : e.button.button == SDL_BUTTON_MIDDLE ? std::exchange(middlePressed_, -1)
                                                                    : -1;
         if (closing >= 0) {
-            const bool over = e.button.button == SDL_BUTTON_LEFT ? closeButtonAt(x, y) == closing
-                                                                 : usableTabAt(x, y) == closing;
+            const int hit   = usableTabAt(x, y);
+            const bool over = e.button.button == SDL_BUTTON_LEFT ? closeButtonIn(hit, x, y) == closing : hit == closing;
             if (over) closeByUser(closing);
             hot_      = usableTabAt(x, y); // Another tab may be there now
-            closeHot_ = closeButtonAt(x, y);
+            closeHot_ = closeButtonIn(hot_, x, y);
             dirty     = true;
             return true;
         }
@@ -680,7 +701,7 @@ bool TabControl::handleStripEvent(const SDL_Event& e, bool& dirty) {
             endDrag(true);
             pressed_  = -1;
             hot_      = usableTabAt(x, y);
-            closeHot_ = closeButtonAt(x, y);
+            closeHot_ = closeButtonIn(hot_, x, y);
             dirty     = true;
         }
         break;
@@ -698,7 +719,7 @@ bool TabControl::handleStripEvent(const SDL_Event& e, bool& dirty) {
             return true;
         }
         hot_      = usableTabAt(x, y);
-        closeHot_ = closeButtonAt(x, y);
+        closeHot_ = closeButtonIn(hot_, x, y);
         dirty     = true;
         return true;
     }
@@ -827,8 +848,15 @@ void TabControl::renderStrip(RenderContext& ctx) {
     ClipScope clip(ctx.renderer, join ? growAcross(strip, 0, px(1)) : strip);
     if (clip.empty()) return;
     const bool onTop = dragging_ || folder();
+    const int pad    = folder() ? px(1) : 0; // Folder tabs share a 1 px border into the next slot
     for (int i = 0; i < tabCount(); ++i) {
-        if (!(onTop && i == selected_)) renderTab(ctx, i);
+        if (onTop && i == selected_) continue;
+        const SDL_Rect slot = tabRect(i);
+        if (slot.x + slot.w + pad <= strip.x || slot.x >= strip.x + strip.w ||
+            slot.y + slot.h + pad <= strip.y || slot.y >= strip.y + strip.h) {
+            continue;
+        }
+        renderTab(ctx, i);
     }
     if (onTop && tab(selected_)) renderTab(ctx, selected_); // Over the others; none without tabs
     if (isRenaming()) editor_.render(ctx);
@@ -1045,6 +1073,12 @@ SDL_Point TabStrip::measureContent(const LayoutContext& ctx, SDL_Point) {
 void TabStrip::layout(const SDL_Rect& rect) {
     bounds = rect;
     if (control_) control_->placeStrip();
+}
+
+void TabStrip::offsetBounds(int dx, int dy) {
+    bounds.x += dx;
+    bounds.y += dy;
+    if (control_ && control_->isRenaming()) control_->editor_.offsetBounds(dx, dy);
 }
 
 bool TabStrip::drawsOverLine() const {

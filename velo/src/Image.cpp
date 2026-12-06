@@ -1,5 +1,6 @@
 #include "velo/Image.h"
 
+#include "NoInline.h"
 #include "Svg.h"
 
 #include <algorithm>
@@ -161,15 +162,31 @@ SDL_Surface* Image::render(int w, int h, bool mask) const {
 SDL_Texture* Image::texture(SDL_Renderer* renderer, int w, int h, bool mask) const {
     if (!renderer || w <= 0 || h <= 0) return nullptr;
     const SDL_PropertiesID props = SDL_GetRendererProperties(renderer);
+    // Fast path: check cached entries by integer fields without snprintf or SJLJ locals
+    for (const CachedTexture& cached : textures_) {
+        if (cached.renderer == props && cached.w == w && cached.h == h && cached.mask == mask) {
+            return cached.texture;
+        }
+    }
+    return createTexture(renderer, props, w, h, mask);
+}
+
+VELO_NOINLINE SDL_Texture* Image::createTexture(SDL_Renderer* renderer, SDL_PropertiesID props, int w, int h,
+                                                bool mask) const {
     char name[64];
     SDL_snprintf(name, sizeof name, "velo.image.%llu.%s.%dx%d", static_cast<unsigned long long>(serial_),
                  mask ? "mask" : "rgba", w, h);
-    if (auto* texture = static_cast<SDL_Texture*>(SDL_GetPointerProperty(props, name, nullptr))) return texture;
 
-    SDL_Surface* surface = render(w, h, mask);
-    if (!surface) return nullptr;
-    SDL_Texture* texture = SDL_CreateTextureFromSurface(renderer, surface);
-    SDL_DestroySurface(surface);
+    SDL_Texture* texture = nullptr;
+    if (!svg_ && bitmap_ && !mask && w == bitmap_->w && h == bitmap_->h) {
+        // Upload native-size bitmap directly without duplicating the surface
+        texture = SDL_CreateTextureFromSurface(renderer, bitmap_);
+    } else {
+        SDL_Surface* surface = render(w, h, mask);
+        if (!surface) return nullptr;
+        texture = SDL_CreateTextureFromSurface(renderer, surface);
+        SDL_DestroySurface(surface);
+    }
     if (!texture) return nullptr;
     SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
     SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_LINEAR);
@@ -182,7 +199,17 @@ SDL_Texture* Image::texture(SDL_Renderer* renderer, int w, int h, bool mask) con
                                               cached.texture;
                                    }),
                     textures_.end());
-    textures_.push_back({props, name, texture});
+    // Bound cached sizes per image so smooth zooming doesn't retain unbounded textures
+    constexpr size_t kMaxCachedTextures = 16;
+    if (textures_.size() >= kMaxCachedTextures) {
+        const CachedTexture& oldest = textures_.front();
+        if (SDL_GetPointerProperty(oldest.renderer, oldest.name.c_str(), nullptr) == oldest.texture) {
+            SDL_ClearProperty(oldest.renderer, oldest.name.c_str());
+            SDL_DestroyTexture(oldest.texture);
+        }
+        textures_.erase(textures_.begin());
+    }
+    textures_.push_back({renderer, props, w, h, mask, name, texture});
     return texture;
 }
 
@@ -218,6 +245,9 @@ void Image::drawMask(SDL_Renderer* renderer, const SDL_Rect& rect, SDL_Color col
 
 std::shared_ptr<Image> loadIcon(const std::string& path) {
     static std::map<std::string, std::weak_ptr<Image>> loaded;
+    if (const auto it = loaded.find(path); it != loaded.end()) {
+        if (auto image = it->second.lock()) return image;
+    }
     std::string found   = path;
     const bool relative = !path.empty() && path[0] != '/' && path[0] != '\\' && path.find(':') == std::string::npos;
     if (relative && !SDL_GetPathInfo(path.c_str(), nullptr)) {
@@ -226,9 +256,14 @@ std::shared_ptr<Image> loadIcon(const std::string& path) {
             if (SDL_GetPathInfo(beside.c_str(), nullptr)) found = beside;
         }
     }
-    if (auto image = loaded[found].lock()) return image;
+    if (found != path) {
+        if (const auto it = loaded.find(found); it != loaded.end()) {
+            if (auto image = it->second.lock()) return image;
+        }
+    }
     auto image    = Image::load(found);
     loaded[found] = image;
+    if (found != path) loaded[path] = image;
     return image;
 }
 

@@ -671,6 +671,7 @@ public:
     bool handleEvent(const SDL_Event& e) override;
     bool handleKey(const SDL_KeyboardEvent& key) override;
     void layout(const SDL_Rect& rect) override;
+    void offsetBounds(int dx, int dy) override;
     void render(RenderContext& ctx) override;
     SDL_Rect contextAnchor() const override; // The edit box or the focused row, where it is in view
     Widget* contextTargetAt(int x, int y) override; // The edit box where it is: its menu is the text's
@@ -841,7 +842,9 @@ private:
     size_t slotsWanted() const;            // Slots for the items in view, and some
     long long listTotal(const Flow& f) const; // The List view's whole width, with the columns measured for f
     Label& prepareLabel(RowSlot& slot, int room, TTF_Font* font);
-    void wrapName(std::string_view name, int room, TTF_Font* font, std::vector<std::string_view>& lines) const;
+    Label& fillLabel(RowSlot& slot, int room, TTF_Font* font);
+    void wrapName(std::string_view name, int room, TTF_Font* font, std::vector<std::string_view>& lines,
+                  size_t maxLines = 0) const;
     SDL_Rect wholeNameRect() const;         // Where the focused item's whole name shows; empty if it doesn't
     bool showsWholeName() const;            // Whether the focused item's name shows whole, over the items below
     int textSkip() const { return lineSkip_ > 0 ? lineSkip_ : 16; }
@@ -996,7 +999,7 @@ private:
         int room       = -1;
         TTF_Font* font = nullptr;
         std::vector<std::string> lines;
-        std::vector<std::unique_ptr<CachedText>> texts;
+        std::vector<CachedText> texts;
         Box box; // The cell grown downwards to hold it
     };
     WholeName whole_;

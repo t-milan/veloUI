@@ -76,7 +76,16 @@ bool GridSplitter::resizeTo(int track, int size, int room) {
 
 void GridSplitter::updateCursor() {
     if (hovered_ || dragging_) {
-        if (!cursor_) cursor_ = SDL_CreateSystemCursor(columns() ? SDL_SYSTEM_CURSOR_EW_RESIZE : SDL_SYSTEM_CURSOR_NS_RESIZE);
+        const bool cols = columns();
+        if (cursor_ && cursorColumns_ != cols) {
+            if (SDL_GetCursor() == cursor_) SDL_SetCursor(SDL_GetDefaultCursor());
+            SDL_DestroyCursor(cursor_);
+            cursor_ = nullptr;
+        }
+        if (!cursor_) {
+            cursor_        = SDL_CreateSystemCursor(cols ? SDL_SYSTEM_CURSOR_EW_RESIZE : SDL_SYSTEM_CURSOR_NS_RESIZE);
+            cursorColumns_ = cols;
+        }
         if (cursor_) SDL_SetCursor(cursor_);
     } else if (cursor_ && SDL_GetCursor() == cursor_) { // Unless another widget set its own since
         SDL_SetCursor(SDL_GetDefaultCursor());
