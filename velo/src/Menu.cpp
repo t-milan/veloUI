@@ -138,12 +138,20 @@ using MenuItems = std::vector<std::unique_ptr<MenuItem>>;
 struct MenuDropdown {
     // The item's text size and the place of its access key underline
     static void measureLabel(const LayoutContext& ctx, MenuItem& item, TTF_Font* font) {
-        item.textSize_ = item.measuredText_.measure(ctx, item.text_, font);
+        if (!ctx.measureText && item.measuredTextFont_ == font && font) return;
+        auto measureSpan = [&](std::string_view sv) -> SDL_Point {
+            if (ctx.measureText) return ctx.measureText(std::string(sv));
+            SDL_Point size = {0, 0};
+            if (font && !sv.empty()) TTF_GetStringSize(font, sv.data(), sv.size(), &size.x, &size.y);
+            return size;
+        };
+        item.textSize_ = measureSpan(item.text_);
         if (item.accessIndex_ >= 0) {
             const std::string_view text = item.text_;
-            item.accessX_ = item.measuredPrefix_.measure(ctx, text.substr(0, item.accessIndex_), font).x;
-            item.accessW_ = item.measuredKey_.measure(ctx, text.substr(item.accessIndex_, 1), font).x;
+            item.accessX_               = measureSpan(text.substr(0, item.accessIndex_)).x;
+            item.accessW_               = measureSpan(text.substr(item.accessIndex_, 1)).x;
         }
+        item.measuredTextFont_ = ctx.measureText ? nullptr : font;
     }
 
     // A dropdown's size, into box.size: the widest text and widest shortcut
@@ -173,14 +181,24 @@ struct MenuDropdown {
             if (item->separator_) continue;
             if (item->bold_ && !strong) strong = strongFont(ctx, font);
             measureLabel(ctx, *item, item->bold_ ? strong : font);
-            item->shortcutSize_ = item->shortcutText_.empty()
-                                      ? SDL_Point{0, 0}
-                                      : item->measuredShortcut_.measure(ctx, item->shortcutText_, font);
+            if (item->shortcutText_.empty()) {
+                item->shortcutSize_ = {0, 0};
+            } else if (ctx.measureText || item->measuredShortcutFont_ != font || !font) {
+                if (ctx.measureText) {
+                    item->shortcutSize_         = ctx.measureText(item->shortcutText_);
+                    item->measuredShortcutFont_ = nullptr;
+                } else {
+                    SDL_Point sz = {0, 0};
+                    if (font) TTF_GetStringSize(font, item->shortcutText_.data(), item->shortcutText_.size(), &sz.x, &sz.y);
+                    item->shortcutSize_         = sz;
+                    item->measuredShortcutFont_ = font;
+                }
+            }
             textW     = std::max(textW, item->textSize_.x);
             shortcutW = std::max(shortcutW, item->shortcutSize_.x);
             if (item->hasSubmenu()) {
                 shortcutW = std::max(shortcutW, scaled(kArrowSize, scale));
-                MenuDropdown::measure(ctx, item->items_, item->box_, scale, pass);
+                MenuDropdown::measure(ctx, item->items_, item->submenuBox(), scale, pass);
             }
         }
         box.measured      = measure;
@@ -251,12 +269,13 @@ struct MenuDropdown {
     // height too, cut to it if taller, else only its width)
     static void placeSubmenu(MenuItem& item, const SDL_Rect& box, const SDL_Rect& area, bool constrainY,
                              float scale) {
-        SDL_Rect& sub     = item.box_.rect;
-        const int overlap = scaled(kSubmenuOverlap, scale);
-        const int right   = area.x + area.w;
-        sub.w             = constrainY && area.w > 0 ? std::min(item.box_.size.x, area.w) : item.box_.size.x;
-        sub.h             = item.box_.size.y;
-        sub.x             = box.x + box.w - overlap;
+        detail::MenuBox& itemBox = item.submenuBox();
+        SDL_Rect& sub            = itemBox.rect;
+        const int overlap        = scaled(kSubmenuOverlap, scale);
+        const int right          = area.x + area.w;
+        sub.w                    = constrainY && area.w > 0 ? std::min(itemBox.size.x, area.w) : itemBox.size.x;
+        sub.h                    = itemBox.size.y;
+        sub.x                    = box.x + box.w - overlap;
         if (sub.x + sub.w > right) sub.x = box.x - sub.w + overlap;
         if (sub.x < area.x) sub.x = std::max(area.x, right - sub.w);
         sub.y = item.bounds.y - scaled(1, scale) - scaled(kDropdownPadding, scale);
@@ -264,8 +283,8 @@ struct MenuDropdown {
             if (area.h > 0) sub.h = std::min(sub.h, area.h);
             sub.y = std::max(area.y, std::min(sub.y, area.y + area.h - sub.h));
         }
-        item.box_.scroll = std::clamp(item.box_.scroll, 0, item.box_.maxScroll());
-        place(item.items_, item.box_, scale);
+        itemBox.scroll = std::clamp(itemBox.scroll, 0, itemBox.maxScroll());
+        place(item.items_, itemBox, scale);
     }
 
     // Which scroll arrow of the dropdown x, y is on: -1 for the one at its
@@ -622,12 +641,13 @@ bool MenuLevels::opensSubmenu(int level, int item) const {
 VELO_NOINLINE void MenuLevels::openSubmenu(int level, int item, bool highlightFirst) {
     levels_.resize(level + 1);
     levels_[level].highlighted = item;
-    MenuItem& parent           = *(*levels_[level].items)[item];
-    const int first            = highlightFirst ? MenuDropdown::next(parent.items_, -1, 1) : -1;
-    parent.box_.scroll         = 0;
-    parent.box_.wanted         = 0;
-    parent.box_.sweep          = true;
-    levels_.push_back(Level{&parent.items_, &parent.box_, first, item});
+    MenuItem& parent         = *(*levels_[level].items)[item];
+    const int first          = highlightFirst ? MenuDropdown::next(parent.items_, -1, 1) : -1;
+    detail::MenuBox& subBox  = parent.submenuBox();
+    subBox.scroll            = 0;
+    subBox.wanted            = 0;
+    subBox.sweep             = true;
+    levels_.push_back(Level{&parent.items_, &subBox, first, item});
     placeSubmenu(level + 1);
     typed_.clear();
 }
@@ -1138,25 +1158,40 @@ void MenuItem::setHeader(std::string_view header) {
         text += header[i];
     }
     if (text == text_ && accessIndex == accessIndex_) return;
-    text_        = std::move(text);
-    accessKey_   = accessKey;
-    accessIndex_ = accessIndex;
+    text_             = std::move(text);
+    accessKey_        = accessKey;
+    accessIndex_      = accessIndex;
+    measuredTextFont_ = nullptr;
     invalidate(); // Sizes the menu bar or the dropdown
 }
 
 void MenuItem::setText(std::string_view text) {
     if (text == text_ && accessIndex_ < 0) return;
     text_.assign(text);
-    accessKey_   = 0;
-    accessIndex_ = -1;
+    accessKey_        = 0;
+    accessIndex_      = -1;
+    measuredTextFont_ = nullptr;
     invalidate(); // Sizes the menu bar or the dropdown
+}
+
+void MenuItem::setBold(bool bold) {
+    if (bold == bold_) return;
+    bold_             = bold;
+    measuredTextFont_ = nullptr;
+    invalidate();
 }
 
 void MenuItem::setShortcut(std::string text) {
     if (text == shortcutText_) return;
-    shortcut_     = parseShortcut(text);
-    shortcutText_ = std::move(text);
+    shortcut_             = parseShortcut(text);
+    shortcutText_         = std::move(text);
+    measuredShortcutFont_ = nullptr;
     invalidate(); // Sizes the dropdown
+}
+
+detail::MenuBox& MenuItem::submenuBox() {
+    if (!box_) box_ = std::make_unique<detail::MenuBox>();
+    return *box_;
 }
 
 void MenuItem::setIcon(std::shared_ptr<const Image> icon) {
@@ -1194,7 +1229,7 @@ MenuItem* MenuItem::insertItem(size_t index, std::unique_ptr<MenuItem> item) {
     index = std::min(index, items_.size());
     adopt(*item);
     MenuItem* inserted = items_.insert(items_.begin() + static_cast<std::ptrdiff_t>(index), std::move(item))->get();
-    box_.incremental   = false;
+    if (box_) box_->incremental = false;
     itemsChanged(*this, items_, static_cast<int>(index), true, nullptr);
     invalidate();
     return inserted;
@@ -1209,8 +1244,10 @@ std::unique_ptr<MenuItem> MenuItem::removeItem(size_t index) {
     const int at                      = static_cast<int>(it - items_.begin());
     std::unique_ptr<MenuItem> removed = std::move(*it);
     items_.erase(it);
-    if (static_cast<size_t>(at) < box_.measured) --box_.measured;
-    box_.incremental = false;
+    if (box_) {
+        if (static_cast<size_t>(at) < box_->measured) --box_->measured;
+        box_->incremental = false;
+    }
     itemsChanged(*this, items_, at, false, removed.get());
     invalidate();
     return removed;
@@ -1225,8 +1262,10 @@ void MenuItem::setItems(MenuItems items) {
     disown(old);
     for (const auto& item : items) adopt(*item);
     items_.swap(items);
-    box_.measured    = 0;
-    box_.incremental = false;
+    if (box_) {
+        box_->measured    = 0;
+        box_->incremental = false;
+    }
     itemsChanged(*this, items_, -1, false, &old);
     invalidate();
     items.clear(); // The old items, before what holds them
@@ -1351,6 +1390,22 @@ bool MenuBar::tick(Uint64 now) {
     bool changed = levels_.tick(now);
     if (levels_.measureMore()) {
         invalidate(); // The next layout measures them
+        changed = true;
+    }
+    return changed;
+}
+
+bool MenuBar::tick(Uint64 now, const LayoutContext& ctx) {
+    bool changed = levels_.tick(now);
+    if (levels_.measureMore() && isOpen()) {
+        // Measure the next progressive batch of open menu items in-place without
+        // invalidating or re-laying out the main window.
+        const uint64_t pass = nextMenuMeasurePass();
+        MenuItem& menu      = *menus_[openIndex_];
+        MenuDropdown::measure(ctx, menu.items_, menu.submenuBox(), scale(), pass);
+        levels_.measureSubmenus(ctx, scale(), pass);
+        placeDropdown(menu);
+        levels_.placeSubmenus();
         changed = true;
     }
     return changed;
@@ -1548,9 +1603,10 @@ void MenuBar::open(int index, bool highlightFirst) {
     if (!canOpen(index)) return;
     openIndex_ = hotIndex_ = index;
     focused_   = false;
-    const bool scrolled = menus_[index]->box_.scroll != 0;
-    levels_.open(menus_[index]->items_, menus_[index]->box_, highlightFirst);
-    if (scrolled) MenuDropdown::place(menus_[index]->items_, menus_[index]->box_, scale());
+    detail::MenuBox& box = menus_[index]->submenuBox();
+    const bool scrolled  = box.scroll != 0;
+    levels_.open(menus_[index]->items_, box, highlightFirst);
+    if (scrolled) MenuDropdown::place(menus_[index]->items_, box, scale());
 }
 
 void MenuBar::focusBar(int index) {
@@ -1606,7 +1662,7 @@ SDL_Point MenuBar::measureContent(const LayoutContext& ctx, SDL_Point available)
         if (!menusVisible_) break; // No headers; showing them again measures them
         MenuDropdown::measureLabel(ctx, *menu, font);
         barWidth += menu->textSize_.x + px(kHeaderPadding) * 2;
-        MenuDropdown::measure(ctx, menu->items_, menu->box_, scale(), pass);
+        MenuDropdown::measure(ctx, menu->items_, menu->submenuBox(), scale(), pass);
     }
     levels_.measureSubmenus(ctx, scale(), pass); // Also one whose item was past those measured
     // The trailing widget gets the rest of the row
@@ -1641,21 +1697,22 @@ void MenuBar::setDropdownArea(const SDL_Rect& area) {
 
 void MenuBar::placeDropdown(MenuItem& menu) {
     const SDL_Rect& area = hasDropdownArea_ ? dropdownArea_ : bounds;
+    detail::MenuBox& box = menu.submenuBox();
     // Drops down below its header, shifted left if it would run past the right edge
-    SDL_Rect& dropdown = menu.box_.rect;
-    dropdown.w         = hasDropdownArea_ ? std::min(menu.box_.size.x, area.w) : menu.box_.size.x;
+    SDL_Rect& dropdown = box.rect;
+    dropdown.w         = hasDropdownArea_ ? std::min(box.size.x, area.w) : box.size.x;
     dropdown.x         = std::max(area.x, std::min(menu.bounds.x, area.x + area.w - dropdown.w));
 
     // Without room below, it opens upwards if that fits, else as low as
     // it fits; taller than the area, it is cut to fit and scrolls
     if (hasDropdownArea_) {
-        MenuDropdown::placeVertically(menu.box_, bounds.y, bounds.y + bounds.h, area, scale(), false);
+        MenuDropdown::placeVertically(box, bounds.y, bounds.y + bounds.h, area, scale(), false);
     } else {
-        dropdown.y       = bounds.y + bounds.h;
-        dropdown.h       = menu.box_.size.y;
-        menu.box_.scroll = 0;
+        dropdown.y = bounds.y + bounds.h;
+        dropdown.h = box.size.y;
+        box.scroll = 0;
     }
-    MenuDropdown::place(menu.items_, menu.box_, scale());
+    MenuDropdown::place(menu.items_, box, scale());
 }
 
 void MenuBar::placeDropdowns() {
@@ -1767,6 +1824,15 @@ bool ContextMenu::tick(Uint64 now) {
     bool changed = levels_.tick(now);
     if (levels_.measureMore()) {
         invalidate(); // The next layout measures them
+        changed = true;
+    }
+    return changed;
+}
+
+bool ContextMenu::tick(Uint64 now, const LayoutContext& ctx) {
+    bool changed = levels_.tick(now);
+    if (levels_.measureMore() && isOpen()) {
+        relayout(ctx);
         changed = true;
     }
     return changed;

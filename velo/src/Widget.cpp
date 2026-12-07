@@ -541,7 +541,8 @@ bool Widget::handleEvent(const SDL_Event& e) {
     // Every child gets the event and checks for itself whether the pointer is
     // over it, unless children overlap at the pointer: then only one of them
     // gets it as it is, the one on top or the one holding a press
-    const bool press = e.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+    const bool press  = e.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+    const bool motion = e.type == SDL_EVENT_MOUSE_MOTION;
     int x = 0, y = 0;
     int under    = 0; // Children whose bounds the pointer is in
     Widget* last = nullptr;
@@ -556,13 +557,47 @@ bool Widget::handleEvent(const SDL_Event& e) {
 
     if (press) {
         pressedChild_ = under > 1 ? topChildAt(x, y) : last;
+        lastPressed_  = pressedChild_;
         pressing_     = true;
-    } else if (e.type == SDL_EVENT_MOUSE_MOTION && e.motion.state == 0) {
+    } else if (motion && e.motion.state == 0) {
         pressing_     = false; // The release went elsewhere, e.g. to another window
         pressedChild_ = nullptr;
     }
 
-    bool dirty = false;
+    // Fast path for unpressed mouse motion over multi-child containers: only
+    // notify the previously hovered child (to leave) and the new target child
+    // (to enter/move), avoiding O(N) virtual dispatch across all non-hovered subtrees.
+    if (motion && e.motion.state == 0 && !pressing_ && !lastPressed_ && children.size() > 1) {
+        Widget* target = under > 1 ? topChildAt(x, y) : last;
+        if (hoverTracked_) {
+            bool dirty = false;
+            if (hoveredChild_ && hoveredChild_ != target) {
+                if (hoveredChild_->enabled_ && hoveredChild_->visible_) {
+                    dirty |= hoveredChild_->handleEvent(under > 1 ? farAway(e) : e);
+                }
+            }
+            hoveredChild_ = target;
+            if (target && target->enabled_ && target->visible_) {
+                dirty |= target->handleEvent(e);
+            }
+            return dirty;
+        }
+        bool dirty = false;
+        if (under > 1) {
+            dirty = passToOverlapping(e, x, y);
+        } else {
+            for (auto& child : children) {
+                if (child->enabled_ && child->visible_) dirty |= child->handleEvent(e);
+            }
+        }
+        hoveredChild_ = target;
+        hoverTracked_ = true;
+        return dirty;
+    }
+
+    hoverTracked_ = false;
+    hoveredChild_ = nullptr;
+    bool dirty    = false;
     if (under > 1) {
         dirty = passToOverlapping(e, x, y);
     } else {
@@ -574,6 +609,7 @@ bool Widget::handleEvent(const SDL_Event& e) {
     if (e.type == SDL_EVENT_MOUSE_BUTTON_UP) {
         pressing_     = false;
         pressedChild_ = nullptr;
+        lastPressed_  = nullptr;
     }
     return dirty;
 }
@@ -761,6 +797,7 @@ void Widget::setContextMenu(std::unique_ptr<ContextMenu> menu) {
 void Widget::addChild(std::unique_ptr<Widget> child) {
     child->parent_ = this;
     children.push_back(std::move(child));
+    hoverTracked_ = false;
     invalidate();
 }
 
@@ -775,9 +812,27 @@ std::unique_ptr<Widget> Widget::removeChild(Widget& child) {
     std::unique_ptr<Widget> removed = std::move(*it);
     children.erase(it);
     if (pressedChild_ == &child) pressedChild_ = nullptr; // The rest of the press goes nowhere
+    if (lastPressed_ == &child) lastPressed_ = nullptr;
+    if (hoveredChild_ == &child) hoveredChild_ = nullptr;
     removed->parent_ = nullptr;
     invalidate();
     return removed;
+}
+
+void Widget::clearChildren() {
+    if (children.empty()) return;
+    if (detail::TreeHost* window = host()) {
+        for (size_t i = children.size(); i-- > 0;) {
+            if (i < children.size()) window->removing(*children[i]);
+        }
+    }
+    for (auto& child : children) child->parent_ = nullptr;
+    children.clear();
+    pressedChild_ = nullptr;
+    lastPressed_  = nullptr;
+    hoveredChild_ = nullptr;
+    hoverTracked_ = false;
+    invalidate();
 }
 
 void Widget::disown(Widget& part) {
@@ -866,6 +921,81 @@ VELO_NOINLINE SDL_Surface* renderLines(TTF_Font* font, std::string_view text, SD
 
 } // namespace
 
+namespace detail {
+
+RendererTextEngine::RendererTextEngine(SDL_Renderer* renderer) { reset(renderer); }
+
+RendererTextEngine::~RendererTextEngine() { reset(nullptr); }
+
+RendererTextEngine::RendererTextEngine(RendererTextEngine&& other) noexcept
+    : renderer_(std::exchange(other.renderer_, nullptr)),
+      engine_(std::exchange(other.engine_, nullptr)),
+      scratch_(std::exchange(other.scratch_, nullptr)),
+      scratchFont_(std::exchange(other.scratchFont_, nullptr)),
+      lastOwner_(std::exchange(other.lastOwner_, nullptr)) {}
+
+RendererTextEngine& RendererTextEngine::operator=(RendererTextEngine&& other) noexcept {
+    if (this != &other) {
+        reset(nullptr);
+        renderer_    = std::exchange(other.renderer_, nullptr);
+        engine_      = std::exchange(other.engine_, nullptr);
+        scratch_     = std::exchange(other.scratch_, nullptr);
+        scratchFont_ = std::exchange(other.scratchFont_, nullptr);
+        lastOwner_   = std::exchange(other.lastOwner_, nullptr);
+    }
+    return *this;
+}
+
+void RendererTextEngine::reset(SDL_Renderer* renderer) {
+    if (scratch_) {
+        TTF_DestroyText(scratch_);
+        scratch_ = nullptr;
+    }
+    if (engine_) {
+        TTF_DestroyRendererTextEngine(engine_);
+        engine_ = nullptr;
+    }
+    scratchFont_ = nullptr;
+    lastOwner_   = nullptr;
+    renderer_    = renderer;
+    if (renderer_) {
+        engine_ = TTF_CreateRendererTextEngine(renderer_);
+        if (!engine_) renderer_ = nullptr;
+    }
+}
+
+bool RendererTextEngine::prepareScratch(const void* owner, TTF_Font* font, std::string_view text, SDL_Color color,
+                                        int& w, int& h) {
+    if (!engine_ || !font) return false;
+    if (!scratch_) {
+        scratch_ = TTF_CreateText(engine_, font, text.data(), text.size());
+        if (!scratch_) return false;
+        scratchFont_ = font;
+    } else {
+        if (scratchFont_ != font) {
+            if (!TTF_SetTextFont(scratch_, font)) return false;
+            scratchFont_ = font;
+        }
+        if (!TTF_SetTextString(scratch_, text.data(), text.size())) return false;
+    }
+    TTF_SetTextColor(scratch_, color.r, color.g, color.b, color.a);
+    lastOwner_ = owner;
+    w = h = 0;
+    return TTF_GetTextSize(scratch_, &w, &h);
+}
+
+void RendererTextEngine::drawScratch(const void* owner, TTF_Font* font, std::string_view text, SDL_Color color, int x,
+                                     int y) {
+    if (!engine_ || !font) return;
+    if (lastOwner_ != owner || !scratch_) {
+        int w = 0, h = 0;
+        if (!prepareScratch(owner, font, text, color, w, h)) return;
+    }
+    TTF_DrawRendererText(scratch_, static_cast<float>(x), static_cast<float>(y));
+}
+
+} // namespace detail
+
 CachedText::CachedText(CachedText&& other) noexcept
     : texture(std::exchange(other.texture, nullptr)),
       width(std::exchange(other.width, 0)),
@@ -874,7 +1004,8 @@ CachedText::CachedText(CachedText&& other) noexcept
       color(other.color),
       font(std::exchange(other.font, nullptr)),
       renderer(std::exchange(other.renderer, nullptr)),
-      rendererProps(std::exchange(other.rendererProps, 0)) {}
+      rendererProps(std::exchange(other.rendererProps, 0)),
+      atlasReady_(std::exchange(other.atlasReady_, false)) {}
 
 CachedText& CachedText::operator=(CachedText&& other) noexcept {
     if (this != &other) {
@@ -887,6 +1018,7 @@ CachedText& CachedText::operator=(CachedText&& other) noexcept {
         font          = std::exchange(other.font, nullptr);
         renderer      = std::exchange(other.renderer, nullptr);
         rendererProps = std::exchange(other.rendererProps, 0);
+        atlasReady_   = std::exchange(other.atlasReady_, false);
     }
     return *this;
 }
@@ -896,7 +1028,24 @@ void CachedText::destroy() {
     // which took the texture with it. Every renderer has a name property;
     // properties IDs, unlike addresses, aren't reused.
     if (texture && SDL_HasProperty(rendererProps, SDL_PROP_RENDERER_NAME_STRING)) SDL_DestroyTexture(texture);
-    texture = nullptr;
+    texture     = nullptr;
+    atlasReady_ = false;
+}
+
+VELO_NOINLINE void CachedText::bake(RenderContext& ctx) {
+    const bool software  = ctx.isSoftwareRenderer();
+    const SDL_Color fill = software ? color : SDL_Color{255, 255, 255, 255};
+    SDL_Surface* surf    = renderLines(font, text, fill);
+    if (surf) {
+        texture = SDL_CreateTextureFromSurface(ctx.renderer, surf);
+        width   = surf->w;
+        height  = surf->h;
+        SDL_DestroySurface(surf);
+        if (texture && !software) {
+            SDL_SetTextureColorMod(texture, color.r, color.g, color.b);
+            SDL_SetTextureAlphaMod(texture, color.a);
+        }
+    }
 }
 
 void CachedText::update(RenderContext& ctx, std::string_view newText, SDL_Color newColor, TTF_Font* newFont) {
@@ -921,18 +1070,70 @@ void CachedText::update(RenderContext& ctx, std::string_view newText, SDL_Color 
     font          = newFont;
     renderer      = ctx.renderer;
     rendererProps = props;
-    if (text.empty() || !font) return;
+    if (text.empty() || !font) {
+        width = height = 0;
+        return;
+    }
+    bake(ctx);
+}
 
-    const SDL_Color bake = software ? color : SDL_Color{255, 255, 255, 255};
-    SDL_Surface* surf    = renderLines(font, text, bake);
-    if (surf) {
-        texture = SDL_CreateTextureFromSurface(ctx.renderer, surf);
-        width   = surf->w;
-        height  = surf->h;
-        SDL_DestroySurface(surf);
-        if (texture && !software) {
+void CachedText::prepare(RenderContext& ctx, std::string_view newText, SDL_Color newColor, TTF_Font* newFont) {
+    if (!newFont) newFont = ctx.font;
+    const SDL_PropertiesID props = ctx.rendererProperties();
+    const bool software          = ctx.isSoftwareRenderer();
+    const bool sameColor =
+        color.r == newColor.r && color.g == newColor.g && color.b == newColor.b && color.a == newColor.a;
+    if (texture && font == newFont && renderer == ctx.renderer && props == rendererProps && text == newText &&
+        (!software || sameColor)) {
+        if (!sameColor) {
+            color = newColor;
             SDL_SetTextureColorMod(texture, color.r, color.g, color.b);
             SDL_SetTextureAlphaMod(texture, color.a);
+        }
+        return; // Baked texture cache hit
+    }
+    if (texture && font == newFont && text == newText) {
+        // Already promoted to a baked texture; re-bake on renderer replacement
+        // so pixels stay consistent across GPU device resets.
+        destroy();
+        color         = newColor;
+        renderer      = ctx.renderer;
+        rendererProps = props;
+        bake(ctx);
+        return;
+    }
+    if (atlasReady_ && font == newFont && renderer == ctx.renderer && props == rendererProps && text == newText) {
+        // Second consecutive draw of the same text: promote to a baked texture
+        // for fast single-blit steady-state repaints
+        atlasReady_ = false;
+        color       = newColor;
+        bake(ctx);
+        return;
+    }
+    detail::RendererTextEngine* eng = ctx.activeTextEngine();
+    if (!eng || newText.empty() || !newFont || newText.find('\n') != std::string_view::npos) {
+        update(ctx, newText, newColor, newFont);
+        return;
+    }
+    destroy();
+    text.assign(newText.data(), newText.size());
+    color         = newColor;
+    font          = newFont;
+    renderer      = ctx.renderer;
+    rendererProps = props;
+    if (eng->prepareScratch(this, font, text, color, width, height)) {
+        atlasReady_ = true;
+        return;
+    }
+    bake(ctx);
+}
+
+void CachedText::draw(RenderContext& ctx, int x, int y) const {
+    if (texture) {
+        drawTexture(ctx.renderer, texture, {x, y, width, height});
+    } else if (atlasReady_) {
+        if (detail::RendererTextEngine* eng = ctx.activeTextEngine()) {
+            eng->drawScratch(this, font, text, color, x, y);
         }
     }
 }

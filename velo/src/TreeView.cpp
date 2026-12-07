@@ -39,8 +39,8 @@ bool isInside(const Widget* widget, const Widget& item) {
 
 void TreeViewItem::setText(const std::string& text) {
     if (text == text_) return;
-    text_        = text;
-    fittedWidth_ = -1;
+    text_ = text;
+    ++textVersion_;
     invalidate();
 }
 
@@ -51,15 +51,6 @@ void TreeViewItem::setTextColor(std::optional<SDL_Color> color) {
     if (same) return;
     color_ = color;
     invalidate(false);
-}
-
-const std::string& TreeViewItem::fittedText(TTF_Font* font, int width) {
-    if (width != fittedWidth_ || font != fittedFont_) {
-        fitted_      = ellipsize(font, text_, width);
-        fittedFont_  = font;
-        fittedWidth_ = width;
-    }
-    return fitted_;
 }
 
 void TreeViewItem::setIcon(std::shared_ptr<Image> icon) {
@@ -77,14 +68,39 @@ void TreeViewItem::setExpanded(bool expanded) {
     invalidate();
 }
 
+bool TreeViewItem::setSubtreeExpanded(bool expanded) {
+    bool any = false;
+    if (expanded) {
+        if (!children.empty() && !expanded_) {
+            expanded_ = true;
+            any       = true;
+        }
+        for (const auto& child : children) any |= itemOf(child).setSubtreeExpanded(true);
+    } else {
+        for (const auto& child : children) {
+            TreeViewItem& c = itemOf(child);
+            c.bounds        = {0, 0, 0, 0};
+            any |= c.setSubtreeExpanded(false);
+        }
+        if (expanded_) {
+            expanded_ = false;
+            any       = true;
+        }
+    }
+    return any;
+}
+
 void TreeViewItem::expandAll() {
-    if (!children.empty()) setExpanded(true);
-    for (const auto& child : children) itemOf(child).expandAll();
+    if (!setSubtreeExpanded(true)) return;
+    if (tree_) tree_->changed();
+    invalidate();
 }
 
 void TreeViewItem::collapseAll() {
-    for (const auto& child : children) itemOf(child).collapseAll();
-    setExpanded(false);
+    if (tree_) tree_->collapsing(*this);
+    if (!setSubtreeExpanded(false)) return;
+    if (tree_) tree_->changed();
+    invalidate();
 }
 
 TreeViewItem& TreeViewItem::addItem(std::string text) { return addItem(std::make_unique<TreeViewItem>(std::move(text))); }
@@ -100,7 +116,7 @@ std::unique_ptr<TreeViewItem> TreeViewItem::removeItem(int index) {
 }
 
 void TreeViewItem::clearItems() {
-    while (!children.empty()) removeItem(itemCount() - 1);
+    TreeView::clearFrom(*this, children, tree_);
 }
 
 TreeViewItem* TreeViewItem::item(int index) const {
@@ -147,6 +163,13 @@ std::unique_ptr<TreeViewItem> TreeView::removeFrom(Widget& owner, Items& items, 
     return std::unique_ptr<TreeViewItem>(static_cast<TreeViewItem*>(removed.release()));
 }
 
+void TreeView::clearFrom(Widget& owner, Items& items, TreeView* tree) {
+    if (items.empty()) return;
+    if (tree) tree->clearing(owner);
+    owner.clearChildren();
+    if (tree) tree->changed();
+}
+
 void TreeView::attach(TreeViewItem& item, TreeView* tree) {
     item.tree_  = tree;
     item.bounds = {0, 0, 0, 0}; // Until a layout shows it
@@ -168,7 +191,7 @@ TreeViewItem& TreeView::insertItem(int index, std::unique_ptr<TreeViewItem> item
 std::unique_ptr<TreeViewItem> TreeView::removeItem(int index) { return removeFrom(*this, children, this, index); }
 
 void TreeView::clearItems() {
-    while (!children.empty()) removeItem(itemCount() - 1);
+    clearFrom(*this, children, this);
 }
 
 TreeViewItem* TreeView::item(int index) const {
@@ -183,11 +206,21 @@ int TreeView::indexOf(const TreeViewItem& item) const {
 }
 
 void TreeView::expandAll() {
-    for (const auto& child : children) itemOf(child).expandAll();
+    bool any = false;
+    for (const auto& child : children) any |= itemOf(child).setSubtreeExpanded(true);
+    if (any) changed();
 }
 
 void TreeView::collapseAll() {
-    for (const auto& child : children) itemOf(child).collapseAll();
+    if (selected_ && selected_->parentItem()) {
+        TreeViewItem* top = selected_;
+        while (TreeViewItem* p = top->parentItem()) top = p;
+        collapsing(*top);
+    }
+    if (hot_ && hot_->parentItem()) hot_ = nullptr;
+    bool any = false;
+    for (const auto& child : children) any |= itemOf(child).setSubtreeExpanded(false);
+    if (any) changed();
 }
 
 // --- Rows ---
@@ -321,7 +354,29 @@ void TreeView::removing(TreeViewItem& item) {
         dragArmed_ = false;
     }
     if (TreeViewItem* const* waiting = presses_.waiting(); waiting && isInside(*waiting, item)) presses_.forget();
+    for (RowCache& slot : rowCaches_) {
+        if (slot.item && isInside(slot.item, item)) slot.item = nullptr;
+    }
     changed();
+}
+
+void TreeView::clearing(Widget& owner) {
+    auto strictlyInside = [&](const Widget* w) { return w && w != &owner && isInside(w, owner); };
+    if (strictlyInside(selected_)) {
+        selected_ = &owner != this ? static_cast<TreeViewItem*>(&owner) : nullptr;
+    }
+    if (strictlyInside(hot_)) hot_ = nullptr;
+    if (strictlyInside(reveal_)) reveal_ = nullptr;
+    if (strictlyInside(dropItem_)) {
+        dropItem_  = nullptr;
+        dropPlace_ = DropPlace::On;
+    }
+    if (strictlyInside(pressed_)) {
+        pressed_   = nullptr;
+        dragArmed_ = false;
+    }
+    if (TreeViewItem* const* waiting = presses_.waiting(); waiting && strictlyInside(*waiting)) presses_.forget();
+    for (RowCache& slot : rowCaches_) slot.item = nullptr;
 }
 
 bool TreeView::collapsing(TreeViewItem& item) {
@@ -775,6 +830,13 @@ void TreeView::render(RenderContext& ctx) {
     SDL_Color doubleHighlight = theme.menuHighlight;
     doubleHighlight.a = static_cast<Uint8>(255 - (255 - theme.menuHighlight.a) * (255 - theme.menuHighlight.a) / 255);
 
+    // Maintain a bounded visible-slot text cache pool (prevents unbounded texture retention)
+    const size_t visibleNeed = static_cast<size_t>(last - first + 1);
+    if (rowCaches_.size() < visibleNeed || rowCaches_.size() > std::max<size_t>(visibleNeed * 4, 64)) {
+        rowCaches_.clear();
+        rowCaches_.resize(std::max<size_t>(visibleNeed * 2, 16));
+    }
+
     font_                  = regularFont;
     const bool treeEnabled = isEnabled();
     const int caret        = isFocused() && ctx.focusVisible ? caretRow() : -1;
@@ -828,10 +890,23 @@ void TreeView::render(RenderContext& ctx) {
         TTF_Font* font      = fontForItem(item);
         const int room      = bounds.x + bounds.w - paddingX - x;
         const SDL_Color ink = !enabled ? theme.textDisabled : item.color_ ? *item.color_ : theme.textPrimary;
-        item.cache_.update(ctx, item.textWidth_ <= room ? item.text_ : item.fittedText(font, room), ink, font);
-        if (item.cache_.texture) {
-            drawTexture(renderer, item.cache_.texture,
-                        {x, cy - item.cache_.height / 2, item.cache_.width, item.cache_.height});
+        RowCache& slot      = rowCaches_[static_cast<size_t>(row) % rowCaches_.size()];
+        std::string_view shown;
+        if (item.textWidth_ <= room) {
+            shown = item.text_;
+        } else {
+            if (slot.item != &item || slot.textVersion != item.textVersion_ || slot.font != font || slot.room != room) {
+                slot.fitted      = ellipsize(font, item.text_, room);
+                slot.item        = &item;
+                slot.textVersion = item.textVersion_;
+                slot.font        = font;
+                slot.room        = room;
+            }
+            shown = slot.fitted;
+        }
+        slot.text.prepare(ctx, shown, ink, font);
+        if (slot.text.ready()) {
+            slot.text.draw(ctx, x, cy - slot.text.height / 2);
         }
     }
 

@@ -5,6 +5,7 @@
 #include <velo/Application.h>
 #include <velo/BreadcrumbBar.h>
 #include <velo/Document.h>
+#include <velo/TextBox.h>
 #include <velo/Widgets.h>
 
 #include <check.h>

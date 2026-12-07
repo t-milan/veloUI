@@ -3,7 +3,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace velo {
@@ -13,14 +13,23 @@ namespace velo {
 // ============================================================================
 struct MarkupNode {
     std::string tag;
-    std::unordered_map<std::string, std::string> attributes;
+    std::vector<std::pair<std::string, std::string>> attributes;
     std::vector<MarkupNode> children;
     int line   = 0; // Where the element starts (its '<'), 1-based; 0 if not parsed
     int column = 0;
 
-    std::string attr(const std::string& key, const std::string& def = "") const {
-        auto it = attributes.find(key);
-        return it != attributes.end() ? it->second : def;
+    const std::string* findAttr(std::string_view key) const {
+        for (const auto& [name, value] : attributes) {
+            if (name == key) return &value;
+        }
+        return nullptr;
+    }
+
+    bool hasAttr(std::string_view key) const { return findAttr(key) != nullptr; }
+
+    std::string attr(std::string_view key, std::string_view def = {}) const {
+        const std::string* found = findAttr(key);
+        return found ? *found : std::string(def);
     }
 };
 

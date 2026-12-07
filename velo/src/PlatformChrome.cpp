@@ -8,8 +8,10 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <commctrl.h>
 #include <dwmapi.h>
 
+#include <algorithm>
 #include <utility>
 #endif
 
@@ -24,32 +26,50 @@ void prepareBorderlessWindow() {
 
 namespace {
 
-const wchar_t* const kPrevWndProcProp = L"velo.prevWndProc";
+constexpr UINT_PTR kChromeSubclassId = 0x56454C4F; // 'VELO'
 
-LRESULT CALLBACK chromeWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-    auto prev = reinterpret_cast<WNDPROC>(GetPropW(hwnd, kPrevWndProcProp));
-
+LRESULT CALLBACK chromeSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR uIdSubclass,
+                                    DWORD_PTR) {
     if (msg == WM_NCDESTROY) {
-        SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(prev));
-        RemovePropW(hwnd, kPrevWndProcProp);
-        return CallWindowProcW(prev, hwnd, msg, wParam, lParam);
+        RemoveWindowSubclass(hwnd, &chromeSubclassProc, uIdSubclass);
+        return DefSubclassProc(hwnd, msg, wParam, lParam);
     }
 
     if (msg == WM_GETMINMAXINFO) {
         // Windows pre-fills the maximized geometry with its defaults (work area plus
         // the frame overhang); SDL overwrites it with the full primary screen. Let SDL
         // apply min/max size limits, then put Windows' maximized geometry back.
-        auto* info         = reinterpret_cast<MINMAXINFO*>(lParam);
-        POINT maxSize      = info->ptMaxSize;
-        POINT maxPosition  = info->ptMaxPosition;
-        LRESULT result     = CallWindowProcW(prev, hwnd, msg, wParam, lParam);
+        auto* info          = reinterpret_cast<MINMAXINFO*>(lParam);
+        POINT maxSize       = info->ptMaxSize;
+        POINT maxPosition   = info->ptMaxPosition;
+        LRESULT result      = DefSubclassProc(hwnd, msg, wParam, lParam);
         info->ptMaxSize     = maxSize;
         info->ptMaxPosition = maxPosition;
         return result;
     }
 
-    return CallWindowProcW(prev, hwnd, msg, wParam, lParam);
+    return DefSubclassProc(hwnd, msg, wParam, lParam);
 }
+
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
+#endif
+
+struct HighResTimer {
+    HANDLE handle = nullptr;
+    bool tried    = false;
+
+    HANDLE get() {
+        if (!tried) {
+            tried  = true;
+            handle = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+        }
+        return handle;
+    }
+    ~HighResTimer() {
+        if (handle) CloseHandle(handle);
+    }
+};
 
 } // namespace
 
@@ -57,9 +77,9 @@ void installBorderlessMaximizeFix(SDL_Window* window) {
     auto hwnd = static_cast<HWND>(
         SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
     if (!hwnd) return;
-
-    SetPropW(hwnd, kPrevWndProcProp, reinterpret_cast<HANDLE>(GetWindowLongPtrW(hwnd, GWLP_WNDPROC)));
-    SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&chromeWndProc));
+    // SetWindowSubclass is idempotent for the same (proc, id) and safely composable
+    // with IMEs, overlays, and other window subclasses.
+    SetWindowSubclass(hwnd, &chromeSubclassProc, kChromeSubclassId, 0);
 }
 
 void styleBorderlessWindow(SDL_Window* window, bool rounded) {
@@ -106,6 +126,23 @@ bool systemAnimates() {
     BOOL animates = TRUE;
     if (!SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animates, 0)) return true;
     return animates != FALSE;
+}
+
+void waitEventHighRes(Uint64 timeoutNs) {
+    SDL_PumpEvents();
+    if (SDL_PeepEvents(nullptr, 0, SDL_PEEKEVENT, SDL_EVENT_FIRST, SDL_EVENT_LAST) > 0) return;
+    thread_local HighResTimer timer;
+    HANDLE h = timer.get();
+    if (h) {
+        LARGE_INTEGER due{};
+        due.QuadPart = -static_cast<LONGLONG>(std::max<Uint64>(timeoutNs / 100, 1));
+        if (SetWaitableTimer(h, &due, 0, nullptr, nullptr, FALSE)) {
+            MsgWaitForMultipleObjectsEx(1, &h, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            return;
+        }
+    }
+    const Sint32 ms = static_cast<Sint32>(std::clamp<Uint64>((timeoutNs + 500'000) / 1'000'000, 1, SDL_MAX_SINT32));
+    SDL_WaitEventTimeout(nullptr, ms);
 }
 
 namespace {
@@ -242,6 +279,10 @@ SDL_Surface* loadIconResource(int id, int size) {
 
 bool isForegroundWindow(SDL_Window*) { return true; }
 bool systemAnimates() { return true; }
+void waitEventHighRes(Uint64 timeoutNs) {
+    const Sint32 ms = static_cast<Sint32>(std::clamp<Uint64>((timeoutNs + 500'000) / 1'000'000, 1, SDL_MAX_SINT32));
+    SDL_WaitEventTimeout(nullptr, ms);
+}
 void installBorderlessMaximizeFix(SDL_Window*) {}
 void styleBorderlessWindow(SDL_Window*, bool) {}
 void setDarkFrame(SDL_Window*, bool) {}

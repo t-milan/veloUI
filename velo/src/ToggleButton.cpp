@@ -1,4 +1,5 @@
 #include "velo/ToggleButton.h"
+#include "RadioGroup.h"
 
 #include <algorithm>
 
@@ -7,15 +8,6 @@ namespace velo {
 namespace {
 
 constexpr int kFocusMargin = 4; // Of the focus ring around the mark and the text
-
-void collectGroup(const Widget& widget, const std::string& group, bool recursive, std::vector<RadioButton*>& out) {
-    for (const auto& child : widget.getChildren()) {
-        if (auto* radio = dynamic_cast<RadioButton*>(child.get()); radio && radio->group == group) {
-            out.push_back(radio);
-        }
-        if (recursive) collectGroup(*child, group, true, out);
-    }
-}
 
 } // namespace
 
@@ -108,14 +100,7 @@ RadioButton::RadioButton(std::string txt, std::string groupName)
     : ToggleButton(std::move(txt)), group(std::move(groupName)) {}
 
 std::vector<RadioButton*> RadioButton::groupMembers() const {
-    const Widget* scope = parent();
-    if (!group.empty()) {
-        while (scope && scope->parent()) scope = scope->parent(); // A named group spans the whole tree
-    }
-    if (!scope) return {const_cast<RadioButton*>(this)};
-    std::vector<RadioButton*> members;
-    collectGroup(*scope, group, !group.empty(), members);
-    return members;
+    return detail::groupMembersOf(*this, true);
 }
 
 void RadioButton::setChecked(bool value) {
@@ -138,14 +123,11 @@ void RadioButton::click() {
 }
 
 bool RadioButton::inTabOrder() const {
-    if (checked) return true;
-    // The group's checked button, else its first; disabled buttons don't count
-    const std::vector<RadioButton*> members = groupMembers();
-    const auto checkedOne = [](const RadioButton* r) { return r->checked && r->isEnabled(); };
-    if (std::any_of(members.begin(), members.end(), checkedOne)) return false;
-    const auto stop  = [](const RadioButton* r) { return r->tabStop && r->isEnabled(); };
-    const auto first = std::find_if(members.begin(), members.end(), stop);
-    return first == members.end() || *first == this;
+    return detail::radioInTabOrder(*this, checked, true);
+}
+
+Widget::TabGroup RadioButton::tabGroup() const {
+    return {detail::groupScope(*this, true), &group, 1, checked};
 }
 
 bool RadioButton::handleKey(const SDL_KeyboardEvent& key) {
@@ -160,18 +142,7 @@ bool RadioButton::handleKey(const SDL_KeyboardEvent& key) {
     default:         return false;
     }
 
-    // The next enabled button of the group that is on screen
-    const std::vector<RadioButton*> members = groupMembers();
-    const int count = static_cast<int>(members.size());
-    const int index = static_cast<int>(std::find(members.begin(), members.end(), this) - members.begin());
-    for (int i = 1; i < count; ++i) {
-        RadioButton* next = members[((index + step * i) % count + count) % count];
-        if (next->bounds.w <= 0 || next->bounds.h <= 0 || !next->isEnabled()) continue;
-        next->click();
-        passFocus(*next);
-        return true;
-    }
-    return false;
+    return detail::radioMoveByStep(*this, step, true, [this](RadioButton& next) { passFocus(next); });
 }
 
 void RadioButton::renderMark(RenderContext& ctx, const SDL_Rect& rect) {

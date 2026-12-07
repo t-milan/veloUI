@@ -1,8 +1,5 @@
 #pragma once
 
-#include "velo/Image.h"
-#include "velo/Menu.h"
-#include "velo/TextBox.h"
 #include "velo/Widget.h"
 
 #include <functional>
@@ -12,6 +9,10 @@
 #include <vector>
 
 namespace velo {
+
+class ContextMenu;
+class Image;
+class TextBox;
 
 // ============================================================================
 // BREADCRUMB BAR (A Path as Buttons, Edited as Text)

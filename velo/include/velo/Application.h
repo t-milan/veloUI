@@ -178,6 +178,9 @@ public:
     // Whether animations run now: the override, or else the system's setting
     bool animations() const;
 
+    // Shared system cursor cache (owned by Application, created lazily on first use)
+    SDL_Cursor* systemCursor(SDL_SystemCursor id);
+
     // A system TTF font that exists on a stock install of the current platform
     static const char* defaultFontPath();
 
@@ -260,6 +263,7 @@ private:
     SDL_Mutex* postLock_ = nullptr;
     std::vector<std::function<void()>> posted_;
     Uint32 wakeEvent_ = 0;
+    SDL_Cursor* cursors_[SDL_SYSTEM_CURSOR_COUNT] = {};
 };
 
 } // namespace velo

@@ -52,7 +52,9 @@ public:
     void setRowSpacing(int spacing) { setField(rowSpacing_, spacing); }
     void setColumnSpacing(int spacing) { setField(columnSpacing_, spacing); }
 
+    bool handleEvent(const SDL_Event& e) override;
     void layout(const SDL_Rect& rect) override;
+    void offsetBounds(int dx, int dy) override;
     bool seeThrough() const override { return true; } // Draws nothing of its own
 
     // Track sizes from the last layout (for tests and debugging)
@@ -77,6 +79,13 @@ private:
     std::vector<int> rowY_;
     std::vector<uint8_t> collapsedRows_; // Tracks whose widgets are all hidden (measure pass)
     std::vector<uint8_t> collapsedColumns_;
+    std::vector<int> cellGrid_;     // Flat row*cols -> child index (-1 empty) when non-overlapping
+    int cellGridRows_         = 0;
+    int cellGridCols_         = 0;
+    size_t cellGridChildren_  = 0;
+    int trackShiftX_          = 0;  // Accumulated offsetBounds() delta on columnX_/rowY_
+    int trackShiftY_          = 0;
+    bool singleChildPerCell_  = false;
 };
 
 } // namespace velo

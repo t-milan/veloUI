@@ -27,11 +27,12 @@ constexpr float kFarAway = -1.0e9f;
 // page of 1000 px about 1.7 times a notch's time.
 constexpr float kNotchSettles = 4.564f; // ln(96)
 
-// Milliseconds between frames on the window's display, from its refresh rate
-Uint32 frameTime(SDL_Window* window) {
+// Nanoseconds between frames on the window's display, from its refresh rate
+Uint64 frameDurationNs(SDL_Window* window) {
     const SDL_DisplayMode* mode = window ? SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window)) : nullptr;
-    const float hz              = mode && mode->refresh_rate > 0.0f ? mode->refresh_rate : 60.0f;
-    return static_cast<Uint32>(std::clamp(1000.0f / hz, 4.0f, 33.0f));
+    const double hz             = mode && mode->refresh_rate > 0.0f ? static_cast<double>(mode->refresh_rate) : 60.0;
+    const double ns             = 1e9 / hz;
+    return static_cast<Uint64>(std::clamp(ns, 2'000'000.0, 33'333'333.0));
 }
 
 // True if an enabled scroll viewer inside widget, under x, y through the
@@ -253,11 +254,11 @@ bool ScrollViewer::glideTo(SDL_Point to) {
     if (to.x == target_.x && to.y == target_.y) return false;
     target_ = to;
     if (!gliding_) {
-        gliding_    = true;
-        firstFrame_ = true;
-        glide_      = {static_cast<double>(offset_.x), static_cast<double>(offset_.y)};
-        frameTime_  = frameTime(window()->sdlWindow());
-        lastFrame_  = SDL_GetTicks();
+        gliding_     = true;
+        firstFrame_  = true;
+        glide_       = {static_cast<double>(offset_.x), static_cast<double>(offset_.y)};
+        frameNs_     = frameDurationNs(window()->sdlWindow());
+        lastFrameNs_ = SDL_GetTicksNS();
     }
     startTicking();
     return true;
@@ -272,16 +273,25 @@ void ScrollViewer::stopGliding() {
 Uint64 ScrollViewer::nextTick() const {
     if (!gliding_) return 0;
     // The first frame is due at once, so the repaint after the input shows it
-    return std::max<Uint64>(firstFrame_ ? lastFrame_ : lastFrame_ + frameTime_, 1);
+    if (firstFrame_) return std::max<Uint64>(lastFrameNs_ / 1'000'000ULL, 1);
+    return std::max<Uint64>((lastFrameNs_ + frameNs_ + 500'000ULL) / 1'000'000ULL, 1);
 }
 
 bool ScrollViewer::tick(Uint64 now) {
     if (!gliding_ || now < nextTick()) return false;
-    const Uint64 elapsed = firstFrame_ ? frameTime_ : now - lastFrame_; // The first as if a frame had passed
-    const float tau      = static_cast<float>(smoothTime_) / kNotchSettles;
-    const double keep    = std::exp(-static_cast<float>(elapsed) / tau);
-    firstFrame_          = false;
-    lastFrame_           = now;
+    // Use nanosecond clock for sub-ms frame pacing on high-refresh displays, while
+    // respecting synthetic millisecond timestamps passed by unit tests.
+    const Uint64 realNs  = SDL_GetTicksNS();
+    const Uint64 realMs  = realNs / 1'000'000ULL;
+    const bool useRealNs = (now >= realMs ? now - realMs : realMs - now) <= 2 &&
+                           realNs >= lastFrameNs_ + (firstFrame_ ? 0 : frameNs_ / 2);
+    const Uint64 nowNs     = useRealNs ? realNs : now * 1'000'000ULL;
+    const Uint64 elapsedNs = firstFrame_ ? frameNs_ : (nowNs > lastFrameNs_ ? nowNs - lastFrameNs_ : frameNs_);
+    const double elapsedMs = static_cast<double>(elapsedNs) / 1e6;
+    const double tau       = static_cast<double>(smoothTime_) / static_cast<double>(kNotchSettles);
+    const double keep      = std::exp(-elapsedMs / tau);
+    firstFrame_            = false;
+    lastFrameNs_           = nowNs;
     glide_               = {target_.x + (glide_.x - target_.x) * keep, target_.y + (glide_.y - target_.y) * keep};
     if (std::fabs(glide_.x - target_.x) < 0.5 && std::fabs(glide_.y - target_.y) < 0.5) {
         glide_   = {static_cast<double>(target_.x), static_cast<double>(target_.y)};

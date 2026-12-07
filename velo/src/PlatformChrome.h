@@ -42,6 +42,12 @@ bool isForegroundWindow(SDL_Window* window);
 // (Settings > Accessibility > Visual effects). True elsewhere.
 bool systemAnimates();
 
+// Waits for an OS/SDL event or up to timeoutNs nanoseconds using a high-resolution
+// waitable timer on Windows (avoiding 15.6 ms timer granularity during active
+// smooth scrolling/animations without raising the global system timer rate).
+// Falls back to SDL_WaitEventTimeout elsewhere.
+void waitEventHighRes(Uint64 timeoutNs);
+
 // Sets the window's icons: on Windows small (the system title bar's, and
 // wherever Windows shows a small icon) and big (Alt+Tab, the taskbar), each
 // at the size Windows shows it at. Elsewhere, and for windows without a

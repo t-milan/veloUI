@@ -211,10 +211,12 @@ void benchEvents() {
 void benchRendering(SDL_Renderer* renderer, TTF_Font* font, TTF_Font* captionFont, bool vsync) {
     std::printf("\nRendering (%s renderer, hidden window%s)\n", SDL_GetRendererName(renderer), vsync ? ", vsync" : "");
 
+    velo::detail::RendererTextEngine textEngine(renderer);
     velo::RenderContext ctx;
     ctx.renderer    = renderer;
     ctx.font        = font;
     ctx.captionFont = captionFont;
+    ctx.textEngine  = textEngine.engine() ? &textEngine : nullptr;
 
     velo::LayoutContext ttf;
     ttf.font  = font;

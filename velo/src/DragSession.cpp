@@ -166,7 +166,6 @@ DragSession::DragSession(Application& app) : app_(app) { oleStart(); }
 DragSession::~DragSession() {
     if (image_) SDL_DestroySurface(image_);
     if (cursorSet_) SDL_SetCursor(SDL_GetDefaultCursor());
-    if (noCursor_) SDL_DestroyCursor(noCursor_);
     oleStop();
 }
 
@@ -337,7 +336,7 @@ void DragSession::updateCursor() {
     // The event-driven drag only: OLE shows its own cursors
     const bool no = active_ && feedback_.effect == DropEffect::None;
     if (no == cursorSet_) return;
-    if (no && !noCursor_) noCursor_ = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_NOT_ALLOWED);
+    if (no && !noCursor_) noCursor_ = app_.systemCursor(SDL_SYSTEM_CURSOR_NOT_ALLOWED);
     if (no && !noCursor_) return;
     if (no) {
         SDL_SetCursor(noCursor_);

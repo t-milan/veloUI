@@ -109,7 +109,7 @@ public:
     // Drawn in a heavier font (TextStyle::CaptionStrong), e.g. the default
     // command, or the item that is the current one
     bool isBold() const { return bold_; }
-    void setBold(bool bold) { setField(bold_, bold); }
+    void setBold(bool bold);
 
     // An image left of the text, centered in the gutter a check mark takes,
     // kIconSize logical pixels (scaled with the window, see Image::draw());
@@ -177,6 +177,8 @@ private:
 
     bool selectable() const { return isEnabled() && !separator_; }
     void uncheckGroup(); // The others of its group in its menu
+    detail::MenuBox& submenuBox();
+    const detail::MenuBox* existingBox() const { return box_.get(); }
     // owner's items changed (owner is an item or a context menu): tells the
     // menu bar or context menu owner belongs to, as MenuLevels::itemsChanged()
     // describes. With index -1 they were all replaced, and removed holds the
@@ -196,13 +198,14 @@ private:
     bool separator_   = false;
     std::vector<std::unique_ptr<MenuItem>> items_;
 
-    // Measured by MenuBar
-    SDL_Point textSize_     = {0, 0};
-    SDL_Point shortcutSize_ = {0, 0};
-    int accessX_            = 0; // Access key underline, relative to the text
-    int accessW_            = 0;
-    detail::MenuBox box_;                   // Its dropdown: a top-level menu's, or a submenu's
-    TextMeasureCache measuredText_, measuredShortcut_, measuredPrefix_, measuredKey_;
+    // Measured by MenuBar / MenuDropdown (cached directly by font pointer without duplicating strings)
+    SDL_Point textSize_             = {0, 0};
+    SDL_Point shortcutSize_         = {0, 0};
+    int accessX_                    = 0; // Access key underline, relative to the text
+    int accessW_                    = 0;
+    TTF_Font* measuredTextFont_     = nullptr;
+    TTF_Font* measuredShortcutFont_ = nullptr;
+    std::unique_ptr<detail::MenuBox> box_; // Allocated lazily for top-level menus and submenus
     CachedText textCache_, shortcutCache_;
 };
 
@@ -529,7 +532,11 @@ public:
     void setDropdownArea(const SDL_Rect& area);
 
     // The open dropdown, in window coordinates; null if no menu is open
-    const SDL_Rect* openDropdown() const { return isOpen() ? &menus_[openIndex_]->box_.rect : nullptr; }
+    const SDL_Rect* openDropdown() const {
+        if (!isOpen()) return nullptr;
+        const detail::MenuBox* box = menus_[openIndex_]->existingBox();
+        return box ? &box->rect : nullptr;
+    }
 
     // Draws the open dropdown with origin, in window coordinates, at the
     // target's top-left: {0, 0} for the window itself, the dropdown's own
@@ -540,9 +547,11 @@ public:
     void renderLevel(RenderContext& ctx, int level, SDL_Point origin);
 
     // A hover's delay before a submenu opens or closes, a scroll arrow held,
-    // and items left to measure
+    // and items left to measure. The LayoutContext overload measures progressive
+    // batches in-place without invalidating the main window layout.
     Uint64 nextTick() const override { return levels_.nextTick(); }
     bool tick(Uint64 now) override;
+    bool tick(Uint64 now, const LayoutContext& ctx);
 
     bool handleEvent(const SDL_Event& e) override;
     void layout(const SDL_Rect& rect) override;
@@ -724,9 +733,11 @@ public:
     void render(RenderContext&) override {} // Its window draws the open menu with renderMenu()
 
     // A hover's delay before a submenu opens or closes, a scroll arrow held,
-    // and items left to measure
+    // and items left to measure. The LayoutContext overload measures progressive
+    // batches in-place without invalidating the main window layout.
     Uint64 nextTick() const override { return levels_.nextTick(); }
     bool tick(Uint64 now) override;
+    bool tick(Uint64 now, const LayoutContext& ctx);
 
     // Draws the open menu with origin, in window coordinates, at the target's
     // top-left. inWindow draws its open submenus too, and a shadow, which a

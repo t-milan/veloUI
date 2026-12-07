@@ -1,5 +1,8 @@
 #include "velo/BreadcrumbBar.h"
 
+#include "velo/Image.h"
+#include "velo/Menu.h"
+#include "velo/TextBox.h"
 #include "velo/Window.h"
 
 #include <algorithm>

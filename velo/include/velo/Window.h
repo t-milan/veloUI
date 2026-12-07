@@ -382,6 +382,7 @@ private:
     std::unique_ptr<TitleBar> titleBar_; // Only with custom chrome
     SDL_Window* window_     = nullptr;
     SDL_Renderer* renderer_ = nullptr;
+    detail::RendererTextEngine textEngine_;
     Uint64 rendererCreated_ = 0; // SDL_GetTicksNS() as renderer_ was made: older render events were for another
     RenderContext ctx_;
     LayoutContext layoutCtx_;

@@ -258,8 +258,9 @@ void TabControl::measureHeader(TabItem& tab, const LayoutContext& ctx) {
 
 SDL_Point TabControl::measureStrip(const LayoutContext& ctx) {
     // In ctx's scale throughout: a TabStrip can be measured before the control
-    metrics_ = ctx;
-    editor_.measure(ctx);
+    metrics_     = ctx;
+    hasMeasured_ = true;
+    if (editor_) editor_->measure(ctx);
     const int count = tabCount();
     if (selected_ >= count) selected_ = count - 1;
     if (selected_ < 0 && count > 0) selected_ = 0; // Tabs added with addChild()
@@ -361,7 +362,7 @@ void TabControl::offsetBounds(int dx, int dy) {
     content_.x += dx;
     content_.y += dy;
     if (TabItem* page = selectedTab()) page->offsetBounds(dx, dy);
-    if (isRenaming() && !stripWidget_) editor_.offsetBounds(dx, dy);
+    if (isRenaming() && !stripWidget_ && editor_) editor_->offsetBounds(dx, dy);
 }
 
 void TabControl::placeStrip() {
@@ -483,6 +484,16 @@ SDL_Rect TabControl::contextAnchor() const {
 }
 
 // --- Renaming ---
+TextBox& TabControl::ensureEditor() {
+    if (!editor_) {
+        editor_ = std::make_unique<TextBox>();
+        adopt(*editor_);
+        editor_->setCaptionFont(compact_);
+        if (hasMeasured_) editor_->measure(metrics_);
+    }
+    return *editor_;
+}
+
 bool TabControl::startRename(int index) {
     if (!allowRename || !stripFocused() || !usable(index) || dragging_ || !isStripShown()) return false;
     if (index == renaming_) return true;
@@ -491,9 +502,10 @@ bool TabControl::startRename(int index) {
     pressed_      = -1;
     renaming_     = index;
     renameClicks_ = 0;
-    editor_.setText(item(index).header_);
-    editor_.selectAll();
-    setFocusOf(editor_, true);
+    TextBox& ed   = ensureEditor();
+    ed.setText(item(index).header_);
+    ed.selectAll();
+    setFocusOf(ed, true);
     placeEditor();
     invalidate(false);
     return true;
@@ -502,11 +514,15 @@ bool TabControl::startRename(int index) {
 void TabControl::endRename(bool keep) {
     if (renaming_ < 0) return;
     const int index = std::exchange(renaming_, -1);
-    setFocusOf(editor_, false);
-    editor_.handleEvent(pointerFarAway()); // Gives back the I-beam pointer
+    if (!editor_) {
+        invalidate(false);
+        return;
+    }
+    setFocusOf(*editor_, false);
+    editor_->handleEvent(pointerFarAway()); // Gives back the I-beam pointer
 
     TabItem& tab            = item(index);
-    const std::string& name = editor_.getText();
+    const std::string& name = editor_->getText();
     if (!keep || name.empty() || name == tab.header_) {
         invalidate(false); // The box goes
         return;
@@ -521,18 +537,18 @@ void TabControl::endRename(bool keep) {
 }
 
 void TabControl::placeEditor() {
-    if (renaming_ < 0) return;
+    if (renaming_ < 0 || !editor_) return;
     const SDL_Rect tab   = tabRect(renaming_);
     const SDL_Rect strip = stripBox();
     const int inset      = px(kInset), minWidth = px(kMinRenameWidth);
-    const int h          = std::min(std::max(editor_.desiredSize().y, 1), std::max(tab.h - inset * 2, 1));
+    const int h          = std::min(std::max(editor_->desiredSize().y, 1), std::max(tab.h - inset * 2, 1));
     SDL_Rect box         = {tab.x + inset, tab.y + (tab.h - h) / 2, std::max(tab.w - inset * 2, 1), h};
     if (!vertical() && box.w < minWidth) {
         // Wider than a short tab, over its neighbours, but inside the strip where it can be
         box.w = std::min(minWidth, std::max(strip.w - inset * 2, 1));
         box.x = std::max(std::min(box.x, strip.x + strip.w - inset - box.w), strip.x + inset);
     }
-    editor_.arrange(box);
+    editor_->arrange(box);
 }
 
 // --- Dragging ---
@@ -604,7 +620,7 @@ bool TabControl::handleStripEvent(const SDL_Event& e, bool& dirty) {
     switch (e.type) {
     case SDL_EVENT_MOUSE_MOTION: {
         const int x = toPixel(e.motion.x), y = toPixel(e.motion.y);
-        if (isRenaming()) dirty |= editor_.handleEvent(e);
+        if (isRenaming() && editor_) dirty |= editor_->handleEvent(e);
         if (pressed_ >= 0 && allowReorder) {
             const int at = along(x, y);
             if (!dragging_ && std::abs(at - pressAt_) >= px(kDragThreshold)) beginDrag();
@@ -632,8 +648,8 @@ bool TabControl::handleStripEvent(const SDL_Event& e, bool& dirty) {
     }
     case SDL_EVENT_MOUSE_BUTTON_DOWN: {
         const int x = toPixel(e.button.x), y = toPixel(e.button.y);
-        if (isRenaming()) {
-            if (contains(editor_.bounds, x, y)) {
+        if (isRenaming() && editor_) {
+            if (contains(editor_->bounds, x, y)) {
                 // SDL counts on from the double-click on the tab: a click right after it
                 // places the caret rather than being a triple-click that selects everything
                 SDL_Event press = e;
@@ -642,7 +658,7 @@ bool TabControl::handleStripEvent(const SDL_Event& e, bool& dirty) {
                 } else {
                     renameClicks_ = 0; // A new run of clicks
                 }
-                dirty |= editor_.handleEvent(press);
+                dirty |= editor_->handleEvent(press);
                 return true;
             }
             endRename(true); // A press anywhere else keeps the new name
@@ -696,7 +712,7 @@ bool TabControl::handleStripEvent(const SDL_Event& e, bool& dirty) {
             dirty     = true;
             return true;
         }
-        if (isRenaming()) dirty |= editor_.handleEvent(e);
+        if (isRenaming() && editor_) dirty |= editor_->handleEvent(e);
         if (e.button.button == SDL_BUTTON_LEFT && pressed_ >= 0) {
             endDrag(true);
             pressed_  = -1;
@@ -745,8 +761,8 @@ bool TabControl::handleStripKey(const SDL_KeyboardEvent& key) {
         return false;
     }
 
-    if (isRenaming()) {
-        if (!key.down) return editor_.handleKey(key);
+    if (isRenaming() && editor_) {
+        if (!key.down) return editor_->handleKey(key);
         if (!(key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI))) {
             switch (key.key) {
             case SDLK_RETURN:
@@ -757,7 +773,7 @@ bool TabControl::handleStripKey(const SDL_KeyboardEvent& key) {
             default:            break;
             }
         }
-        if (editor_.handleKey(key)) return true;
+        if (editor_->handleKey(key)) return true;
         if (isModifierKey(key.key)) return false; // Shift for a capital, Ctrl for a shortcut
         endRename(true); // Keys the box doesn't use (Tab, Ctrl+Tab, menu keys) end the edit and work as usual
     }
@@ -812,7 +828,7 @@ bool TabControl::handleTabKey(const SDL_KeyboardEvent& key) {
 }
 
 bool TabControl::handleTextInput(std::string_view input) {
-    return isRenaming() && !stripWidget_ && editor_.handleTextInput(input);
+    return isRenaming() && !stripWidget_ && editor_ && editor_->handleTextInput(input);
 }
 
 // --- Rendering ---
@@ -859,7 +875,7 @@ void TabControl::renderStrip(RenderContext& ctx) {
         renderTab(ctx, i);
     }
     if (onTop && tab(selected_)) renderTab(ctx, selected_); // Over the others; none without tabs
-    if (isRenaming()) editor_.render(ctx);
+    if (isRenaming() && editor_) editor_->render(ctx);
 }
 
 void TabControl::renderPane(RenderContext& ctx) {
@@ -1049,19 +1065,19 @@ bool TabStrip::handleKey(const SDL_KeyboardEvent& key) {
 }
 
 bool TabStrip::handleTextInput(std::string_view input) {
-    return control_ && control_->isRenaming() && control_->editor_.handleTextInput(input);
+    return control_ && control_->isRenaming() && control_->editor_ && control_->editor_->handleTextInput(input);
 }
 
 SDL_Rect TabStrip::textInputArea() const {
-    return control_ && control_->isRenaming() ? control_->editor_.bounds : bounds;
+    return control_ && control_->isRenaming() && control_->editor_ ? control_->editor_->bounds : bounds;
 }
 
 Uint64 TabStrip::nextTick() const {
-    return control_ && control_->isRenaming() ? control_->editor_.nextTick() : 0;
+    return control_ && control_->isRenaming() && control_->editor_ ? control_->editor_->nextTick() : 0;
 }
 
 bool TabStrip::tick(Uint64 now) {
-    return control_ && control_->isRenaming() && control_->editor_.tick(now);
+    return control_ && control_->isRenaming() && control_->editor_ && control_->editor_->tick(now);
 }
 
 SDL_Point TabStrip::measureContent(const LayoutContext& ctx, SDL_Point) {
@@ -1078,7 +1094,7 @@ void TabStrip::layout(const SDL_Rect& rect) {
 void TabStrip::offsetBounds(int dx, int dy) {
     bounds.x += dx;
     bounds.y += dy;
-    if (control_ && control_->isRenaming()) control_->editor_.offsetBounds(dx, dy);
+    if (control_ && control_->isRenaming() && control_->editor_) control_->editor_->offsetBounds(dx, dy);
 }
 
 bool TabStrip::drawsOverLine() const {

@@ -218,7 +218,7 @@ public:
     // removeTab(); without a handler, or returning true, the tab is removed.
     std::function<bool(int index)> onTabCloseRequested;
 
-    TabControl() { adopt(editor_); }
+    TabControl() = default;
     ~TabControl() override;
 
     Placement placement() const { return placement_; }
@@ -230,7 +230,7 @@ public:
     bool isCompact() const { return compact_; }
     void setCompact(bool compact) { // kCompact sizes and the caption font, also in the rename box
         setField(compact_, compact);
-        editor_.setCaptionFont(compact);
+        if (editor_) editor_->setCaptionFont(compact);
     }
     const Sizes& sizes() const { return compact_ ? kCompact : kRegular; }
 
@@ -303,7 +303,7 @@ public:
     void endRename(bool keep); // Keeps or drops the new name; does nothing unless renaming
     bool isRenaming() const { return renaming_ >= 0; }
     int renamingIndex() const { return renaming_; } // -1 unless renaming
-    TextBox& renameBox() { return editor_; }        // The box that edits the header
+    TextBox& renameBox() { return ensureEditor(); } // The box that edits the header
 
     bool isDragging() const { return dragging_; } // A tab is being dragged
 
@@ -338,9 +338,9 @@ public:
     bool handleKey(const SDL_KeyboardEvent& key) override;
     bool wantsTextInput() const override { return isRenaming() && !stripWidget_; }
     bool handleTextInput(std::string_view input) override;
-    SDL_Rect textInputArea() const override { return isRenaming() ? editor_.bounds : bounds; }
-    Uint64 nextTick() const override { return isRenaming() && !stripWidget_ ? editor_.nextTick() : 0; }
-    bool tick(Uint64 now) override { return isRenaming() && !stripWidget_ && editor_.tick(now); }
+    SDL_Rect textInputArea() const override { return isRenaming() && editor_ ? editor_->bounds : bounds; }
+    Uint64 nextTick() const override { return isRenaming() && !stripWidget_ && editor_ ? editor_->nextTick() : 0; }
+    bool tick(Uint64 now) override { return isRenaming() && !stripWidget_ && editor_ && editor_->tick(now); }
     void layout(const SDL_Rect& rect) override;
     void offsetBounds(int dx, int dy) override;
     void render(RenderContext& ctx) override;
@@ -453,9 +453,11 @@ private:
     int middlePressed_ = -1;
 
     // Renaming
-    TextBox editor_;
+    TextBox& ensureEditor();
+    std::unique_ptr<TextBox> editor_; // Allocated lazily on first rename or renameBox() call
     int renaming_     = -1;
     int renameClicks_ = 0; // Of the double-click that started renaming: not the box's clicks
+    bool hasMeasured_ = false;
 
     LayoutContext metrics_; // From the last measure pass, to re-measure a renamed header
 };

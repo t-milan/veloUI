@@ -1,7 +1,5 @@
 #pragma once
 
-#include "velo/Image.h"
-#include "velo/Menu.h"
 #include "velo/Widgets.h"
 
 #include <functional>
@@ -10,6 +8,9 @@
 #include <vector>
 
 namespace velo {
+
+class ContextMenu;
+class Image;
 
 // ============================================================================
 // ICON BUTTONS
@@ -60,6 +61,7 @@ public:
     std::string group;      // Empty: no group
 
     explicit IconButton(std::shared_ptr<Image> icon = nullptr);
+    ~IconButton() override;
 
     const std::shared_ptr<Image>& icon() const { return icon_; }
     void setIcon(std::shared_ptr<Image> icon);
@@ -90,6 +92,7 @@ public:
     void click() override;
 
     bool inTabOrder() const override;
+    TabGroup tabGroup() const override;
     bool handleEvent(const SDL_Event& e) override;
     bool handleKey(const SDL_KeyboardEvent& key) override;
     void render(RenderContext& ctx) override;

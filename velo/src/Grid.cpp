@@ -380,14 +380,83 @@ void Grid::layout(const SDL_Rect& rect) {
 
     computeTrackOffsets(columnSizes_, collapsedColumns_, rect.x + pad, columnGap, columnX_);
     computeTrackOffsets(rowSizes_, collapsedRows_, rect.y + pad, rowGap, rowY_);
+    trackShiftX_        = 0;
+    trackShiftY_        = 0;
+    singleChildPerCell_ = false;
+    cellGrid_.clear();
 
-    for (auto& child : children) {
-        Span r = clampSpan(child->cell().row, child->cell().rowSpan, rowCount);
-        Span c = clampSpan(child->cell().column, child->cell().columnSpan, columnCount);
+    const bool trackSpatial = children.size() > 8 &&
+                              static_cast<size_t>(rowCount) * static_cast<size_t>(columnCount) <= children.size() * 2 + 16;
+    if (trackSpatial) {
+        singleChildPerCell_ = true;
+        cellGridRows_       = rowCount;
+        cellGridCols_       = columnCount;
+        cellGridChildren_   = children.size();
+        cellGrid_.assign(static_cast<size_t>(rowCount) * static_cast<size_t>(columnCount), -1);
+    }
+
+    for (size_t i = 0; i < children.size(); ++i) {
+        auto& child = children[i];
+        Span r      = clampSpan(child->cell().row, child->cell().rowSpan, rowCount);
+        Span c      = clampSpan(child->cell().column, child->cell().columnSpan, columnCount);
         child->arrange({columnX_[c.start], rowY_[r.start],
                         sum(columnSizes_, c.start, c.count) + gaps(collapsedColumns_, c, columnGap),
                         sum(rowSizes_, r.start, r.count) + gaps(collapsedRows_, r, rowGap)});
+        if (singleChildPerCell_) {
+            if (r.count > 1 || c.count > 1) {
+                singleChildPerCell_ = false;
+            } else {
+                int& slot = cellGrid_[static_cast<size_t>(r.start) * static_cast<size_t>(columnCount) +
+                                      static_cast<size_t>(c.start)];
+                if (slot >= 0) {
+                    singleChildPerCell_ = false;
+                } else {
+                    slot = static_cast<int>(i);
+                }
+            }
+        }
     }
+    if (!singleChildPerCell_) cellGrid_.clear();
+}
+
+void Grid::offsetBounds(int dx, int dy) {
+    Widget::offsetBounds(dx, dy);
+    trackShiftX_ += dx;
+    trackShiftY_ += dy;
+}
+
+bool Grid::handleEvent(const SDL_Event& e) {
+    // O(log R + log C) spatial dispatch for unpressed mouse motion in non-overlapping grids
+    if (e.type == SDL_EVENT_MOUSE_MOTION && e.motion.state == 0 && canFastHover() &&
+        singleChildPerCell_ && !cellGrid_.empty() && cellGridChildren_ == children.size()) {
+        const int x = toPixel(e.motion.x), y = toPixel(e.motion.y);
+        Widget* target = nullptr;
+        if (contains(bounds, x, y) && !rowY_.empty() && !columnX_.empty()) {
+            const int localX = x - trackShiftX_;
+            const int localY = y - trackShiftY_;
+            const auto rowIt = std::upper_bound(rowY_.begin(), rowY_.end(), localY);
+            const auto colIt = std::upper_bound(columnX_.begin(), columnX_.end(), localX);
+            if (rowIt != rowY_.begin() && colIt != columnX_.begin()) {
+                const int r   = static_cast<int>((rowIt - rowY_.begin()) - 1);
+                const int c   = static_cast<int>((colIt - columnX_.begin()) - 1);
+                const int idx = cellGrid_[static_cast<size_t>(r) * static_cast<size_t>(cellGridCols_) +
+                                          static_cast<size_t>(c)];
+                if (idx >= 0 && static_cast<size_t>(idx) < children.size()) {
+                    Widget* candidate = children[static_cast<size_t>(idx)].get();
+                    if (candidate->isVisible() && contains(candidate->bounds, x, y)) target = candidate;
+                }
+            }
+        }
+        bool dirty  = false;
+        Widget* hot = hoveredChild();
+        if (hot && hot != target) {
+            if (hot->isEnabled() && hot->isVisible()) dirty |= hot->handleEvent(e);
+        }
+        setHoveredChild(target);
+        if (target && target->isEnabled() && target->isVisible()) dirty |= target->handleEvent(e);
+        return dirty;
+    }
+    return Widget::handleEvent(e);
 }
 
 } // namespace velo

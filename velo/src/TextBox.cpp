@@ -1,5 +1,6 @@
 #include "velo/TextBox.h"
 
+#include "velo/Application.h"
 #include "velo/ComboBox.h"
 #include "velo/Menu.h"
 
@@ -115,10 +116,7 @@ TextBox::TextBox(std::string txt) : text_(singleLine(txt)) {
 }
 
 TextBox::~TextBox() {
-    if (ibeam_) {
-        if (SDL_GetCursor() == ibeam_) SDL_SetCursor(SDL_GetDefaultCursor());
-        SDL_DestroyCursor(ibeam_);
-    }
+    if (ibeam_ && SDL_GetCursor() == ibeam_) SDL_SetCursor(SDL_GetDefaultCursor());
 }
 
 void TextBox::setText(std::string_view newText) {
@@ -726,7 +724,9 @@ bool TextBox::handleBoxEvent(const SDL_Event& e) {
 
 void TextBox::updateCursor() {
     if (hovered_) {
-        if (!ibeam_) ibeam_ = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_TEXT);
+        if (!ibeam_) {
+            if (Window* host = window()) ibeam_ = host->application().systemCursor(SDL_SYSTEM_CURSOR_TEXT);
+        }
         if (ibeam_) SDL_SetCursor(ibeam_);
     } else if (ibeam_ && SDL_GetCursor() == ibeam_) { // Unless another widget set its own since
         SDL_SetCursor(SDL_GetDefaultCursor());
@@ -769,18 +769,15 @@ void TextBox::render(RenderContext& ctx) {
     }
 
     if (!text_.empty()) {
-        textCache_.update(ctx, text_, enabled ? theme.textPrimary : theme.textDisabled, font);
-        if (textCache_.texture) {
-            drawTexture(renderer, textCache_.texture, {originX, bounds.y + (bounds.h - textCache_.height) / 2,
-                                                       textCache_.width, textCache_.height});
+        textCache_.prepare(ctx, text_, enabled ? theme.textPrimary : theme.textDisabled, font);
+        if (textCache_.ready()) {
+            textCache_.draw(ctx, originX, bounds.y + (bounds.h - textCache_.height) / 2);
         }
     } else if (!placeholder_.empty()) {
-        placeholderCache_.update(ctx, placeholder_, enabled ? theme.inputPlaceholder : theme.textDisabled,
-                                 font);
-        if (placeholderCache_.texture) {
-            drawTexture(renderer, placeholderCache_.texture,
-                        {view.x, bounds.y + (bounds.h - placeholderCache_.height) / 2, placeholderCache_.width,
-                         placeholderCache_.height});
+        placeholderCache_.prepare(ctx, placeholder_, enabled ? theme.inputPlaceholder : theme.textDisabled,
+                                  font);
+        if (placeholderCache_.ready()) {
+            placeholderCache_.draw(ctx, view.x, bounds.y + (bounds.h - placeholderCache_.height) / 2);
         }
     }
 
@@ -801,11 +798,9 @@ void TextBox::renderWrapped(RenderContext& ctx, TTF_Font* font, const SDL_Rect& 
 
     if (text_.empty()) {
         if (!placeholder_.empty()) {
-            placeholderCache_.update(ctx, placeholder_, enabled ? theme.inputPlaceholder : theme.textDisabled, font);
-            if (placeholderCache_.texture) {
-                drawTexture(renderer, placeholderCache_.texture,
-                            {view.x + (view.w - placeholderCache_.width) / 2, top, placeholderCache_.width,
-                             placeholderCache_.height});
+            placeholderCache_.prepare(ctx, placeholder_, enabled ? theme.inputPlaceholder : theme.textDisabled, font);
+            if (placeholderCache_.ready()) {
+                placeholderCache_.draw(ctx, view.x + (view.w - placeholderCache_.width) / 2, top);
             }
         }
     }
@@ -824,9 +819,9 @@ void TextBox::renderWrapped(RenderContext& ctx, TTF_Font* font, const SDL_Rect& 
         }
         if (line.end <= line.start) continue;
         CachedText& text = lineTexts_[i];
-        text.update(ctx, std::string_view(text_.data() + line.start, line.end - line.start),
-                    enabled ? theme.textPrimary : theme.textDisabled, font);
-        if (text.texture) drawTexture(renderer, text.texture, {left, y + (lineH - text.height) / 2, text.width, text.height});
+        text.prepare(ctx, std::string_view(text_.data() + line.start, line.end - line.start),
+                     enabled ? theme.textPrimary : theme.textDisabled, font);
+        if (text.ready()) text.draw(ctx, left, y + (lineH - text.height) / 2);
     }
     if (focused && caretOn_) {
         setDrawColor(renderer, theme.caret);

@@ -138,16 +138,6 @@ public:
 
     // Markup can no longer use the element; false if name isn't registered
     static bool unregisterElement(const std::string& name);
-
-private:
-    static std::unique_ptr<Widget> buildWidget(const MarkupNode& node, UIDocument& doc);
-    static std::unique_ptr<Widget> buildTabItem(const MarkupNode& node, UIDocument& doc);
-    static std::unique_ptr<TreeViewItem> buildTreeItem(const MarkupNode& node, UIDocument& doc, TreeViewItem*& selected);
-    static void addContent(Widget& widget, const MarkupNode& node, UIDocument& doc); // Its child elements, as children
-    static std::unique_ptr<MenuBar> buildMenu(const MarkupNode& node, UIDocument& doc);
-    static std::unique_ptr<MenuItem> buildMenuItem(const MarkupNode& node, UIDocument& doc, bool topLevel);
-    static void addContextMenu(Widget& widget, const MarkupNode& node, UIDocument& doc); // From its <ContextMenu>, if any
-    static std::unique_ptr<ContextMenu> buildContextMenu(const MarkupNode& node, UIDocument& doc); // <ContextMenu> or <DropdownMenu>
 };
 
 } // namespace velo

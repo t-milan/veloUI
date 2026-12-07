@@ -1,4 +1,5 @@
 #include "velo/ListView.h"
+#include "velo/Application.h"
 
 #include "DragSession.h"
 #include "NoInline.h"
@@ -105,7 +106,13 @@ SDL_Event pointerFarAway() {
 constexpr float kRectScrollSlowest = 120.0f;
 constexpr float kRectScrollFastest = 1800.0f;
 constexpr int kRectScrollReach     = 64;
-constexpr Uint64 kRectScrollFrame  = 16; // Milliseconds between steps
+
+Uint64 displayFrameMs(const Window* host) {
+    SDL_Window* win             = host ? host->sdlWindow() : nullptr;
+    const SDL_DisplayMode* mode = win ? SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(win)) : nullptr;
+    const float hz              = mode && mode->refresh_rate > 0.0f ? mode->refresh_rate : 60.0f;
+    return static_cast<Uint64>(std::clamp(1000.0f / hz, 4.0f, 33.0f));
+}
 
 // The rows of a that aren't in b, into out: none, one range or two. Null is
 // no rows.
@@ -271,16 +278,23 @@ void ListViewColumn::setVisible(bool visible) {
 ListView::ListView() {
     setHorizontalScrollBar(ScrollBar::Auto);
     setPartToolTips(true);
-    adopt(editor_);
-    editor_.setTextStyle(textStyle());
-    editor_.setPaddingX(sizes().editPadding);
-    editor_.onTextChanged = [this] { placeEditor(); }; // It grows with its text
+}
+
+VELO_NOINLINE TextBox& ListView::ensureEditor() {
+    if (!editor_) {
+        editor_ = std::make_unique<TextBox>();
+        adopt(*editor_);
+        editor_->setTextStyle(textStyle());
+        editor_->setPaddingX(sizes().editPadding);
+        editor_->setWrapping(mode_ == ListViewMode::Icons && !smallIcons());
+        editor_->onTextChanged = [this] { placeEditor(); }; // It grows with its text
+        if (hasMeasured_) editor_->measure(editorLayoutCtx_);
+    }
+    return *editor_;
 }
 
 ListView::~ListView() {
-    if (!cursor_) return;
-    if (SDL_GetCursor() == cursor_) SDL_SetCursor(SDL_GetDefaultCursor());
-    SDL_DestroyCursor(cursor_);
+    if (cursor_ && SDL_GetCursor() == cursor_) SDL_SetCursor(SDL_GetDefaultCursor());
 }
 
 ListViewColumn& ListView::addColumn(std::string header, int width) {
@@ -299,6 +313,8 @@ ListViewColumn& ListView::insertColumn(int index, std::string header, int width)
         if (tile >= index && tile < before) ++tile; // Columns that exist move; one to come stays what it names
     }
     slots_.clear(); // Their cells go by column index
+    slotCells_.clear();
+    slotColumns_ = 0;
     columnsChanged(false);
     return added;
 }
@@ -320,6 +336,8 @@ void ListView::removeColumn(int index) {
         if (tile > index) --tile;
     }
     slots_.clear();
+    slotCells_.clear();
+    slotColumns_ = 0;
     columnsChanged(false);
     if (edited) editCancelled(editedRow, index);
 }
@@ -333,6 +351,8 @@ void ListView::clearColumns() {
     sortColumn_ = -1;
     tileColumns_.clear();
     slots_.clear();
+    slotCells_.clear();
+    slotColumns_ = 0;
     columnsChanged(false);
     if (editedRow != kNone) editCancelled(editedRow, editedColumn);
 }
@@ -460,7 +480,9 @@ void ListView::autoSizeColumn(int column) {
 
 void ListView::updateCursor() {
     if (hotDivider_ >= 0 || resizing_ >= 0) {
-        if (!cursor_) cursor_ = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_EW_RESIZE);
+        if (!cursor_) {
+            if (Window* host = window()) cursor_ = host->application().systemCursor(SDL_SYSTEM_CURSOR_EW_RESIZE);
+        }
         if (cursor_) SDL_SetCursor(cursor_);
     } else if (cursor_ && SDL_GetCursor() == cursor_) { // Unless another widget set its own since
         SDL_SetCursor(SDL_GetDefaultCursor());
@@ -472,8 +494,10 @@ void ListView::updateCursor() {
 void ListView::setCompact(bool compact) {
     if (compact == compact_) return;
     compact_ = compact;
-    editor_.setTextStyle(textStyle());
-    editor_.setPaddingX(sizes().editPadding);
+    if (editor_) {
+        editor_->setTextStyle(textStyle());
+        editor_->setPaddingX(sizes().editPadding);
+    }
     listKnown_.clear(); // Another font: the List view measures its columns again
     listShift_.clear();
     relayout();
@@ -493,7 +517,7 @@ void ListView::setDetailsInset(int pixels) {
 
 // --- Views ---
 
-void ListView::RowSlot::forget() {
+void ListView::RowSlot::forget(Cell* cells, int cellCount) {
     asked = iconAsked = false;
     icon.reset();
     for (int i = 0; i < cellCount; ++i) cells[i].room = -1;
@@ -570,7 +594,7 @@ void ListView::setViewMode(ListViewMode mode) {
     whole_.row = kNone;
     listKnown_.clear();
     listShift_.clear();
-    editor_.setWrapping(mode_ == ListViewMode::Icons && !smallIcons());
+    if (editor_) editor_->setWrapping(mode_ == ListViewMode::Icons && !smallIcons());
 
     // An edit of a column the details view doesn't show can't go on there
     const size_t editedRow = editRow_;
@@ -596,7 +620,7 @@ void ListView::setIconSize(int logicalPixels) {
     for (RowSlot& slot : slots_) {
         if (slot.label) slot.label->room = -1;
     }
-    editor_.setWrapping(!smallIcons());
+    if (editor_) editor_->setWrapping(!smallIcons());
     relayout();
     keepInView(focused_, before ? before->first : kNone);
     placeEditor();
@@ -685,12 +709,12 @@ void ListView::refresh() {
 void ListView::refreshRows(size_t first, size_t last) {
     if (!slots_.empty() && first <= last && last - first < slots_.size()) {
         for (size_t row = first; row <= last; ++row) {
-            if (RowSlot* slot = slotOf(row)) slot->forget(); // Its icon goes too: the app may have another
+            if (RowSlot* slot = slotOf(row)) forgetSlot(*slot); // Its icon goes too: the app may have another
         }
     } else {
         for (RowSlot& slot : slots_) {
             if (slot.row < first || slot.row > last) continue; // Also the empty ones
-            slot.forget(); // Its icon goes too: the app may have another
+            forgetSlot(slot); // Its icon goes too: the app may have another
         }
     }
     if (whole_.row != kNone && whole_.row >= first && whole_.row <= last) whole_.row = kNone;
@@ -740,13 +764,12 @@ void ListView::ensureSlots(size_t rowsInView) {
     // it or shrank to a quarter
     const size_t columns = std::max<size_t>(columns_.size(), 1); // The other views ask for column 0 without columns
     const size_t need    = rowsInView + 1;
-    if (slots_.size() >= need && slots_.size() <= need * 4) return;
+    if (slots_.size() >= need && slots_.size() <= need * 4 && slotColumns_ == static_cast<int>(columns)) return;
     slots_.clear();
+    slotCells_.clear();
+    slotColumns_ = static_cast<int>(columns);
     slots_.resize(need * 2);
-    for (RowSlot& slot : slots_) {
-        slot.cells.reset(new Cell[columns]);
-        slot.cellCount = static_cast<int>(columns);
-    }
+    slotCells_.resize(slots_.size() * columns);
 }
 
 ListView::RowSlot* ListView::slotFor(size_t row) {
@@ -756,7 +779,7 @@ ListView::RowSlot* ListView::slotFor(size_t row) {
         // Another row's: its texts are asked for again, its strings and
         // textures reused; its icon goes
         slot.row = row;
-        slot.forget();
+        forgetSlot(slot);
     }
     return &slot;
 }
@@ -810,7 +833,7 @@ void ListView::fitText(std::string& out, std::string_view text, int room, TTF_Fo
 }
 
 ListView::Cell& ListView::prepareCell(RowSlot& slot, int column, int room, TTF_Font* font) {
-    Cell& cell = slot.cells[column];
+    Cell& cell = cellsOf(slot)[column];
     if (cell.room == room && cell.font == font) return cell; // As asked before
     if (cell.room >= 0 && cell.font == font && !cell.cut && (flows() ? cell.fullWidth <= room : room > cell.room)) {
         cell.room = room; // It all fits still: no need to re-measure or re-ellipsize
@@ -1362,24 +1385,25 @@ bool ListView::beginEdit(size_t row, int column, const EditOptions& options) {
     // is the one that stays.
     const size_t oldRow   = editRow_;
     const int oldColumn   = editColumn_;
-    const bool hadChanged = isEditing() && editor_.getText() != editInitial_;
+    const bool hadChanged = isEditing() && editor_ && editor_->getText() != editInitial_;
     std::string oldText;
-    if (hadChanged) oldText = editor_.getText();
+    if (hadChanged) oldText = editor_->getText();
     closeEdit();
     const bool rect = closeRect(); // A rectangle being drawn goes: the mouse is the box's now
 
-    editRow_    = row;
-    editColumn_ = column;
+    TextBox& editor = ensureEditor();
+    editRow_        = row;
+    editColumn_     = column;
     if (cellPressable) trackBox(); // Not while editing
     if (options.text) {
-        editor_.setText(*options.text);
+        editor.setText(*options.text);
     } else {
-        editor_.setText(cellText ? cellText(row, column) : std::string_view());
+        editor.setText(cellText ? cellText(row, column) : std::string_view());
     }
-    editInitial_      = editor_.getText(); // As the box keeps it: one line
+    editInitial_      = editor.getText(); // As the box keeps it: one line
     const size_t size = editInitial_.size();
-    editor_.select(std::min(options.selection.first, size), std::min(options.selection.last, size));
-    setFocusOf(editor_, isFocused());
+    editor.select(std::min(options.selection.first, size), std::min(options.selection.last, size));
+    setFocusOf(editor, isFocused());
     scrollToRow(row);
     placeEditor();
     revealEditor();
@@ -1399,9 +1423,11 @@ VELO_NOINLINE void ListView::closeEdit() {
     editRow_     = kNone;
     editColumn_  = -1;
     editPressed_ = false;
-    editor_.closeMenu(); // Its commands would edit a box that is gone
-    setFocusOf(editor_, false);
-    editor_.handleEvent(pointerFarAway()); // Gives back the I-beam pointer
+    if (editor_) {
+        editor_->closeMenu(); // Its commands would edit a box that is gone
+        setFocusOf(*editor_, false);
+        editor_->handleEvent(pointerFarAway()); // Gives back the I-beam pointer
+    }
     updateHot();
     invalidate(false);
 }
@@ -1413,8 +1439,8 @@ VELO_NOINLINE void ListView::endEdit(bool commit, Tell when) {
     closeEdit();
     if (!commit) {
         editCancelled(row, column);
-    } else if (editor_.getText() != editInitial_) {
-        editCommitted(row, column, editor_.getText(), when);
+    } else if (editor_ && editor_->getText() != editInitial_) {
+        editCommitted(row, column, editor_->getText(), when);
     }
 }
 
@@ -1440,19 +1466,19 @@ VELO_NOINLINE void ListView::editCancelled(size_t row, int column) {
 
 SDL_Rect ListView::editorRect() const {
     SDL_Rect shown;
-    if (!isEditing() || !SDL_GetRectIntersection(&editor_.bounds, &viewport(), &shown)) return {0, 0, 0, 0};
+    if (!isEditing() || !editor_ || !SDL_GetRectIntersection(&editor_->bounds, &viewport(), &shown)) return {0, 0, 0, 0};
     return shown;
 }
 
 VELO_NOINLINE void ListView::placeEditor() {
-    if (!isEditing()) return;
+    if (!isEditing() || !editor_) return;
     if (flows()) {
         placeFlowEditor();
         return;
     }
     const SDL_Rect cell = cellRect(editRow_, editColumn_);
     if (cell.w <= 0 || cell.h <= 0) {
-        editor_.arrange({0, 0, 0, 0}); // Its row is out of view
+        editor_->arrange({0, 0, 0, 0}); // Its row is out of view
         return;
     }
     const Sizes& size   = sizes();
@@ -1465,7 +1491,7 @@ VELO_NOINLINE void ListView::placeEditor() {
     const int textX = cell.x + px(size.cellPadding) + (icon ? px(kIconSize) + px(size.iconGap) : 0);
     const int x     = textX - padding;
     int y = cell.y + insetY, h = std::max(cell.h - 2 * insetY, 1);
-    if (const int line = editor_.lineHeight(); line > 0) {
+    if (const int line = editor_->lineHeight(); line > 0) {
         // The box centers its line of text, so it reaches as far above the
         // cell's text as below it: inside the row's shading, or where that
         // leaves the text less than the box's border and a pixel, the row
@@ -1480,17 +1506,17 @@ VELO_NOINLINE void ListView::placeEditor() {
     }
 
     // As wide as the cell, or as its text needs, inside the viewport
-    const int needs = textWidth(editor_.getText(), font_) + 2 * padding + px(1) + px(kEditSlack);
+    const int needs = textWidth(editor_->getText(), font_) + 2 * padding + px(1) + px(kEditSlack);
     int right       = std::max(cell.x + cell.w - insetX, x + needs);
     right           = std::min(right, view.x + view.w - insetX);
-    editor_.arrange({x, y, std::max(right - x, px(kEditMinWidth)), h});
+    editor_->arrange({x, y, std::max(right - x, px(kEditMinWidth)), h});
 }
 
 VELO_NOINLINE void ListView::revealEditor() {
-    if (!isEditing() || !placed_) return;
+    if (!isEditing() || !editor_ || !placed_) return;
     scrollToRow(editRow_);
     if (flows()) { // Its cell is in view: so is the box, but for a name that grew past the view
-        if (editor_.bounds.h > 0) bringIntoView(editor_.bounds);
+        if (editor_->bounds.h > 0) bringIntoView(editor_->bounds);
         return;
     }
     // Sideways, as little as it takes to show its cell, from the left if it
@@ -1511,7 +1537,8 @@ VELO_NOINLINE void ListView::revealEditor() {
 }
 
 VELO_NOINLINE bool ListView::editKey(const SDL_KeyboardEvent& key) {
-    if (!key.down) return editor_.handleKey(key);
+    if (!editor_) return false;
+    if (!key.down) return editor_->handleKey(key);
     if (!(key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI))) {
         switch (key.key) {
         case SDLK_RETURN:
@@ -1536,14 +1563,14 @@ VELO_NOINLINE bool ListView::editKey(const SDL_KeyboardEvent& key) {
     default:
         break;
     }
-    if (!editor_.handleKey(key)) return false; // Tab, menu keys and shortcuts work as usual
+    if (!editor_->handleKey(key)) return false; // Tab, menu keys and shortcuts work as usual
     revealEditor(); // The caret moved or the text changed: where the user can see it
     return true;
 }
 
 bool ListView::handleTextInput(std::string_view input) {
     if (isEditing()) {
-        if (!editor_.handleTextInput(input)) return false;
+        if (!editor_ || !editor_->handleTextInput(input)) return false;
         revealEditor();
         return true;
     }
@@ -1568,26 +1595,27 @@ SDL_Rect ListView::textInputArea() const {
 Uint64 ListView::nextTick() const {
     const Uint64 glide = ScrollViewer::nextTick();
     // The edit box's caret, or a rectangle held past an edge; 0 is never
-    const Uint64 other = isEditing() ? editor_.nextTick() : rectActive_ ? rectScrollDue_ : 0;
+    const Uint64 other = isEditing() && editor_ ? editor_->nextTick() : rectActive_ ? rectScrollDue_ : 0;
     return !glide || (other && other < glide) ? other : glide;
 }
 
 bool ListView::tick(Uint64 now) {
     bool dirty = ScrollViewer::tick(now);
-    if (isEditing()) dirty |= editor_.tick(now);
+    if (isEditing() && editor_) dirty |= editor_->tick(now);
     if (rectActive_ && rectScrollDue_ && now >= rectScrollDue_) {
         const SDL_FPoint speed = rectScrollSpeed();
         if (speed.x == 0.0f && speed.y == 0.0f) {
             rectScrollDue_ = 0; // As far as it goes; a move starts it again
         } else {
-            const Uint64 elapsed = rectScrollLast_ ? std::min<Uint64>(now - rectScrollLast_, 100) : kRectScrollFrame;
+            const Uint64 stepMs  = displayFrameMs(window());
+            const Uint64 elapsed = rectScrollLast_ ? std::min<Uint64>(now - rectScrollLast_, 100) : stepMs;
             rectCarry_.x += speed.x * static_cast<float>(elapsed) / 1000.0f;
             rectCarry_.y += speed.y * static_cast<float>(elapsed) / 1000.0f;
             const int dx = static_cast<int>(rectCarry_.x), dy = static_cast<int>(rectCarry_.y);
             rectCarry_.x -= static_cast<float>(dx);
             rectCarry_.y -= static_cast<float>(dy);
             rectScrollLast_ = now;
-            rectScrollDue_  = now + kRectScrollFrame;
+            rectScrollDue_  = now + stepMs;
             // Last: the rows that scroll in are selected (offsetChanged()), and
             // onSelectionChanged may end the rectangle
             if (dx || dy) dirty |= scrollBy(dx, dy);
@@ -1607,7 +1635,7 @@ void ListView::focusChanged(bool focused) {
     if (!focused && (rectArmed_ || rectActive_)) endRect(false, Tell::Later);
     if (!isEditing()) return;
     if (focused) {
-        setFocusOf(editor_, true); // The window is active again, with an edit begun meanwhile
+        if (editor_) setFocusOf(*editor_, true); // The window is active again, with an edit begun meanwhile
     } else {
         endEdit(true, Tell::Later); // The window is in the middle of moving the focus
     }
@@ -1615,22 +1643,22 @@ void ListView::focusChanged(bool focused) {
 
 void ListView::closePopup() {
     // A menu or a dialog opens, unless it is the box's own menu
-    if (isEditing() && !editor_.isMenuOpen()) endEdit(true, Tell::Later);
+    if (isEditing() && (!editor_ || !editor_->isMenuOpen())) endEdit(true, Tell::Later);
     if (rectArmed_ || rectActive_) endRect(false, Tell::Later);
 }
 
 Widget* ListView::contextTargetAt(int x, int y) {
-    return overEditor(x, y) ? static_cast<Widget*>(&editor_) : this;
+    return overEditor(x, y) && editor_ ? static_cast<Widget*>(editor_.get()) : this;
 }
 
 VELO_NOINLINE bool ListView::pressedEditing(const SDL_MouseButtonEvent& button) {
     const int x = toPixel(button.x), y = toPixel(button.y);
     const bool left = button.button == SDL_BUTTON_LEFT;
-    if (overEditor(x, y)) {
+    if (overEditor(x, y) && editor_) {
         presses_.forget(); // Not a press on a row
         SDL_Event press;
         press.button = button;
-        editor_.handleEvent(press);
+        editor_->handleEvent(press);
         if (left) editPressed_ = true;
         return true;
     }
@@ -1863,10 +1891,10 @@ bool ListView::handleEvent(const SDL_Event& e) {
         }
         if ((rectArmed_ || rectActive_) && rectMotion(x, y)) return true; // The rectangle has it
         pointer_ = {x, y};
-        if (isEditing()) {
+        if (isEditing() && editor_) {
             // The I-beam over the box, and a selection being dragged
-            const bool dragged = editPressed_ && editor_.handleEvent(e);
-            if (!editPressed_) editor_.handleEvent(overEditor(x, y) ? e : pointerFarAway());
+            const bool dragged = editPressed_ && editor_->handleEvent(e);
+            if (!editPressed_) editor_->handleEvent(overEditor(x, y) ? e : pointerFarAway());
             if (editPressed_) return dragged;
         }
         if (resizing_ >= 0) {
@@ -1899,7 +1927,7 @@ bool ListView::handleEvent(const SDL_Event& e) {
         }
         if (editPressed_) {
             editPressed_ = false;
-            editor_.handleEvent(e); // Ends its drag
+            if (editor_) editor_->handleEvent(e); // Ends its drag
             return updateHot();
         }
         if (draggingBar()) {
@@ -2221,8 +2249,9 @@ VELO_NOINLINE void ListView::findToolTip(size_t row, int column, Uint64 rowPart,
         bool cut            = false;
         if (slot && flow_.under) {
             cut = slot->label && slot->label->room >= 0 && slot->label->cut && !(row == focused_ && showsWholeName());
-        } else if (slot && name < slot->cellCount) {
-            cut = slot->cells[name].room >= 0 && slot->cells[name].cut;
+        } else if (slot && name < slotColumns_) {
+            const Cell& cell = cellsOf(*slot)[name];
+            cut              = cell.room >= 0 && cell.cut;
         }
         if (!cut || !cellText) return;
         const std::string_view text = cellText(row, name);
@@ -2232,7 +2261,9 @@ VELO_NOINLINE void ListView::findToolTip(size_t row, int column, Uint64 rowPart,
     }
     // The whole text of a cell that was drawn cut short
     RowSlot* slot = column >= 0 ? slotOf(row) : nullptr;
-    if (!slot || !cellText || slot->cells[column].room < 0 || !slot->cells[column].cut) return;
+    if (!slot || !cellText || column >= slotColumns_) return;
+    const Cell& cell = cellsOf(*slot)[column];
+    if (cell.room < 0 || !cell.cut) return;
     const std::string_view text = cellText(row, column);
     tip_.assign(text.data(), text.size());
     tipPart_ = cellPart;
@@ -2252,7 +2283,9 @@ SDL_Point ListView::measureContent(const LayoutContext& ctx, SDL_Point) {
         whole_.row = kNone;
     }
     updateIconPixels(); // At another scale, another size
-    editor_.measure(ctx); // Its font and scale: it is placed over a cell, whatever size it wants
+    editorLayoutCtx_ = ctx;
+    hasMeasured_     = true;
+    if (editor_) editor_->measure(ctx); // Its font and scale: it is placed over a cell, whatever size it wants
     const Sizes& size = sizes();
     SDL_Point wants   = {insetPixels() + columnsWidth(), px(size.headerHeight) + kDefaultRows * px(size.rowHeight)};
     if (verticalScrollBar() == ScrollBar::Visible) wants.x += px(kBarSize);
@@ -2298,7 +2331,7 @@ void ListView::layout(const SDL_Rect& rect) {
 
 void ListView::offsetBounds(int dx, int dy) {
     ScrollViewer::offsetBounds(dx, dy);
-    if (isEditing()) editor_.offsetBounds(dx, dy);
+    if (isEditing() && editor_) editor_->offsetBounds(dx, dy);
     if (rectActive_) {
         rectFrom_.x += dx;
         rectFrom_.y += dy;
@@ -2344,9 +2377,9 @@ void ListView::render(RenderContext& ctx) {
     } else {
         renderRows(ctx, font, originX, firstColumn, iconRoom);
     }
-    if (isEditing() && editor_.bounds.w > 0) {
+    if (isEditing() && editor_ && editor_->bounds.w > 0) {
         ClipScope clip(renderer, view); // Under the header and the bars, as its row
-        if (!clip.empty()) editor_.render(ctx);
+        if (!clip.empty()) editor_->render(ctx);
     }
     if (rectActive_) {
         // The rectangle being drawn, over the rows and under the header and
@@ -2504,11 +2537,11 @@ void ListView::renderRows(RenderContext& ctx, TTF_Font* font, int originX, int f
             const int room = width - 2 * padding - before;
             if (room <= 0 || (row == editRow_ && i == editColumn_)) continue; // The edit box shows that cell's text
             Cell& cell = prepareCell(slot, i, room, font);
-            cell.text.update(ctx, cell.shown, ink, font);
+            cell.text.prepare(ctx, cell.shown, ink, font);
             const bool boxed = row == boxDrawn_ && i == boxTarget_.column;
-            if (!cell.text.texture && !boxed) continue;
-            const int textW = cell.text.texture ? cell.text.width : 0;
-            const int textH = cell.text.texture ? cell.text.height : textSkip();
+            if (!cell.text.ready() && !boxed) continue;
+            const int textW = cell.text.ready() ? cell.text.width : 0;
+            const int textH = cell.text.ready() ? cell.text.height : textSkip();
             int textX       = x + padding + before;
             switch (columns_[i]->alignment_) {
             case ListViewColumn::Alignment::Right:  textX += room - textW; break;
@@ -2516,7 +2549,7 @@ void ListView::renderRows(RenderContext& ctx, TTF_Font* font, int originX, int f
             default: break;
             }
             const SDL_Rect text = {textX, cy - textH / 2, textW, textH};
-            if (cell.text.texture) drawTexture(renderer, cell.text.texture, text);
+            if (cell.text.ready()) cell.text.draw(ctx, text.x, text.y);
             // Within the cell, over the row's whole height: a compact row's
             // shading leaves no room round the text's descenders
             if (boxed) drawBox(ctx, text, {x + px(2), top, width - px(4), rowH});

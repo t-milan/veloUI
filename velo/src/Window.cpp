@@ -44,11 +44,75 @@ bool isTabStop(const Widget& widget) {
            widget.bounds.h > 0 && widget.isEnabled() && widget.isVisible();
 }
 
+struct TabGroupState {
+    const void* scope;
+    int kind;
+    std::string_view name;
+    bool hasEnabledChecked   = false;
+    Widget* firstEnabledStop = nullptr;
+};
+
+struct TabCandidate {
+    Widget* widget;
+    int groupIndex; // -1 if ungrouped or focused
+    bool checked;
+};
+
+void collectTabCandidates(Widget& widget, const Widget* focus, bool ancestorEnabled, bool ancestorVisible,
+                          std::vector<TabGroupState>& groups, std::vector<TabCandidate>& candidates) {
+    const bool enabled = ancestorEnabled && widget.isEnabled();
+    const bool visible = ancestorVisible && widget.isVisible();
+    const Widget::TabGroup tg = widget.tabGroup();
+    int groupIndex            = -1;
+    if (tg.scope) {
+        const std::string_view name = tg.name ? std::string_view(*tg.name) : std::string_view{};
+        for (size_t i = 0; i < groups.size(); ++i) {
+            if (groups[i].scope == tg.scope && groups[i].kind == tg.kind && groups[i].name == name) {
+                groupIndex = static_cast<int>(i);
+                break;
+            }
+        }
+        if (groupIndex < 0) {
+            groupIndex = static_cast<int>(groups.size());
+            groups.push_back({tg.scope, tg.kind, name});
+        }
+        if (enabled) {
+            if (tg.checked) groups[groupIndex].hasEnabledChecked = true;
+            if (!groups[groupIndex].firstEnabledStop && widget.tabStop) {
+                groups[groupIndex].firstEnabledStop = &widget;
+            }
+        }
+    }
+
+    if (&widget == focus) {
+        candidates.push_back({&widget, -1, true});
+    } else if (enabled && visible && widget.acceptsFocus() && widget.tabStop && widget.bounds.w > 0 &&
+               widget.bounds.h > 0) {
+        if (groupIndex >= 0) {
+            candidates.push_back({&widget, groupIndex, tg.checked});
+        } else if (widget.inTabOrder()) {
+            candidates.push_back({&widget, -1, true});
+        }
+    }
+    for (const auto& child : widget.getChildren()) {
+        collectTabCandidates(*child, focus, enabled, visible, groups, candidates);
+    }
+}
+
 // Tab stops in markup order, plus the focused widget even if it isn't one, so
-// Tab moves on from where the focus is
+// Tab moves on from where the focus is. Single O(W) pass with zero dynamic_cast.
 void collectTabStops(Widget& widget, const Widget* focus, std::vector<Widget*>& stops) {
-    if (&widget == focus || isTabStop(widget)) stops.push_back(&widget);
-    for (const auto& child : widget.getChildren()) collectTabStops(*child, focus, stops);
+    std::vector<TabGroupState> groups;
+    std::vector<TabCandidate> candidates;
+    collectTabCandidates(widget, focus, true, true, groups, candidates);
+    for (const TabCandidate& c : candidates) {
+        if (c.groupIndex < 0 || c.checked) {
+            stops.push_back(c.widget);
+        } else {
+            const TabGroupState& g = groups[c.groupIndex];
+            if (!g.hasEnabledChecked && g.firstEnabledStop == c.widget) stops.push_back(c.widget);
+        }
+    }
 }
 
 // The innermost widget at x, y that accepts focus, through the children on
@@ -268,6 +332,8 @@ Window::~Window() {
     if (popupRenderer_) SDL_DestroyRenderer(popupRenderer_);
     if (popup_) SDL_DestroyWindow(popup_);
     detail::oleRevokeDropTarget(dropTarget_);
+    textEngine_.reset(nullptr);
+    ctx_.textEngine = nullptr;
     if (renderer_) SDL_DestroyRenderer(renderer_);
     if (window_) SDL_DestroyWindow(window_);
 }
@@ -283,7 +349,13 @@ bool Window::createRenderer() {
     if (!renderer_) renderer_ = SDL_CreateRenderer(window_, SDL_SOFTWARE_RENDERER);
     ctx_.renderer      = renderer_;
     ctx_.rendererProps = renderer_ ? SDL_GetRendererProperties(renderer_) : 0;
-    if (!renderer_) return false;
+    if (!renderer_) {
+        textEngine_.reset(nullptr);
+        ctx_.textEngine = nullptr;
+        return false;
+    }
+    textEngine_.reset(renderer_);
+    ctx_.textEngine = textEngine_.engine() ? &textEngine_ : nullptr;
     SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
     rendererCreated_ = SDL_GetTicksNS();
     return true;
@@ -298,6 +370,8 @@ void Window::replaceRenderer(const SDL_Event& event) {
     // can't draw at all. Either way a new renderer: the widgets' textures (text,
     // shapes, images, the title bar's icon) see it isn't the one they were made
     // for, and are made again as the next frame draws them.
+    textEngine_.reset(nullptr);
+    ctx_.textEngine = nullptr;
     SDL_DestroyRenderer(renderer_);
     renderer_ = nullptr;
     if (!createRenderer()) SDL_ClearError(); // renderFrame() tries again
@@ -1211,8 +1285,8 @@ void Window::tick(Uint64 now) {
         const Uint64 due = focus_->nextTick();
         if (due && now >= due) dirty_ |= focus_->tick(now);
     }
-    if (doc_.menu && doc_.menu->tick(now)) markPopupDirty(); // Opens or closes a submenu after the hover delay
-    if (ContextMenu* menu = openContextMenu(); menu && menu->tick(now)) markPopupDirty();
+    if (doc_.menu && doc_.menu->tick(now, layoutCtx_)) markPopupDirty(); // Opens/closes submenu or measures next batch
+    if (ContextMenu* menu = openContextMenu(); menu && menu->tick(now, layoutCtx_)) markPopupDirty();
 
     // Callbacks a tick raises (a scroll viewer's onScrolled) may remove
     // widgets, this one included: look at the list afresh after each

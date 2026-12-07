@@ -40,7 +40,7 @@ target_include_directories(velo PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_features(velo PUBLIC cxx_std_17)
 target_link_libraries(velo PUBLIC SDL3::SDL3 SDL3_ttf::SDL3_ttf)
 if(WIN32)
-    target_link_libraries(velo PRIVATE dwmapi) # Rounded corners for windows and menu popups
+    target_link_libraries(velo PRIVATE dwmapi comctl32) # Rounded corners, safe window subclassing
     target_link_libraries(velo PRIVATE ole32 shell32 uuid) # Drag and drop between programs
 endif()
 
@@ -52,6 +52,11 @@ endif()
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(velo PRIVATE -Wall -Wextra)
+    # Strip unused functions/data in Release/MinSizeRel builds for smaller binaries
+    target_compile_options(velo PRIVATE $<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:-ffunction-sections -fdata-sections>)
+    if(NOT APPLE)
+        target_link_options(velo INTERFACE $<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:-Wl,--gc-sections>)
+    endif()
 endif()
 
 # nanosvg (third-party C code) renders SVG images; only Svg.cpp includes it

@@ -620,8 +620,8 @@ public:
 
     // The box that edits the cell: its text and selection while editing, and
     // where it is (bounds; empty while its row is out of view)
-    TextBox& editBox() { return editor_; }
-    const TextBox& editBox() const { return editor_; }
+    TextBox& editBox() { return ensureEditor(); }
+    const TextBox& editBox() const { return const_cast<ListView*>(this)->ensureEditor(); }
 
     // --- Scrolling ---
     // scrollToRow() scrolls as little as it takes to show row (sideways in
@@ -728,18 +728,17 @@ private:
         CachedText texts[2];
     };
 
-    // A row in view, or lately in view: slot row % slots_.size() holds it
+    // A row in view, or lately in view: slot row % slots_.size() holds it.
+    // Its cells live in ListView::slotCells_ (one contiguous buffer for all slots).
     struct RowSlot {
         size_t row     = kNone;
         bool asked     = false; // style is the row's
         bool iconAsked = false; // icon is the row's, at iconPixels_
         std::shared_ptr<const Image> icon;
         RowStyle style;
-        std::unique_ptr<Cell[]> cells; // By column index
-        int cellCount = 0;
         std::unique_ptr<Label> label; // Made when the Icons view first draws the name under the icon
 
-        void forget(); // Holds no row: lets go of its icon, its texts are asked for again
+        void forget(Cell* cells, int cellCount); // Holds no row: lets go of its icon, its texts are asked for again
     };
 
     // Where the items lie in a view other than details, in window pixels.
@@ -802,6 +801,13 @@ private:
     void dataChanged();                 // Forgets what the rows show, and the selection
     RowSlot* slotFor(size_t row);       // Its slot, emptied if it held another row; null without slots
     RowSlot* slotOf(size_t row);        // Its slot if it holds that row; null otherwise
+    Cell* cellsOf(RowSlot& slot) {
+        return &slotCells_[static_cast<size_t>(&slot - slots_.data()) * static_cast<size_t>(slotColumns_)];
+    }
+    const Cell* cellsOf(const RowSlot& slot) const {
+        return &slotCells_[static_cast<size_t>(&slot - slots_.data()) * static_cast<size_t>(slotColumns_)];
+    }
+    void forgetSlot(RowSlot& slot) { slot.forget(cellsOf(slot), slotColumns_); }
     void ensureSlots(size_t rowsInView);
     Cell& prepareCell(RowSlot& slot, int column, int room, TTF_Font* font); // Asks for its text unless it has it
     int textWidth(std::string_view text, TTF_Font* font) const; // With font, or else with measureText_
@@ -865,6 +871,7 @@ private:
 
     // Editing
     enum class Tell { Now, Later }; // When the app hears of a commit: Later is once the window has dealt with the input at hand
+    TextBox& ensureEditor();                    // Allocates and adopts editor_ on first use
     void closeEdit();                           // The box goes; no callbacks
     void endEdit(bool commit, Tell when);       // With callbacks; does nothing unless editing
     void editCommitted(size_t row, int column, std::string text, Tell when);
@@ -1005,12 +1012,16 @@ private:
     WholeName whole_;
 
     std::vector<RowSlot> slots_;
+    std::vector<Cell> slotCells_; // Contiguous [slots_.size() * slotColumns_] buffer
+    int slotColumns_ = 0;
     TTF_Font* font_ = nullptr; // The rows' font, from the last measure or paint
     std::function<SDL_Point(const std::string&)> measureText_; // LayoutContext::measureText, if set
+    LayoutContext editorLayoutCtx_; // Saved for lazy editor_ initialization
+    bool hasMeasured_ = false;
 
     // Editing
-    TextBox editor_;             // Over the cell while editing; a part, not a child
-    size_t editRow_     = kNone; // kNone unless editing
+    std::unique_ptr<TextBox> editor_; // Over the cell while editing; allocated lazily on first use
+    size_t editRow_     = kNone;      // kNone unless editing
     int editColumn_     = -1;
     bool editPressed_   = false; // A left press in the box is held: it gets the mouse until release
     std::string editInitial_;    // What the box started with: committing that tells nobody

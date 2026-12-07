@@ -255,8 +255,8 @@ private:
     Position glide_     = {0, 0};  // Where the glide is, in fractions of a pixel
     bool gliding_       = false;
     bool firstFrame_    = false;   // The glide's first frame is still to come: it is due at once
-    Uint64 lastFrame_   = 0;       // When the glide started or last moved (SDL_GetTicks())
-    Uint32 frameTime_   = 16;      // Milliseconds between frames of the glide: the display's refresh
+    Uint64 lastFrameNs_ = 0;       // When the glide started or last moved (nanoseconds)
+    Uint64 frameNs_     = 16'666'667; // Nanoseconds between frames: display refresh cadence
     std::optional<BarRange> barRange_; // What the vertical bar shows, if not the content's offset
 
     Part hot_            = Part::None; // The bar under the pointer

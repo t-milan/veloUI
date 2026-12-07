@@ -92,8 +92,7 @@ protected:
 private:
     friend class TreeView;
 
-    // text_ cut short to fit width with font, remembered for the next frame
-    const std::string& fittedText(TTF_Font* font, int width);
+    bool setSubtreeExpanded(bool expanded);
 
     std::string text_;
     std::shared_ptr<Image> icon_;
@@ -107,11 +106,8 @@ private:
     int row_        = 0;       // Its row, from the last time the shown rows were listed
     int depth_      = 0;
     TextMeasureCache measured_;
-    int textWidth_ = 0; // From the last measure
-    CachedText cache_;
-    std::string fitted_; // From fittedText()
-    TTF_Font* fittedFont_ = nullptr;
-    int fittedWidth_      = -1; // -1: none yet
+    int textWidth_        = 0; // From the last measure
+    uint32_t textVersion_ = 0; // Bumped on setText() for TreeView's visible-slot pool
 };
 
 // ============================================================================
@@ -334,6 +330,7 @@ private:
     static TreeViewItem& insertInto(Widget& owner, Items& items, TreeView* tree, int index,
                                     std::unique_ptr<TreeViewItem> item);
     static std::unique_ptr<TreeViewItem> removeFrom(Widget& owner, Items& items, TreeView* tree, int index);
+    static void clearFrom(Widget& owner, Items& items, TreeView* tree);
     static void attach(TreeViewItem& item, TreeView* tree); // Sets the tree of the whole subtree, which has no size yet
     static void hideSubtree(TreeViewItem& item);            // No size for the items under item
     static void listRows(const Items& items, int depth, std::vector<TreeViewItem*>& rows); // The shown ones
@@ -344,6 +341,7 @@ private:
     int rowOf(const TreeViewItem& item) const;    // -1 while hidden
     int placeSubtree(TreeViewItem& item, int rowHeight); // Sets the bounds; returns its last shown row
     void removing(TreeViewItem& item);    // Before item leaves the tree: moves the selection off it
+    void clearing(Widget& owner);         // Before all items of owner are cleared in bulk
     bool collapsing(TreeViewItem& item);  // Before item collapses: true if that moved the selection to it
 
     // By the user, with callbacks
@@ -367,6 +365,17 @@ private:
     bool startDrag();                             // The armed press moved far enough; true if a drag began
     void setDropItem(TreeViewItem* item, DropPlace place = DropPlace::On);
     TextStyle textStyle(const TreeViewItem& item) const; // Its font's style
+
+    // Bounded visible-slot text/ellipsis pool (bounds texture memory for huge trees)
+    struct RowCache {
+        const TreeViewItem* item = nullptr;
+        uint32_t textVersion     = 0;
+        TTF_Font* font           = nullptr;
+        int room                 = -1;
+        std::string fitted;
+        CachedText text;
+    };
+    std::vector<RowCache> rowCaches_;
 
     mutable std::vector<TreeViewItem*> rows_;
     mutable bool rowsDirty_ = true;

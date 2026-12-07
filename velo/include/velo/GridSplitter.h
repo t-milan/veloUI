@@ -104,8 +104,7 @@ private:
     int dragFrom_    = 0; // The pointer's coordinate along the axis when the drag began
     int startSize_   = 0; // The track's size then, logical pixels
     int dragRoom_    = -1; // roomFor() then
-    SDL_Cursor* cursor_ = nullptr;
-    bool cursorColumns_ = true;
+    SDL_Cursor* cursor_ = nullptr; // Borrowed from Application::systemCursor()
 };
 
 } // namespace velo

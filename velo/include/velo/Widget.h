@@ -49,6 +49,36 @@ enum class TextStyle { Body, Caption, BodyStrong, Subtitle, Title, CaptionStrong
 // the Application; null where there is none (no window, or no font)
 using StyleFonts = std::function<TTF_Font*(TextStyle)>;
 
+namespace detail {
+
+// Per-renderer SDL3_ttf glyph atlas engine + shared scratch TTF_Text for fast
+// dynamic/first-frame text rendering. Destroyed before its SDL_Renderer.
+class RendererTextEngine {
+public:
+    RendererTextEngine() = default;
+    explicit RendererTextEngine(SDL_Renderer* renderer);
+    ~RendererTextEngine();
+    RendererTextEngine(const RendererTextEngine&)            = delete;
+    RendererTextEngine& operator=(const RendererTextEngine&) = delete;
+    RendererTextEngine(RendererTextEngine&& other) noexcept;
+    RendererTextEngine& operator=(RendererTextEngine&& other) noexcept;
+
+    void reset(SDL_Renderer* renderer = nullptr);
+    SDL_Renderer* renderer() const { return renderer_; }
+    TTF_TextEngine* engine() const { return engine_; }
+    bool prepareScratch(const void* owner, TTF_Font* font, std::string_view text, SDL_Color color, int& w, int& h);
+    void drawScratch(const void* owner, TTF_Font* font, std::string_view text, SDL_Color color, int x, int y);
+
+private:
+    SDL_Renderer* renderer_ = nullptr;
+    TTF_TextEngine* engine_ = nullptr;
+    TTF_Text* scratch_      = nullptr;
+    TTF_Font* scratchFont_  = nullptr;
+    const void* lastOwner_  = nullptr;
+};
+
+} // namespace detail
+
 struct RenderContext {
     SDL_Renderer* renderer                 = nullptr;
     mutable SDL_PropertiesID rendererProps = 0; // Cached SDL_GetRendererProperties(renderer); 0 queries on demand
@@ -59,8 +89,13 @@ struct RenderContext {
     float scale                            = 1.0f;    // Window pixels per logical pixel; the fonts are sized for it
     StyleFonts styleFonts;
     StyleFonts italicFonts; // The italics of the text styles, Body's included
+    detail::RendererTextEngine* textEngine = nullptr; // Optional per-renderer glyph atlas engine
     mutable SDL_Renderer* cachedFor        = nullptr;
     mutable bool softwareRenderer          = false;
+
+    detail::RendererTextEngine* activeTextEngine() const {
+        return textEngine && textEngine->renderer() == renderer ? textEngine : nullptr;
+    }
 
     SDL_PropertiesID rendererProperties() const {
         if (!renderer) return 0;
@@ -477,6 +512,16 @@ public:
     // text box: its menu's commands act on its selection)
     virtual bool takesFocusOnRightClick() const { return false; }
 
+    // Exclusive radio/icon-button group info so Window collects tab stops in O(W)
+    // without O(R * W) dynamic_cast traversals.
+    struct TabGroup {
+        const void* scope       = nullptr; // Root (named group) or parent (unnamed); null = ungrouped
+        const std::string* name = nullptr; // Group name
+        int kind                = 0;       // Namespace (1 = RadioButton, 2 = IconButton)
+        bool checked            = false;
+    };
+    virtual TabGroup tabGroup() const { return {}; }
+
     // A key press or release while focused. Returns true if the widget used it;
     // the window then repaints and passes the key on to nobody else. Leave keys
     // with Left Alt held alone, so menu access keys keep working.
@@ -609,6 +654,7 @@ public:
     virtual void offsetBounds(int dx, int dy);
 
     void addChild(std::unique_ptr<Widget> child);
+    void clearChildren(); // Bulk O(N) removal of all children (notifies host once per child, invalidates once)
 
     // Takes child out of the tree and returns it; null if it isn't a child.
     // Its window lets go of it first: nothing inside it stays pressed,
@@ -713,6 +759,11 @@ protected:
     // as for removeChild(), then it has no parent
     void disown(Widget& part);
 
+    // Hover-tracking helpers for layout containers with O(log N) spatial hit-testing
+    bool canFastHover() const { return !pressing_ && !lastPressed_ && hoverTracked_; }
+    Widget* hoveredChild() const { return hoveredChild_; }
+    void setHoveredChild(Widget* child) { hoveredChild_ = child; }
+
     std::vector<std::unique_ptr<Widget>> children;
 
 private:
@@ -751,7 +802,10 @@ private:
     Widget* parent_       = nullptr;
     Widget* focusRequest_ = nullptr; // Set by passFocus(), taken by the window
     Widget* pressedChild_ = nullptr; // The child a held press went to; null for none
+    Widget* lastPressed_  = nullptr; // Pressed child until MOUSE_BUTTON_UP (also if motion.state == 0 in tests)
+    Widget* hoveredChild_ = nullptr; // Last child under the pointer during unpressed motion
     bool pressing_        = false;   // A press went to the children and isn't released yet
+    bool hoverTracked_    = true;    // hoveredChild_ is in sync with all non-hovered children
     std::string toolTip_;
     std::unique_ptr<ContextMenu> contextMenu_;
 };
@@ -777,16 +831,28 @@ public:
     // WrappedText measures them.
     void update(RenderContext& ctx, std::string_view newText, SDL_Color newColor, TTF_Font* newFont = nullptr);
 
+    // Two-tier fast path for single-line text: draws the first frame of a new
+    // string via the renderer's shared TTF_TextEngine glyph atlas (no surface
+    // or texture allocation), and promotes to a baked SDL_Texture on a second
+    // consecutive frame with the same text (fast single-blit steady state).
+    // Falls back to update() when no textEngine is set or for multi-line text.
+    void prepare(RenderContext& ctx, std::string_view newText, SDL_Color newColor, TTF_Font* newFont = nullptr);
+    bool ready() const { return texture != nullptr || atlasReady_; }
+    void draw(RenderContext& ctx, int x, int y) const;
+
     SDL_Texture* texture = nullptr;
     int width            = 0;
     int height           = 0;
 
 private:
+    void bake(RenderContext& ctx);
+
     std::string text;
     SDL_Color color        = {0, 0, 0, 0};
     TTF_Font* font         = nullptr;
     SDL_Renderer* renderer = nullptr;
     SDL_PropertiesID rendererProps = 0; // Unique to the renderer, unlike its address; gone with it
+    bool atlasReady_       = false;
 };
 
 } // namespace velo

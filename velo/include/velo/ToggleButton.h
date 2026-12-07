@@ -92,6 +92,7 @@ public:
     void click() override;
 
     bool inTabOrder() const override;
+    TabGroup tabGroup() const override;
     bool handleKey(const SDL_KeyboardEvent& key) override;
 
 protected:

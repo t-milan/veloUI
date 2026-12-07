@@ -436,9 +436,9 @@ void ListView::drawItem(RenderContext& ctx, RowSlot& slot, const SDL_Rect& cell,
         // Round the lines drawn, for the outline of cellPressable
         int left = cell.x + cell.w / 2, right = left, bottom = top + skip;
         const auto drawLine = [&](CachedText& text, int i) {
-            if (!text.texture) return;
+            if (!text.ready()) return;
             const SDL_Rect at = {cell.x + (cell.w - text.width) / 2, top + i * skip, text.width, text.height};
-            drawTexture(renderer, text.texture, at);
+            text.draw(ctx, at.x, at.y);
             left   = std::min(left, at.x);
             right  = std::max(right, at.x + at.w);
             bottom = std::max(bottom, at.y + at.h);
@@ -446,13 +446,13 @@ void ListView::drawItem(RenderContext& ctx, RowSlot& slot, const SDL_Rect& cell,
         if (whole) {
             for (size_t i = 0; i < whole_.lines.size(); ++i) {
                 CachedText& text = whole_.texts[i];
-                text.update(ctx, whole_.lines[i], ink, font);
+                text.prepare(ctx, whole_.lines[i], ink, font);
                 drawLine(text, static_cast<int>(i));
             }
         } else {
             Label& label = prepareLabel(slot, room, font);
             for (int i = 0; i < label.count; ++i) {
-                label.texts[i].update(ctx, label.lines[i], ink, font);
+                label.texts[i].prepare(ctx, label.lines[i], ink, font);
                 drawLine(label.texts[i], i);
             }
         }
@@ -473,19 +473,19 @@ void ListView::drawItem(RenderContext& ctx, RowSlot& slot, const SDL_Rect& cell,
     if (tile) {
         for (const int column : tileColumns_) {
             if (lines == kTileLines) break;
-            if (column >= 0 && column < slot.cellCount) columns[lines++] = column;
+            if (column >= 0 && column < slotColumns_) columns[lines++] = column;
         }
     }
     const int top = cell.y + (cell.h - lines * skip) / 2;
     for (int i = 0; i < lines; ++i) {
         if (i == 0 && row == editRow_) continue; // The edit box shows the name
         Cell& text = prepareCell(slot, columns[i], room, font);
-        text.text.update(ctx, text.shown, i == 0 ? ink : dimmed ? theme.textDisabled : theme.textSecondary, font);
+        text.text.prepare(ctx, text.shown, i == 0 ? ink : dimmed ? theme.textDisabled : theme.textSecondary, font);
         const bool boxed = i == 0 && row == boxDrawn_; // The outline of cellPressable, round the name
-        if (!text.text.texture && !boxed) continue;
-        const int h       = text.text.texture ? text.text.height : skip;
-        const SDL_Rect at = {textX, top + i * skip + (skip - h) / 2, text.text.texture ? text.text.width : 0, h};
-        if (text.text.texture) drawTexture(renderer, text.text.texture, at);
+        if (!text.text.ready() && !boxed) continue;
+        const int h       = text.text.ready() ? text.text.height : skip;
+        const SDL_Rect at = {textX, top + i * skip + (skip - h) / 2, text.text.ready() ? text.text.width : 0, h};
+        if (text.text.ready()) text.text.draw(ctx, at.x, at.y);
         if (boxed) drawBox(ctx, at, {cell.x + px(2), cell.y, cell.w - px(4), cell.h});
     }
 }
@@ -560,9 +560,10 @@ void ListView::renderFlow(RenderContext& ctx, TTF_Font* font) {
 // --- Editing ---
 
 VELO_NOINLINE void ListView::placeFlowEditor() {
+    if (!editor_) return;
     const SDL_Rect cell = toWindow(itemBox(editRow_)), view = viewport();
     if (!SDL_HasRectIntersection(&cell, &view)) {
-        editor_.arrange({0, 0, 0, 0}); // Its item is out of view
+        editor_->arrange({0, 0, 0, 0}); // Its item is out of view
         return;
     }
     const int padding = px(sizes().editPadding);
@@ -572,7 +573,7 @@ VELO_NOINLINE void ListView::placeFlowEditor() {
         const int x = cell.x + px(kUnderPad) - padding;
         const int w = cell.w - 2 * px(kUnderPad) + 2 * padding;
         const int y = cell.y + px(kUnderPad) + flow_.icon + px(kUnderGap) - px(1) - px(2); // Its border and padding
-        editor_.arrange({x, y, w, editor_.heightFor(w)});
+        editor_->arrange({x, y, w, editor_->heightFor(w)});
         return;
     }
     // On one line where the name is, beside the icon, growing to the right as in details
@@ -585,12 +586,12 @@ VELO_NOINLINE void ListView::placeFlowEditor() {
     }
     const int skip    = textSkip();
     const int centerY = cell.y + (cell.h - lines * skip) / 2 + skip / 2;
-    const int line    = std::max(editor_.lineHeight(), 1);
+    const int line    = std::max(editor_->lineHeight(), 1);
     const int h       = std::min(std::max(cell.h - 2 * px(sizes().shadeInsetY), line + 2 * px(1)), line + 2 * padding);
     const int x       = textX - padding;
-    const int needs   = textWidth(editor_.getText(), font_) + 2 * padding + px(1) + px(kEditSlack);
+    const int needs   = textWidth(editor_->getText(), font_) + 2 * padding + px(1) + px(kEditSlack);
     const int right   = std::min(std::max(cell.x + cell.w - pad + padding, x + needs), view.x + view.w);
-    editor_.arrange({x, centerY - h / 2, std::max(right - x, px(kEditMinWidth)), h});
+    editor_->arrange({x, centerY - h / 2, std::max(right - x, px(kEditMinWidth)), h});
 }
 
 // --- The List view's columns ---
@@ -610,16 +611,36 @@ long long ListView::listLeft(size_t line) const {
 
 size_t ListView::listLineAt(long long x) const {
     if (flow_.lines == 0) return 0;
-    size_t lo = 0, hi = flow_.lines - 1; // The last line starting at or before x
+    const long long pitch = flow_.cellW + flow_.gapX;
+    if (pitch <= 0) return 0;
+    if (listKnown_.empty()) {
+        if (x <= flow_.margin) return 0;
+        return static_cast<size_t>(
+            std::min<long long>((x - flow_.margin) / pitch, static_cast<long long>(flow_.lines) - 1));
+    }
+    // Direct O(log M) binary search over measured columns instead of nested O(log(lines)*log(M))
+    size_t lo = 0, hi = listKnown_.size();
     while (lo < hi) {
-        const size_t mid = lo + (hi - lo + 1) / 2;
-        if (listLeft(mid) <= x) {
-            lo = mid;
+        const size_t mid     = lo + (hi - lo) / 2;
+        const long long left = flow_.margin + static_cast<long long>(listKnown_[mid].first) * pitch + listShift_[mid];
+        if (left <= x) {
+            lo = mid + 1;
         } else {
-            hi = mid - 1;
+            hi = mid;
         }
     }
-    return lo;
+    const size_t upperBound = lo < listKnown_.size() ? listKnown_[lo].first - 1 : flow_.lines - 1;
+    if (lo == 0) {
+        if (x <= flow_.margin) return 0;
+        return static_cast<size_t>(std::min<long long>((x - flow_.margin) / pitch, static_cast<long long>(upperBound)));
+    }
+    const size_t prevLine    = listKnown_[lo - 1].first;
+    const long long prevLeft = flow_.margin + static_cast<long long>(prevLine) * pitch + listShift_[lo - 1];
+    const long long nextLeft = prevLeft + listKnown_[lo - 1].second + flow_.gapX;
+    if (x < nextLeft || prevLine >= upperBound) return prevLine;
+    const long long line = (x - flow_.margin - listShift_[lo]) / pitch;
+    return static_cast<size_t>(
+        std::clamp<long long>(line, static_cast<long long>(prevLine + 1), static_cast<long long>(upperBound)));
 }
 
 void ListView::setListWidth(size_t line, int width) {
@@ -674,7 +695,9 @@ VELO_NOINLINE bool ListView::measureListColumns() {
         return std::binary_search(listKnown_.begin(), listKnown_.end(), std::pair<size_t, int>(line, 0),
                                   [](const std::pair<size_t, int>& a, const std::pair<size_t, int>& b) { return a.first < b.first; });
     };
-    bool changed = false;
+    constexpr size_t kMaxListKnown = 512;
+    bool changed                   = false;
+    std::vector<std::pair<size_t, int>> batch;
     for (int pass = 0; pass < 8; ++pass) { // Narrower columns bring more into view
         size_t first = 0, last = 0;
         const long long at = offset().x;
@@ -685,14 +708,37 @@ VELO_NOINLINE bool ListView::measureListColumns() {
         for (size_t line = first; line <= last && anchor == kNone; ++line) {
             if (known(line)) anchor = line;
         }
+        // Cap listKnown_ on far jumps into unmeasured regions so repeated jumps
+        // across huge lists never accumulate unbounded O(M) shifts
+        if (anchor == kNone && listKnown_.size() >= kMaxListKnown) {
+            listKnown_.clear();
+            listShift_.clear();
+            if (!linesTouching(at, at + viewport().w - 1, first, last)) break;
+        }
         const long long before = anchor != kNone ? listLeft(anchor) : 0;
-        bool measured          = false;
+        batch.clear();
         for (size_t line = first; line <= last; ++line) {
             if (known(line)) continue;
-            setListWidth(line, measureListColumn(line));
-            measured = true;
+            batch.emplace_back(line, measureListColumn(line));
         }
-        if (!measured) break;
+        if (batch.empty()) break;
+        // Batch-insert newly measured columns and rebuild listShift_ once per pass
+        size_t minFrom = listKnown_.size();
+        for (const auto& entry : batch) {
+            auto it = std::lower_bound(listKnown_.begin(), listKnown_.end(), entry.first,
+                                       [](const std::pair<size_t, int>& k, size_t l) { return k.first < l; });
+            if (it != listKnown_.end() && it->first == entry.first) {
+                it->second = entry.second;
+            } else {
+                it = listKnown_.insert(it, entry);
+            }
+            minFrom = std::min(minFrom, static_cast<size_t>(it - listKnown_.begin()));
+        }
+        listShift_.resize(listKnown_.size() + 1);
+        if (minFrom == 0) listShift_[0] = 0;
+        for (size_t i = minFrom; i < listKnown_.size(); ++i) {
+            listShift_[i + 1] = listShift_[i] + listKnown_[i].second - flow_.cellW;
+        }
         changed = true;
         if (anchor != kNone) {
             const long long shift = listLeft(anchor) - before;

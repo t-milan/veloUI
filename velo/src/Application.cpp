@@ -140,7 +140,12 @@ Application::Application(const char* fontPath, std::optional<Theme> theme)
     if (!wakeEvent_) wakeEvent_ = SDL_EVENT_USER; // Only wakes the loop; handleEvent() ignores it
 
     if (const char* factor = SDL_getenv("VELO_SCALE")) setScaleFactor(static_cast<float>(SDL_atof(factor)));
-    fontsFor(1.0f); // Reports a font that can't be loaded now rather than with the first window
+    // Pre-open fonts at the primary display's actual scale rather than eagerly
+    // opening 1.0x fonts that go unused on High-DPI displays (still validates
+    // the font path at startup and reports errors immediately).
+    const float displayScale = SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay());
+    const float initialScale = (displayScale > 0.0f ? displayScale : 1.0f) * scaleFactor_;
+    fontsFor(initialScale);
 
     // Repaint while the user drags a window edge: Windows runs a modal loop during
     // resizing, so the event loop doesn't get control back until release.
@@ -168,8 +173,22 @@ Application::~Application() {
         if (fonts.captionFont) TTF_CloseFont(fonts.captionFont);
         if (fonts.font) TTF_CloseFont(fonts.font);
     }
+    for (SDL_Cursor*& cursor : cursors_) {
+        if (cursor) {
+            if (SDL_GetCursor() == cursor) SDL_SetCursor(SDL_GetDefaultCursor());
+            SDL_DestroyCursor(cursor);
+            cursor = nullptr;
+        }
+    }
     TTF_Quit();
     SDL_Quit();
+}
+
+SDL_Cursor* Application::systemCursor(SDL_SystemCursor id) {
+    const int index = static_cast<int>(id);
+    if (index < 0 || index >= static_cast<int>(SDL_SYSTEM_CURSOR_COUNT)) return nullptr;
+    if (!cursors_[index]) cursors_[index] = SDL_CreateSystemCursor(id);
+    return cursors_[index];
 }
 
 const char* Application::defaultFontPath() {
@@ -345,7 +364,14 @@ int Application::run() {
         if (!due) {
             SDL_WaitEvent(nullptr);
         } else if (due > now) {
-            SDL_WaitEventTimeout(nullptr, static_cast<Sint32>(std::min<Uint64>(due - now, SDL_MAX_SINT32)));
+            const Uint64 waitMs = due - now;
+            if (waitMs <= 50) {
+                // Active smooth scroll / animation: use high-resolution timer on Windows
+                // to avoid 15.6 ms timer granularity while keeping 0% CPU when idle.
+                detail::waitEventHighRes(waitMs * 1'000'000ULL);
+            } else {
+                SDL_WaitEventTimeout(nullptr, static_cast<Sint32>(std::min<Uint64>(waitMs, SDL_MAX_SINT32)));
+            }
         }
     }
 

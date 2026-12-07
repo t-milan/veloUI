@@ -10,11 +10,26 @@ MarkupError::MarkupError(int line, int column, const std::string& message)
 
 namespace {
 
-bool isNameChar(char c) {
-    return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-';
+inline bool isNameChar(char c) {
+    const unsigned char u = static_cast<unsigned char>(c);
+    return (u >= 'a' && u <= 'z') || (u >= 'A' && u <= 'Z') || (u >= '0' && u <= '9') || u == '_' || u == '-';
 }
 
-bool isContinuationByte(char c) { return (static_cast<unsigned char>(c) & 0xC0) == 0x80; }
+inline bool isSpace(char c) {
+    const unsigned char u = static_cast<unsigned char>(c);
+    return u == ' ' || (u >= '\t' && u <= '\r');
+}
+
+inline bool isContinuationByte(char c) { return (static_cast<unsigned char>(c) & 0xC0) == 0x80; }
+
+std::string elementTag(std::string_view tag) {
+    std::string out;
+    out.reserve(tag.size() + 2);
+    out.push_back('<');
+    out.append(tag.data(), tag.size());
+    out.push_back('>');
+    return out;
+}
 
 class Parser {
 public:
@@ -72,7 +87,9 @@ private:
     }
 
     bool atEnd() const { return pos_ >= src_.size(); }
-    bool lookingAt(std::string_view text) const { return src_.substr(pos_, text.size()) == text; }
+    bool lookingAt(std::string_view text) const {
+        return pos_ + text.size() <= src_.size() && src_.compare(pos_, text.size(), text) == 0;
+    }
 
     // The character at pos_, for error messages
     std::string found() const {
@@ -84,7 +101,7 @@ private:
     }
 
     void skipWhitespace() {
-        while (!atEnd() && std::isspace(static_cast<unsigned char>(src_[pos_]))) ++pos_;
+        while (pos_ < src_.size() && isSpace(src_[pos_])) ++pos_;
     }
 
     // Whitespace and comments
@@ -98,10 +115,10 @@ private:
         }
     }
 
-    std::string readName() {
+    std::string_view readName() {
         const size_t start = pos_;
-        while (!atEnd() && isNameChar(src_[pos_])) ++pos_;
-        return std::string(src_.substr(start, pos_ - start));
+        while (pos_ < src_.size() && isNameChar(src_[pos_])) ++pos_;
+        return src_.substr(start, pos_ - start);
     }
 
     // At a '<' that starts an element
@@ -113,14 +130,14 @@ private:
         node.column             = location.column;
 
         ++pos_; // '<'
-        node.tag = readName();
-        if (node.tag.empty()) fail(pos_, "expected an element name after '<', found " + found());
-        const std::string element = "<" + node.tag + ">";
+        const std::string_view tag = readName();
+        if (tag.empty()) fail(pos_, "expected an element name after '<', found " + found());
+        node.tag.assign(tag.data(), tag.size());
 
         // Attributes, up to '>' or '/>'
         for (;;) {
             skipWhitespace();
-            if (atEnd()) fail(start, element + " is not closed: the markup ends inside its start tag");
+            if (atEnd()) fail(start, elementTag(node.tag) + " is not closed: the markup ends inside its start tag");
             if (lookingAt("/>")) {
                 pos_ += 2;
                 return node;
@@ -130,45 +147,54 @@ private:
                 break;
             }
 
-            const size_t nameAt    = pos_;
-            const std::string name = readName();
-            if (name.empty()) fail(pos_, "expected an attribute name, '>' or '/>' in " + element + ", found " + found());
+            const size_t nameAt         = pos_;
+            const std::string_view name = readName();
+            if (name.empty()) {
+                fail(pos_, "expected an attribute name, '>' or '/>' in " + elementTag(node.tag) + ", found " + found());
+            }
             skipWhitespace();
-            if (atEnd() || src_[pos_] != '=') fail(pos_, "expected '=' after attribute '" + name + "', found " + found());
+            if (atEnd() || src_[pos_] != '=') {
+                fail(pos_, "expected '=' after attribute '" + std::string(name) + "', found " + found());
+            }
             ++pos_;
             skipWhitespace();
             if (atEnd() || src_[pos_] != '"') {
-                fail(pos_, "the value of attribute '" + name + "' must be in double quotes, found " + found());
+                fail(pos_, "the value of attribute '" + std::string(name) + "' must be in double quotes, found " + found());
             }
             const size_t quote = pos_++;
             const size_t close = src_.find('"', pos_);
-            if (close == std::string_view::npos) fail(quote, "the value of attribute '" + name + "' is not closed with '\"'");
-            if (!node.attributes.emplace(name, std::string(src_.substr(pos_, close - pos_))).second) {
-                fail(nameAt, "attribute '" + name + "' appears twice in " + element);
+            if (close == std::string_view::npos) {
+                fail(quote, "the value of attribute '" + std::string(name) + "' is not closed with '\"'");
             }
+            if (node.hasAttr(name)) {
+                fail(nameAt, "attribute '" + std::string(name) + "' appears twice in " + elementTag(node.tag));
+            }
+            node.attributes.emplace_back(std::string(name), std::string(src_.substr(pos_, close - pos_)));
             pos_ = close + 1;
         }
 
         // Children, up to the end tag
         for (;;) {
             skipMisc();
-            if (atEnd()) fail(start, element + " is not closed: the markup ends before </" + node.tag + ">");
+            if (atEnd()) fail(start, elementTag(node.tag) + " is not closed: the markup ends before </" + node.tag + ">");
             if (lookingAt("</")) {
-                const size_t endAt     = pos_;
+                const size_t endAt          = pos_;
                 pos_ += 2;
-                const std::string name = readName();
+                const std::string_view name = readName();
                 if (name != node.tag) {
-                    fail(endAt, "expected </" + node.tag + "> to close the " + element + " at line " +
+                    fail(endAt, "expected </" + node.tag + "> to close the " + elementTag(node.tag) + " at line " +
                                     std::to_string(node.line) + ", column " + std::to_string(node.column) +
-                                    ", found </" + name + ">");
+                                    ", found </" + std::string(name) + ">");
                 }
                 skipWhitespace();
-                if (atEnd() || src_[pos_] != '>') fail(pos_, "expected '>' to end </" + name + ">, found " + found());
+                if (atEnd() || src_[pos_] != '>') {
+                    fail(pos_, "expected '>' to end </" + std::string(name) + ">, found " + found());
+                }
                 ++pos_;
                 return node;
             }
             if (src_[pos_] != '<') {
-                fail(pos_, "text between tags is not supported (inside " + element +
+                fail(pos_, "text between tags is not supported (inside " + elementTag(node.tag) +
                                "); use an attribute such as text=\"...\"");
             }
             node.children.push_back(parseElement());
