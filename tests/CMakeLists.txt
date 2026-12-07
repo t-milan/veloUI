@@ -23,6 +23,7 @@ add_executable(velo_tests
     test_invalidate.cpp
     test_layout.cpp
     test_listview.cpp
+    test_listview_headermenu.cpp
     test_listview_inset.cpp
     test_listview_press.cpp
     test_listview_views.cpp

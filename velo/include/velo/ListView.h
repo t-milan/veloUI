@@ -167,7 +167,8 @@ private:
 //    first cell starts with what was typed (see onFindPrefix).
 //  - Header: clicking a column's header calls onHeaderClicked; dragging the
 //    border at a column's right resizes it, double-clicking that border fits
-//    it to the rows in view (see autoSizeColumn()).
+//    it to the rows in view (see autoSizeColumn()). A right-click on it opens
+//    the header's own menu, if it has one (see setHeaderContextMenu()).
 // A cell whose text is cut short shows the whole text as its tooltip, unless
 // rowToolTip gives the row one.
 //
@@ -510,6 +511,30 @@ public:
     // Shift+F10, the Menu key or a shortcut of the menu, the focused row
     std::optional<size_t> contextRow() const { return contextRow_; }
 
+    // The header's own context menu, for the columns, such as Explorer's
+    // "Size column to fit" and a checked item for each column; null (the
+    // default) for none. Releasing the right button after a right press
+    // anywhere on the header in the details view opens it, at the pointer,
+    // in place of the list view's menu (ContextMenu::target() is the list
+    // view): over a column's header or the border between two, right of the
+    // last column, and over the strip left of the first (setDetailsInset()).
+    // Such a press leaves the selection, the focused row, the anchor and
+    // contextRow() as they were. Shift+F10, the Menu key and the menu's
+    // shortcuts don't reach it. Replaces (and destroys) the menu it had;
+    // without one, a right-click on the header opens the list view's menu
+    // with contextRow() empty, as on the background.
+    void setHeaderContextMenu(std::unique_ptr<ContextMenu> menu);
+    ContextMenu* headerContextMenu() const { return headerMenu_.get(); }
+
+    // The column whose header the header's menu is for, for its onOpening
+    // and commands: counted with the hidden columns, as cellText's. A press
+    // over the border at a column's right that a drag would resize counts as
+    // that column; right of the last column and over the strip left of the
+    // first it is nullopt. Set by a right press on the header while the list
+    // view has a header menu, and kept until the next one; inserting and
+    // removing columns keeps it on its column, or empties it with its column.
+    std::optional<int> contextColumn() const { return contextColumn_; }
+
     // --- Selecting by dragging a rectangle ---
     // A left press on the background (below the last row, right of the last
     // column, or in the strip left of the first) that moves further than the
@@ -675,6 +700,8 @@ public:
     void render(RenderContext& ctx) override;
     SDL_Rect contextAnchor() const override; // The edit box or the focused row, where it is in view
     Widget* contextTargetAt(int x, int y) override; // The edit box where it is: its menu is the text's
+    ContextMenu* partContextMenu() const override { return headerMenu_.get(); } // headerContextMenu()
+    bool partMenuAt(int x, int y) const override; // On the header, in the details view
     const std::string& toolTipAt(int x, int y, Uint64& part) override;
 
     // Text input is on while it has the focus, for type-ahead: without an
@@ -963,6 +990,8 @@ private:
     size_t focused_ = kNone;
     size_t anchor_  = kNone;
     std::optional<size_t> contextRow_;
+    std::unique_ptr<ContextMenu> headerMenu_; // setHeaderContextMenu()
+    std::optional<int> contextColumn_;
 
     SDL_Point pointer_    = {-1000000, -1000000};
     size_t hotRow_        = kNone; // Under the pointer

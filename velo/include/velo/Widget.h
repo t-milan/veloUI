@@ -488,6 +488,17 @@ public:
     // and its items' shortcuts don't reach it.
     virtual ContextMenu* dropdownMenu() const { return nullptr; }
 
+    // A second context menu the widget keeps for a part of itself, as its
+    // parent, such as a list view's header menu; null for none. A right-click
+    // whose press was on that part (partMenuAt()) opens it in place of the
+    // context menus, for the widget, when the release is over the widget.
+    // Shift+F10, the Menu key and its items' shortcuts don't reach it.
+    virtual ContextMenu* partContextMenu() const { return nullptr; }
+
+    // Whether a right press at x, y (window coordinates) was on the part
+    // partContextMenu() is for; asked when the button is released
+    virtual bool partMenuAt(int /*x*/, int /*y*/) const { return false; }
+
     // Where tooltips and context menus are looked for at x, y, a point in the
     // widget's bounds that none of its children takes: the widget itself, or
     // a part of it that is a widget of its own, such as a tab control's

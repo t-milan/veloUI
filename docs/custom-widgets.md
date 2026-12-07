@@ -300,7 +300,7 @@ is described with the feature:
 | -- | ---------------- | --- |
 | Animate | `startTicking()`, `nextTick()`, `tick()` | [Scrolling](scrolling.md) |
 | Show tooltips for parts of the widget | `setPartToolTips()`, `toolTipAt()` | [Tooltips](tooltips.md) |
-| Open context menus for parts of it | `contextTargetAt()`, `contextAnchor()` | [Context menus](context-menus.md) |
+| Open context menus for parts of it | `contextTargetAt()`, `contextAnchor()`, `partContextMenu()`, `partMenuAt()` | [Context menus](context-menus.md) |
 | Drop down a menu | `dropdownMenu()`, `Window::showDropdownMenu()` | [Icon buttons](toolbars.md#dropdown-menus) |
 | Take drops | `acceptsDrops()`, `dragOver()`, `drop()` | [Drag and drop](drag-and-drop.md) |
 | Show a popup | `popup()`, `renderPopup()` | [Keyboard focus](keyboard-focus.md) |

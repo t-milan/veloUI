@@ -37,7 +37,7 @@ one `Menu` (see [Menus](menus.md)), before or after the content.
 | `TabItem`    | `header`, `closable` (`true`); contains the page's content. Can't take `visible`. |
 | `TabStrip`   | `for` (required): the `id` of a `TabControl`, which then shows only its pages while the strip shows its tabs. The control can come later in the markup; each has one strip at most. `openontoline` (`true`: `false` keeps a menu bar's [bottom line](menus.md#a-line-under-the-row) unbroken under the selected folder tab). See [Tab strips](tabs.md#tab-strips). |
 | `TreeView`   | `monochromeicons` (`false`), `compact` (`false`: `true` for 20 px rows in the caption font); contains `TreeViewItem`s. As tall as its shown rows: put it in a `ScrollViewer`. See [Tree views](tree-view.md). |
-| `ListView`   | `compact` (`false`), `detailsinset` (0), `singleselect` (`false`), `rectfromunselected` (`false`), `vscroll` and `hscroll` (`auto`), `scrollstep` (48), `smoothscroll` (`false`), `smoothscrolltime` (120); contains `ListViewColumn`s. Scrolls by itself: wants its columns' width and its header and ten rows. See [List views](list-view.md). |
+| `ListView`   | `compact` (`false`), `detailsinset` (0), `singleselect` (`false`), `rectfromunselected` (`false`), `vscroll` and `hscroll` (`auto`), `scrollstep` (48), `smoothscroll` (`false`), `smoothscrolltime` (120); contains `ListViewColumn`s, and a `HeaderContextMenu` besides its `ContextMenu`. Scrolls by itself: wants its columns' width and its header and ten rows. See [List views](list-view.md). |
 | `ListViewColumn` | `header`, `width` (120), `minwidth` (32), `align` (`left`, `center` or `right`), `resizable` (`true`), `visible` (`true`), and none of the common attributes: a column of a `ListView` |
 | `TreeViewItem` | `text`, `icon` (none), `expanded` (`false`), `selected` (`false`), `hasunrealizedchildren` (`false`), `bold` (`false`), `italic` (`false`), `color` (the theme's: `#RRGGBB` fixes one), and only `id`, `enabled` and `tooltip` of the common attributes; contains `TreeViewItem`s |
 | `Menu`       | Menu bar: `id`, `bottomline` (`false`: `true` draws a line along the bottom of the row; see [Menus](menus.md#a-line-under-the-row)), `menusvisible` (`true`: `false` hides the top-level menus but keeps the row for the widget after them; see [Menus](menus.md#hiding-just-the-menus)), `visible` (`true`: `false` hides it, keeping no row but its shortcuts; see [Menus](menus.md#hiding-the-menu-bar)); contains top-level `MenuItem`s, and at most one widget element for the rest of the row (see [Menus](menus.md#a-widget-after-the-menus)) |
@@ -45,9 +45,10 @@ one `Menu` (see [Menus](menus.md)), before or after the content.
 | `Separator`  | Line between items of a dropdown or context menu              |
 | `ContextMenu` | `id`; contains `MenuItem`s and `Separator`s. Goes inside any widget element, at most one each (see [Context menus](context-menus.md)) |
 | `DropdownMenu` | `id`; contains `MenuItem`s and `Separator`s. Goes inside an `IconButton`, at most one, which then opens it instead of clicking (see [Dropdown menus](toolbars.md#dropdown-menus)) |
+| `HeaderContextMenu` | `id`; contains `MenuItem`s and `Separator`s. Goes inside a `ListView`, at most one: the header's own context menu, which a right-click on the header opens instead of the list view's (see [List views](list-view.md#the-headers-menu)) |
 
 Every widget element (all but `Window`, `Menu`, `MenuItem`, `Separator`,
-`Item`, `Crumb`, `ContextMenu`, `DropdownMenu`, `TreeViewItem` and `ListViewColumn`) also accepts:
+`Item`, `Crumb`, `ContextMenu`, `DropdownMenu`, `HeaderContextMenu`, `TreeViewItem` and `ListViewColumn`) also accepts:
 
 | Attribute            | Meaning                                                |
 | -------------------- | ------------------------------------------------------ |
@@ -167,7 +168,8 @@ element in the wrong place (a `TabItem` outside a `TabControl`, a
 `TreeViewItem` outside a `TreeView`, a `ListViewColumn` outside a `ListView`, a `Crumb`
 outside a `BreadcrumbBar`, children of a
 `Button` other than a `ContextMenu`, two `ContextMenu`s in one element, a
-`DropdownMenu` outside an `IconButton`, two
+`DropdownMenu` outside an `IconButton`, a `HeaderContextMenu` outside a
+`ListView`, two
 widget elements in a `Menu`) or an `id` used twice, an icon that doesn't load,
 or a `TabStrip` whose `for` names no `TabControl`, or one that already has a strip. Its `what()` gives the place, counting lines
 from the start of the markup string; errors about an element or its

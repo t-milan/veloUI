@@ -4,6 +4,7 @@
 #include "DragSession.h"
 #include "NoInline.h"
 #include "OleDragDrop.h"
+#include "velo/Menu.h"
 #include "velo/Window.h"
 
 #include <algorithm>
@@ -297,6 +298,12 @@ ListView::~ListView() {
     if (cursor_ && SDL_GetCursor() == cursor_) SDL_SetCursor(SDL_GetDefaultCursor());
 }
 
+void ListView::setHeaderContextMenu(std::unique_ptr<ContextMenu> menu) {
+    if (headerMenu_) disown(*headerMenu_);
+    if (menu) adopt(*menu);
+    headerMenu_ = std::move(menu); // The window finds the menu through the list view: an open one it had is gone
+}
+
 ListViewColumn& ListView::addColumn(std::string header, int width) {
     return insertColumn(columnCount(), std::move(header), width);
 }
@@ -309,6 +316,7 @@ ListViewColumn& ListView::insertColumn(int index, std::string header, int width)
     columns_.insert(columns_.begin() + index, std::move(column));
     if (sortColumn_ >= index) ++sortColumn_;
     if (editColumn_ >= index) ++editColumn_;
+    if (contextColumn_ && *contextColumn_ >= index) ++*contextColumn_;
     for (int& tile : tileColumns_) {
         if (tile >= index && tile < before) ++tile; // Columns that exist move; one to come stays what it names
     }
@@ -331,6 +339,11 @@ void ListView::removeColumn(int index) {
         --sortColumn_;
     }
     if (editColumn_ > index) --editColumn_;
+    if (contextColumn_ == index) {
+        contextColumn_.reset();
+    } else if (contextColumn_ && *contextColumn_ > index) {
+        --*contextColumn_;
+    }
     tileColumns_.erase(std::remove(tileColumns_.begin(), tileColumns_.end(), index), tileColumns_.end());
     for (int& tile : tileColumns_) {
         if (tile > index) --tile;
@@ -349,6 +362,7 @@ void ListView::clearColumns() {
     if (editedRow != kNone) closeEdit();
     columns_.clear();
     sortColumn_ = -1;
+    contextColumn_.reset();
     tileColumns_.clear();
     slots_.clear();
     slotCells_.clear();
@@ -445,6 +459,8 @@ int ListView::dividerAt(int x, int y) const {
 }
 
 int ListView::headerAt(int x, int y) const { return inHeader(x, y) ? columnAt(x) : -1; }
+
+bool ListView::partMenuAt(int x, int y) const { return inHeader(x, y); }
 
 SDL_Rect ListView::headerRect(int column) const {
     if (flows() || column < 0 || column >= columnCount() || !columns_[column]->visible_) return {0, 0, 0, 0};
@@ -1965,9 +1981,17 @@ VELO_NOINLINE bool ListView::pressed(const SDL_MouseButtonEvent& button) {
     }
     if (!left && button.button != SDL_BUTTON_RIGHT) return false;
     rectArmed_ = false;
+    const bool header = inHeader(x, y);
+    if (!left && header && headerMenu_) {
+        // The header's menu opens on release, for this column, and the rows stay as they are
+        const int divider = dividerAt(x, y);
+        const int column  = divider >= 0 ? divider : columnAt(x);
+        contextColumn_    = column >= 0 ? std::optional<int>(column) : std::nullopt;
+        return false;
+    }
     if (!left) contextRow_.reset(); // Unless it is on a row: the menu is for none
 
-    if (inHeader(x, y)) {
+    if (header) {
         if (!left) return false;
         if (const int divider = dividerAt(x, y); divider >= 0) {
             if (presses_.press(button.clicks, {kNone, divider})) {

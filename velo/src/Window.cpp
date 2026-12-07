@@ -808,6 +808,7 @@ void Window::dispatch(const SDL_Event& input) {
             focusAt(x, y, false);
         } else if (rightButton) {
             rightPress_ = (doc_.root && contains(doc_.root->bounds, x, y)) || (trailing && contains(trailing->bounds, x, y));
+            rightPressAt_ = {x, y};
             focusAt(x, y, true);
         }
     }
@@ -1340,7 +1341,12 @@ ContextMenu* Window::contextMenuOf(Widget& widget) {
 
 ContextMenu* Window::menuOfOwner() const {
     if (!contextOwner_) return nullptr;
-    return ownerDropdown_ ? contextOwner_->dropdownMenu() : contextMenuOf(*contextOwner_);
+    switch (ownerMenu_) {
+    case OwnerMenu::Dropdown: return contextOwner_->dropdownMenu();
+    case OwnerMenu::Part: return contextOwner_->partContextMenu();
+    case OwnerMenu::Context: break;
+    }
+    return contextMenuOf(*contextOwner_);
 }
 
 ContextMenu* Window::openContextMenu() const {
@@ -1350,7 +1356,11 @@ ContextMenu* Window::openContextMenu() const {
 
 bool Window::openContextMenuAt(int x, int y) {
     Widget* hit = contentAt(x, y);
-    return hit && hit->isEnabled() && openContextMenuFor(*hit->contextTargetAt(x, y), {x, y, 0, 0}, false);
+    if (!hit || !hit->isEnabled()) return false;
+    Widget& target = *hit->contextTargetAt(x, y);
+    // A press on a part with a menu of its own, such as a list view's header
+    const bool part = target.partContextMenu() && target.partMenuAt(rightPressAt_.x, rightPressAt_.y);
+    return openContextMenuFor(target, {x, y, 0, 0}, false, part ? OwnerMenu::Part : OwnerMenu::Context);
 }
 
 bool Window::openContextMenuByKey() {
@@ -1429,19 +1439,29 @@ bool Window::showMenu(Widget& target, const SDL_Rect& anchor, bool dropdown) {
     if (doc_.menu) doc_.menu->close();
     closeContextMenu(); // Its own included: it opens again at anchor
     dirty_ = true;
-    return openContextMenuFor(target, anchor, keyPressed_, dropdown); // False also for a disabled target
+    // False also for a disabled target
+    return openContextMenuFor(target, anchor, keyPressed_, dropdown ? OwnerMenu::Dropdown : OwnerMenu::Context);
 }
 
-bool Window::openContextMenuFor(Widget& target, const SDL_Rect& anchor, bool byKeyboard, bool dropdown) {
-    Widget* owner = dropdown ? (target.dropdownMenu() && target.isEnabled() ? &target : nullptr)
-                             : contextSource(&target, [](Widget& widget) { return contextMenuOf(widget) != nullptr; });
+bool Window::openContextMenuFor(Widget& target, const SDL_Rect& anchor, bool byKeyboard, OwnerMenu kind) {
+    Widget* owner = nullptr;
+    switch (kind) {
+    case OwnerMenu::Dropdown: owner = target.dropdownMenu() && target.isEnabled() ? &target : nullptr; break;
+    case OwnerMenu::Part: owner = target.partContextMenu() && target.isEnabled() ? &target : nullptr; break;
+    case OwnerMenu::Context:
+        owner = contextSource(&target, [](Widget& widget) { return contextMenuOf(widget) != nullptr; });
+        break;
+    }
     if (!owner) return false;
     ensurePopup(); // Before placing the menu: without a popup window, it stays inside this one
     hideToolTip(false);
-    ContextMenu* menu = dropdown ? owner->dropdownMenu() : contextMenuOf(*owner);
+    const bool dropdown = kind == OwnerMenu::Dropdown;
+    ContextMenu* menu   = dropdown                 ? owner->dropdownMenu()
+                          : kind == OwnerMenu::Part ? owner->partContextMenu()
+                                                    : contextMenuOf(*owner);
     if (!menu->open(target, anchor, popupArea_, layoutCtx_, byKeyboard, dropdown)) return false;
-    contextOwner_  = owner;
-    ownerDropdown_ = dropdown;
+    contextOwner_ = owner;
+    ownerMenu_    = kind;
     addCommandOwner(*owner);
     releasePointer(); // Nothing under the menu stays hovered or pressed
     return true;
@@ -1748,6 +1768,7 @@ bool Window::runPendingCommands() {
     for (Widget*& owner : owners) {
         if (ContextMenu* menu = owner ? contextMenuOf(*owner) : nullptr) ran |= menu->runPendingCommands();
         if (ContextMenu* menu = owner ? owner->dropdownMenu() : nullptr) ran |= menu->runPendingCommands();
+        if (ContextMenu* menu = owner ? owner->partContextMenu() : nullptr) ran |= menu->runPendingCommands();
     }
     runningOwners_.pop_back();
     if (openContextMenu()) addCommandOwner(*contextOwner_); // Still open, or opened by a command

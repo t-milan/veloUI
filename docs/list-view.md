@@ -133,6 +133,8 @@ Columns come from markup or from `addColumn(header, width)` and
   doesn't sort: sort the data, then say which header shows the arrow with
   `setSortIndicator(column, ascending)` (up for ascending, down for
   descending; `clearSortIndicator()` for none) and call `refresh()`.
+- **Right-clicking the header** opens the header's own menu, if it has one,
+  to pick the columns (see [The header's menu](#the-headers-menu)).
 - **Hiding** a column (`setVisible(false)`) takes its room away and keeps
   its index, so `cellText` still gets the same column numbers.
   `removeColumn(index)` and `clearColumns()` take columns out for good; the
@@ -944,17 +946,81 @@ Over the [edit box](#editing-a-cell-in-place), a right-click, Shift+F10 and
 the Menu key open the box's Cut, Copy and Paste menu rather than the list
 view's, and the cell under it shows no tooltip.
 
+### The header's menu
+
+The header can have a context menu of its own, as in Explorer, where it
+picks the columns: "Size column to fit", "Size all columns to fit" and a
+checked item for each column. Give it in markup with a `HeaderContextMenu`
+beside the `ContextMenu`, or from code with
+`setHeaderContextMenu(std::unique_ptr<ContextMenu>)`; `headerContextMenu()`
+returns it, null by default. Its items' ids are found with `getById()`, as
+a `ContextMenu`'s are.
+
+```xml
+<ListView id="files">
+    <ListViewColumn header="Name" width="320" />
+    <ListViewColumn header="Date taken" visible="false" />
+    <ContextMenu>...</ContextMenu>
+    <HeaderContextMenu>
+        <MenuItem id="mnuFitColumn" header="Size column to _fit" />
+        <MenuItem id="mnuFitAll" header="Size _all columns to fit" />
+        <Separator />
+        <MenuItem id="mnuColName" header="Name" checkable="true" checked="true" />
+        <MenuItem id="mnuColDateTaken" header="Date taken" checkable="true" />
+    </HeaderContextMenu>
+</ListView>
+```
+
+Releasing the right button after a right press anywhere on the header opens
+it at the pointer, in place of the list view's menu: over a column's header,
+over the border between two, over the blank header right of the last column,
+and over the [strip](#a-blank-strip-left-of-the-columns) left of the first.
+The press decides, wherever the button is released. It opens like any
+[context menu](context-menus.md#where-a-menu-opens), in a popup window, with
+`ContextMenu::target()` the list view. `contextColumn()` says which column's
+header it is for, before `onOpening` runs and afterwards, for the items'
+`onClick`:
+
+```cpp
+files->headerContextMenu()->onOpening = [&](velo::Widget&) {
+    fitColumn->setEnabled(files->contextColumn().has_value());
+    for (int i = 0; i < files->columnCount(); ++i) columnItem[i]->setChecked(files->column(i)->isVisible());
+};
+fitColumn->onClick = [&] { files->autoSizeColumn(*files->contextColumn()); };
+```
+
+- `contextColumn()` counts the hidden columns, as `cellText` does: with
+  column 1 hidden, the header shown after column 0's is column 2's. A press
+  over the border at a column's right that a drag would resize counts as
+  that column. Right of the last column and over the strip it is `nullopt`.
+  It is kept until the next right press on the header; inserting and removing
+  columns keep it on its column, or empty it with its column.
+- The press leaves the rows alone: the selection, the focused row, the
+  anchor and `contextRow()` stay as they were. It doesn't press the header,
+  call `onHeaderClicked` or start a resize. It ends an
+  [edit](#editing-a-cell-in-place) in progress, as any press outside the box does.
+- Rows and the background keep the list view's menu. So does the keyboard:
+  Shift+F10 and the Menu key open the list view's menu for the focused row,
+  never the header's, as the header doesn't take the focus. The header
+  menu's items' shortcuts don't work while it is closed.
+- Without a header menu, a right-click on the header opens the list view's
+  menu, with `contextRow()` empty, as on the background, and `contextColumn()`
+  stays as it was.
+- Only the details view has a header, so the other views never open it.
+
 ## Markup
 
 | Element          | Attributes (default)                                     |
 | ---------------- | -------------------------------------------------------- |
-| `ListView`       | `compact` (`false`), `detailsinset` (0, from 0 to 1000), `singleselect` (`false`), `rectfromunselected` (`false`), `view` (`details`, `icons`, `list` or `tiles`), `iconsize` (48, from 16 to 256), `tilecolumns` (column indexes such as `2,3`), `vscroll` (`auto`), `hscroll` (`auto`), `scrollstep` (48), `smoothscroll` (`false`), `smoothscrolltime` (120), and the common attributes; contains `ListViewColumn`s and a `ContextMenu` |
+| `ListView`       | `compact` (`false`), `detailsinset` (0, from 0 to 1000), `singleselect` (`false`), `rectfromunselected` (`false`), `view` (`details`, `icons`, `list` or `tiles`), `iconsize` (48, from 16 to 256), `tilecolumns` (column indexes such as `2,3`), `vscroll` (`auto`), `hscroll` (`auto`), `scrollstep` (48), `smoothscroll` (`false`), `smoothscrolltime` (120), and the common attributes; contains `ListViewColumn`s, a `ContextMenu` and a `HeaderContextMenu` |
+| `HeaderContextMenu` | `id`; contains `MenuItem`s and `Separator`s, as a `ContextMenu`: the [header's menu](#the-headers-menu). At most one |
 | `ListViewColumn` | `header`, `width` (120), `minwidth` (32), `align` (`left`, `center` or `right`), `resizable` (`true`), `visible` (`true`) |
 
 A `ListViewColumn` takes only the attributes in the table and has no `id`:
 reach it with `ListView::column(index)`. A `ListViewColumn` outside a
-`ListView`, or anything but `ListViewColumn`s and a `ContextMenu` inside one,
-is an error. Rows can't be declared in markup: they come from the callbacks.
+`ListView`, or anything but `ListViewColumn`s, a `ContextMenu` and a
+`HeaderContextMenu` inside one, is an error, as is a `HeaderContextMenu`
+anywhere else. Rows can't be declared in markup: they come from the callbacks.
 
 ## Performance
 
@@ -1022,9 +1088,9 @@ the items in view only.
   with `rectfromunselected` from rows that aren't selected, never from
   selected ones), and not in a single-select list view. Rows always end at their last
   column: there is no option for rows across the whole view.
-- Columns can't be reordered by dragging their headers, and the header has
-  no context menu of its own: a right-click on it opens the list view's,
-  with `contextRow()` empty, as on the background.
+- Columns can't be reordered by dragging their headers. The header's menu
+  opens with the mouse only, not from the keyboard, as the header doesn't
+  take the focus.
 - A double-click on a column's border fits it to the rows in view, not to
   all rows.
 - Type-ahead matches at the start of the first shown column (the name) only,

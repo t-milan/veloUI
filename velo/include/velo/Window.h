@@ -56,7 +56,9 @@ struct WindowPlacement {
 //
 // Context menus (see ContextMenu): releasing the right button over the
 // content opens the menu of the innermost widget under the pointer that has
-// one, at the pointer, if the press began there too. A right press outside an
+// one, at the pointer, if the press began there too; a press on a part of a
+// widget with a menu of its own (Widget::partContextMenu(), such as a list
+// view's header) opens that one instead. A right press outside an
 // open context menu closes it and counts, so right-clicking elsewhere opens
 // the menu there; one that closes a menu bar dropdown doesn't. Shift+F10 and
 // the Menu key, unless the focused widget uses them, open the focused
@@ -340,8 +342,10 @@ private:
     bool contextShortcut(const SDL_KeyboardEvent& key); // Queues the item of a context menu shortcut
     void addCommandOwner(Widget& owner);              // Its menu may have commands pending
     bool showMenu(Widget& target, const SDL_Rect& anchor, bool dropdown); // For showContextMenu() and showDropdownMenu()
-    bool openContextMenuFor(Widget& target, const SDL_Rect& anchor, bool byKeyboard, bool dropdown = false);
-    ContextMenu* menuOfOwner() const;                 // contextOwner_'s context or dropdown menu, open or not
+    enum class OwnerMenu : unsigned char { Context, Dropdown, Part }; // Which of contextOwner_'s menus
+    bool openContextMenuFor(Widget& target, const SDL_Rect& anchor, bool byKeyboard,
+                            OwnerMenu kind = OwnerMenu::Context);
+    ContextMenu* menuOfOwner() const;                 // contextOwner_'s context, dropdown or part menu, open or not
     SDL_Rect visibleAnchor(Widget& widget) const;     // Its contextAnchor(), within the scroll viewers around it
     void closeContextMenu();
 
@@ -419,15 +423,16 @@ private:
     // scroll viewer gliding; each leaves once its nextTick() is 0, or the tree
     std::vector<Widget*> ticking_;
 
-    // The widget whose context or dropdown menu opened last, which may still
+    // The widget whose context, dropdown or part menu opened last, which may still
     // be open, and those whose menus may have commands pending. removing()
     // lets go of them when their widget leaves the tree. The menus are found
     // through them each time, as a widget can be given another menu.
     Widget* contextOwner_ = nullptr;
-    bool ownerDropdown_   = false; // contextOwner_'s menu is its dropdown menu
+    OwnerMenu ownerMenu_  = OwnerMenu::Context; // Which of contextOwner_'s menus that is
     std::vector<std::vector<Widget*>*> runningOwners_; // Those runPendingCommands() is going through now
     std::vector<Widget*> commandOwners_;
     bool rightPress_      = false; // The right button went down over the content, not to close a menu
+    SDL_Point rightPressAt_ = {0, 0}; // Where it went down, for Widget::partMenuAt()
     void* dropTarget_     = nullptr; // The system's drop target for the window (OLE's); null without one
 
     // A menu asked for from a drop while the window wasn't active: opens once it is, until menuUntil_

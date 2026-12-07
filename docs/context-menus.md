@@ -50,7 +50,9 @@ and `contextMenu()` returns it.
   The press must also have been over the window's content. A right press
   that closes an open context menu counts, so right-clicking elsewhere opens
   the menu there straight away, as on Windows; one that closes a menu bar
-  dropdown doesn't.
+  dropdown doesn't. A press on a list view's header opens the header's own
+  menu instead, if it has one (see
+  [The header's menu](list-view.md#the-headers-menu)).
 - **Keyboard**: Shift+F10 and the Menu key open the menu of the focused
   widget, or of the innermost widget around it with one, below the focused
   widget (where it is scrolled into view). With nothing focused, the
@@ -222,7 +224,12 @@ items), `contextAnchor()` is where the keyboard opens the menu (a tab
 control's selected tab, a tree view's selected row, a list view's focused row), and
 `takesFocusOnRightClick()` makes a right-click focus the widget, as a text box
 does. A widget can offer a menu without one being set by overriding
-`standardContextMenu()`.
+`standardContextMenu()`. A part that isn't a widget can have a menu of its
+own, as a list view's header does: `partContextMenu()` returns the menu, which
+the widget keeps as its parent (`adopt()`), and `partMenuAt(x, y)` says
+whether a right press at x, y was on that part. A right-click pressed there
+then opens it instead of the context menus, for the widget; the keyboard and
+shortcuts don't reach it.
 
 A widget that drops menus down from several places, as a
 [breadcrumb bar](breadcrumb-bar.md) does from its chevrons, can move between

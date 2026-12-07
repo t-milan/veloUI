@@ -420,7 +420,7 @@ std::optional<CustomElement> customElement(const std::string& tag) {
 // Every element UIFactory builds itself; keep in step with kWidgetBuilders and
 // the elements that only go inside others
 constexpr std::string_view kBuiltInElements[] = {
-    "Window", "Menu", "MenuItem", "Separator", "ContextMenu", "DropdownMenu", "StackPanel", "Grid", "GridSplitter",
+    "Window", "Menu", "MenuItem", "Separator", "ContextMenu", "DropdownMenu", "HeaderContextMenu", "StackPanel", "Grid", "GridSplitter",
     "Border", "ScrollViewer", "Label", "Button", "IconButton", "Slider", "TextBox", "CheckBox", "RadioButton",
     "ComboBox", "Item", "TabControl", "TabItem", "TabStrip", "TreeView", "TreeViewItem", "ListView",
     "ListViewColumn", "BreadcrumbBar", "Crumb",
@@ -441,10 +441,17 @@ bool isDropdownMenu(const MarkupNode& node) { return node.tag == "DropdownMenu";
     fail(node, "<DropdownMenu> must be inside an <IconButton>");
 }
 
+bool isHeaderContextMenu(const MarkupNode& node) { return node.tag == "HeaderContextMenu"; }
+
+[[noreturn]] void failMisplacedHeaderMenu(const MarkupNode& node) {
+    fail(node, "<HeaderContextMenu> must be inside a <ListView>");
+}
+
 // For widget elements without children, which may still have a <ContextMenu>
 void checkNoContent(const MarkupNode& node) {
     for (const auto& child : node.children) {
         if (isDropdownMenu(child)) failMisplacedDropdown(child);
+        if (isHeaderContextMenu(child)) failMisplacedHeaderMenu(child);
         if (!isContextMenu(child)) {
             fail(child, element(node) + " can't contain elements other than a <ContextMenu>, found " + element(child));
         }
@@ -942,10 +949,17 @@ std::unique_ptr<Widget> buildListView(const MarkupNode& node, BuildContext& buil
     list->setSmoothScrolling(attrs.flag("smoothscroll", false));
     list->setSmoothScrollTime(attrs.number("smoothscrolltime", ScrollViewer::kDefaultSmoothScrollTime,
                                            ScrollViewer::kMinSmoothScrollTime, ScrollViewer::kMaxSmoothScrollTime));
+    const MarkupNode* headerMenu = nullptr;
     for (const auto& child : node.children) {
         if (isContextMenu(child)) continue;
+        if (isHeaderContextMenu(child)) {
+            if (headerMenu) fail(child, "<ListView> can have only one <HeaderContextMenu>");
+            headerMenu = &child;
+            continue;
+        }
         if (child.tag != "ListViewColumn") {
-            fail(child, "<ListView> can contain only <ListViewColumn>s and a <ContextMenu>, found " + element(child));
+            fail(child, "<ListView> can contain only <ListViewColumn>s, a <ContextMenu> and a <HeaderContextMenu>, found " +
+                            element(child));
         }
         checkAttributes(child, {"header", "width", "minwidth", "align", "resizable", "visible"}, false);
         checkNoChildren(child);
@@ -962,6 +976,7 @@ std::unique_ptr<Widget> buildListView(const MarkupNode& node, BuildContext& buil
         column.setVisible(columnAttrs.flag("visible", true));
     }
     list->setTileColumns(std::move(tiles)); // Of the columns now there
+    if (headerMenu) list->setHeaderContextMenu(buildContextMenu(*headerMenu, build));
     return finishWidget(std::move(list), node, build, false);
 }
 
@@ -1001,6 +1016,9 @@ std::unique_ptr<Widget> failMisplacedCrumb(const MarkupNode& node, BuildContext&
 std::unique_ptr<Widget> failMisplacedDropdownEntry(const MarkupNode& node, BuildContext&) {
     failMisplacedDropdown(node);
 }
+std::unique_ptr<Widget> failMisplacedHeaderMenuEntry(const MarkupNode& node, BuildContext&) {
+    failMisplacedHeaderMenu(node);
+}
 std::unique_ptr<Widget> failMisplacedItem(const MarkupNode& node, BuildContext&) {
     fail(node, "<Item> must be inside a <ComboBox>");
 }
@@ -1039,6 +1057,7 @@ constexpr WidgetBuilderEntry kWidgetBuilders[] = {
     {"DropdownMenu",   &failMisplacedDropdownEntry},
     {"Grid",           &buildGrid},
     {"GridSplitter",   &buildGridSplitter},
+    {"HeaderContextMenu", &failMisplacedHeaderMenuEntry},
     {"IconButton",     &buildIconButton},
     {"Item",           &failMisplacedItem},
     {"Label",          &buildLabel},
