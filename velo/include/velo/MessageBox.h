@@ -21,4 +21,10 @@ Window& showMessageBox(Window& parent, const std::string& title, const std::stri
                        const std::vector<std::string>& buttons = {"OK"},
                        std::function<void(int)> onClosed = {});
 
+// Opens the OS native folder picker without blocking the event loop.
+// Calls onChosen on the UI thread (via Application::post()) with the selected
+// UTF-8 folder path, or std::nullopt if cancelled or unavailable.
+void openFolderDialog(Window& parent, std::function<void(std::optional<std::string>)> onChosen,
+                      const std::string& defaultLocation = "");
+
 } // namespace velo

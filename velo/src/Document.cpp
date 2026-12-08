@@ -9,6 +9,7 @@
 #include "velo/IconButton.h"
 #include "velo/Image.h"
 #include "velo/ListView.h"
+#include "velo/ProgressBar.h"
 #include "velo/ScrollViewer.h"
 #include "velo/Slider.h"
 #include "velo/TabControl.h"
@@ -421,7 +422,7 @@ std::optional<CustomElement> customElement(const std::string& tag) {
 // the elements that only go inside others
 constexpr std::string_view kBuiltInElements[] = {
     "Window", "Menu", "MenuItem", "Separator", "ContextMenu", "DropdownMenu", "HeaderContextMenu", "StackPanel", "Grid", "GridSplitter",
-    "Border", "ScrollViewer", "Label", "Button", "IconButton", "Slider", "TextBox", "CheckBox", "RadioButton",
+    "Border", "ScrollViewer", "Label", "Button", "IconButton", "ProgressBar", "Slider", "TextBox", "CheckBox", "RadioButton",
     "ComboBox", "Item", "TabControl", "TabItem", "TabStrip", "TreeView", "TreeViewItem", "ListView",
     "ListViewColumn", "BreadcrumbBar", "Crumb",
 };
@@ -753,13 +754,28 @@ std::unique_ptr<Widget> buildLabel(const MarkupNode& node, BuildContext& build) 
 }
 
 std::unique_ptr<Widget> buildButton(const MarkupNode& node, BuildContext& build) {
-    checkAttributes(node, {"text", "default", "cancel"});
+    checkAttributes(node, {"text", "default", "cancel", "icon", "iconsize", "monochrome", "checkable", "checked"});
     checkNoContent(node);
     const Attributes attrs(node);
     auto button = std::make_unique<Button>(attrs.text("text"), 150, 38); // Default size; attributes override
     if (node.hasAttr("default")) button->setDefault(attrs.flag("default", false));
     if (node.hasAttr("cancel")) button->setCancel(attrs.flag("cancel", false));
+    if (const std::string path = attrs.text("icon"); !path.empty()) button->setIcon(iconAt(node, path));
+    if (node.hasAttr("iconsize")) button->setIconSize(attrs.number("iconsize", 16, 1));
+    if (node.hasAttr("monochrome")) button->setMonochromeIcon(attrs.flag("monochrome", false));
+    if (node.hasAttr("checkable")) button->setCheckable(attrs.flag("checkable", false));
+    if (node.hasAttr("checked")) button->setChecked(attrs.flag("checked", false));
     return finishWidget(std::move(button), node, build, false);
+}
+
+std::unique_ptr<Widget> buildProgressBar(const MarkupNode& node, BuildContext& build) {
+    checkAttributes(node, {"value", "color"});
+    checkNoContent(node);
+    const Attributes attrs(node);
+    auto bar = std::make_unique<ProgressBar>();
+    bar->setValue(attrs.decimal("value", 0.0, 0.0, 1.0));
+    if (const auto col = attrs.color("color")) bar->setFillColor(*col);
+    return finishWidget(std::move(bar), node, build, false);
 }
 
 std::unique_ptr<Widget> buildIconButton(const MarkupNode& node, BuildContext& build) {
@@ -921,11 +937,12 @@ std::unique_ptr<Widget> buildTreeView(const MarkupNode& node, BuildContext& buil
 
 std::unique_ptr<Widget> buildListView(const MarkupNode& node, BuildContext& build) {
     // Its children are its columns, not widgets
-    checkAttributes(node, {"compact", "singleselect", "vscroll", "hscroll", "scrollstep", "smoothscroll",
+    checkAttributes(node, {"compact", "gridlines", "singleselect", "vscroll", "hscroll", "scrollstep", "smoothscroll",
                            "smoothscrolltime", "view", "iconsize", "tilecolumns", "rectfromunselected", "detailsinset"});
     const Attributes attrs(node);
     auto list = std::make_unique<ListView>();
     list->setCompact(attrs.flag("compact", false));
+    list->setGridLines(attrs.flag("gridlines", false));
     list->setDetailsInset(attrs.number("detailsinset", 0, 0, ListView::kMaxDetailsInset));
     list->setViewMode(attrs.keyword("view", ListViewMode::Details,
                                     {{"details", ListViewMode::Details}, {"icons", ListViewMode::Icons},
@@ -1065,6 +1082,7 @@ constexpr WidgetBuilderEntry kWidgetBuilders[] = {
     {"ListViewColumn", &failMisplacedListViewColumn},
     {"Menu",           &failMisplacedMenu},
     {"MenuItem",       &failMisplacedMenuChild},
+    {"ProgressBar",    &buildProgressBar},
     {"RadioButton",    &buildRadioButton},
     {"ScrollViewer",   &buildScrollViewer},
     {"Separator",      &failMisplacedMenuChild},

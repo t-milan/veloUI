@@ -258,6 +258,27 @@ public:
 
     std::function<RowStyle(size_t row)> rowStyle;
 
+    // Per-cell styling in Details view (overrides rowStyle for individual cells)
+    struct CellStyle {
+        std::optional<SDL_Color> textColor;
+        std::optional<SDL_Color> background;
+        bool dimmed = false;
+    };
+    std::function<CellStyle(size_t row, int column)> cellStyle;
+
+    // Optional custom cell painter in Details view. Return true if the callback
+    // rendered the cell; return false to fall back to default text rendering.
+    struct CellDraw {
+        RenderContext& ctx;
+        size_t row     = 0;
+        int column     = 0;
+        SDL_Rect rect  = {0, 0, 0, 0};
+        bool hovered   = false;
+        bool selected  = false;
+        bool enabled   = true;
+    };
+    std::function<bool(const CellDraw& draw)> cellRender;
+
     // A row's tooltip, over any of its cells; empty for none, when a cell
     // whose text is cut short shows its whole text. Asked as the pointer
     // comes to rest on a row. Lines break at '\n'.
@@ -665,6 +686,10 @@ public:
     void setCompact(bool compact);
     const Sizes& sizes() const { return compact_ ? kCompact : kRegular; }
 
+    // Subtle horizontal and vertical spreadsheet dividers between cells in Details view
+    bool gridLines() const { return gridLines_; }
+    void setGridLines(bool show) { setField(gridLines_, show, false); }
+
     // A blank strip left of the first shown column in the details view, in
     // logical pixels (0 by default, at most kMaxDetailsInset), as Explorer
     // leaves one: background, as right of the last column, so a rectangle
@@ -981,6 +1006,7 @@ private:
     bool listMeasuring_ = false; // measureListColumns() is on its way
     bool flowing_       = false; // layoutFlow() is on its way
     bool compact_       = false;
+    bool gridLines_     = false;
     int detailsInset_   = 0; // setDetailsInset(), logical pixels
     bool single_        = false;
     int sortColumn_     = -1;

@@ -159,12 +159,21 @@ void Button::setText(const std::string& newText) {
     invalidate(); // Sizes the button without an explicit size
 }
 
+void Button::setIcon(std::shared_ptr<const Image> icon) {
+    if (icon == icon_) return;
+    icon_ = std::move(icon);
+    invalidate();
+}
+
 SDL_Point Button::measureContent(const LayoutContext& ctx, SDL_Point) {
-    SDL_Point size = measured.measure(ctx, text);
-    return {size.x + px(kPaddingX) * 2, std::max(size.y, px(kMinHeight))};
+    SDL_Point size = text.empty() ? SDL_Point{0, 0} : measured.measure(ctx, text);
+    const int ic   = icon_ ? px(iconSize_) : 0;
+    const int gap  = (icon_ && !text.empty()) ? px(kIconGap) : 0;
+    return {ic + gap + size.x + px(kPaddingX) * 2, std::max({size.y, ic, px(kMinHeight)})};
 }
 
 void Button::click() {
+    if (checkable_) setChecked(!checked_);
     if (onClick) onClick();
 }
 
@@ -198,8 +207,15 @@ void Button::render(RenderContext& ctx) {
 
     // Body with a crisp 1px border highlight; 2px and stronger on the default button
     const bool strong       = default_ && enabled;
-    const SDL_Color& border = !enabled ? theme.borderDisabled : (default_ ? theme.defaultBorder : theme.btnBorder);
+    const SDL_Color& border = !enabled
+                                  ? theme.borderDisabled
+                                  : (default_ ? theme.defaultBorder
+                                              : (checked_ ? theme.toolCheckedBorder : theme.btnBorder));
     fillRoundedRectWithBorder(ctx.renderer, body, radius, bg, border, px(strong ? 2 : 1));
+    if (checked_ && !default_ && enabled) {
+        fillRoundedRect(ctx.renderer, body, radius, theme.toolChecked);
+        strokeRoundedRect(ctx.renderer, body, radius, theme.toolCheckedBorder, px(1));
+    }
 
     // Focus ring inside the body, clear of the default border and of neighbouring widgets
     if (isFocused() && ctx.focusVisible) {
@@ -208,17 +224,26 @@ void Button::render(RenderContext& ctx) {
                           std::max(radius - inset, 0), theme.focusRing, px(1));
     }
 
-    // Centered cached label
+    // Centered optional icon + cached label
     const SDL_Color label = default_ ? (enabled ? theme.accentText : theme.accentTextDisabled)
                                       : (enabled ? theme.btnText : theme.textDisabled);
+    const int ic          = icon_ ? px(iconSize_) : 0;
     cache.update(ctx, text, label);
-    if (cache.texture) {
-        SDL_Rect txtRect = {
-            body.x + (body.w - cache.width) / 2,
-            body.y + (body.h - cache.height) / 2,
-            cache.width,
-            cache.height
-        };
+    const bool hasText = !text.empty() && cache.texture != nullptr;
+    const int gap      = (icon_ && hasText) ? px(kIconGap) : 0;
+    const int totalW   = ic + gap + (hasText ? cache.width : 0);
+    int x              = body.x + (body.w - totalW) / 2;
+    if (icon_) {
+        const SDL_Rect dst = {x, body.y + (body.h - ic) / 2, ic, ic};
+        if (monochromeIcon_) {
+            icon_->drawMask(ctx.renderer, dst, label);
+        } else {
+            icon_->draw(ctx.renderer, dst, enabled ? 255 : 100);
+        }
+        x += ic + gap;
+    }
+    if (hasText) {
+        SDL_Rect txtRect = {x, body.y + (body.h - cache.height) / 2, cache.width, cache.height};
         drawTexture(ctx.renderer, cache.texture, txtRect);
     }
 }

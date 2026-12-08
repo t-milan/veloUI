@@ -2554,29 +2554,57 @@ void ListView::renderRows(RenderContext& ctx, TTF_Font* font, int originX, int f
             left += width;
             if (x + width <= visible.x || x >= visible.x + visible.w) continue; // Scrolled out sideways
 
-            const int before = i == firstColumn ? iconRoom : 0;
-            if (before && slot.icon && width >= padding + iconSize) {
-                slot.icon->draw(renderer, {x + padding, cy - iconSize / 2, iconSize, iconSize}, dimmed ? kDimmedAlpha : 255);
+            const SDL_Rect cellBounds = {x, top, width, rowH};
+            const CellStyle cStyle    = cellStyle ? cellStyle(row, i) : CellStyle{};
+            if (cStyle.background && cStyle.background->a > 0) {
+                SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+                SDL_SetRenderDrawColor(renderer, cStyle.background->r, cStyle.background->g, cStyle.background->b,
+                                       cStyle.background->a);
+                fillRect(renderer, cellBounds);
             }
-            const int room = width - 2 * padding - before;
-            if (room <= 0 || (row == editRow_ && i == editColumn_)) continue; // The edit box shows that cell's text
-            Cell& cell = prepareCell(slot, i, room, font);
-            cell.text.prepare(ctx, cell.shown, ink, font);
-            const bool boxed = row == boxDrawn_ && i == boxTarget_.column;
-            if (!cell.text.ready() && !boxed) continue;
-            const int textW = cell.text.ready() ? cell.text.width : 0;
-            const int textH = cell.text.ready() ? cell.text.height : textSkip();
-            int textX       = x + padding + before;
-            switch (columns_[i]->alignment_) {
-            case ListViewColumn::Alignment::Right:  textX += room - textW; break;
-            case ListViewColumn::Alignment::Center: textX += (room - textW) / 2; break;
-            default: break;
+
+            const bool customDrawn =
+                cellRender && cellRender(CellDraw{ctx, row, i, cellBounds, hovered, selected, enabled});
+            if (!customDrawn) {
+                const bool cellDimmed = dimmed || cStyle.dimmed;
+                const SDL_Color cellInk =
+                    cellDimmed ? theme.textDisabled : (cStyle.textColor ? *cStyle.textColor : ink);
+                const int before = i == firstColumn ? iconRoom : 0;
+                if (before && slot.icon && width >= padding + iconSize) {
+                    slot.icon->draw(renderer, {x + padding, cy - iconSize / 2, iconSize, iconSize},
+                                    cellDimmed ? kDimmedAlpha : 255);
+                }
+                const int room = width - 2 * padding - before;
+                if (room > 0 && !(row == editRow_ && i == editColumn_)) {
+                    Cell& cell = prepareCell(slot, i, room, font);
+                    cell.text.prepare(ctx, cell.shown, cellInk, font);
+                    const bool boxed = row == boxDrawn_ && i == boxTarget_.column;
+                    if (cell.text.ready() || boxed) {
+                        const int textW = cell.text.ready() ? cell.text.width : 0;
+                        const int textH = cell.text.ready() ? cell.text.height : textSkip();
+                        int textX       = x + padding + before;
+                        switch (columns_[i]->alignment_) {
+                        case ListViewColumn::Alignment::Right:  textX += room - textW; break;
+                        case ListViewColumn::Alignment::Center: textX += (room - textW) / 2; break;
+                        default: break;
+                        }
+                        const SDL_Rect text = {textX, cy - textH / 2, textW, textH};
+                        if (cell.text.ready()) cell.text.draw(ctx, text.x, text.y);
+                        if (boxed) drawBox(ctx, text, {x + px(2), top, width - px(4), rowH});
+                    }
+                }
             }
-            const SDL_Rect text = {textX, cy - textH / 2, textW, textH};
-            if (cell.text.ready()) cell.text.draw(ctx, text.x, text.y);
-            // Within the cell, over the row's whole height: a compact row's
-            // shading leaves no room round the text's descenders
-            if (boxed) drawBox(ctx, text, {x + px(2), top, width - px(4), rowH});
+
+            if (gridLines_) {
+                SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+                SDL_SetRenderDrawColor(renderer, theme.divider.r, theme.divider.g, theme.divider.b, theme.divider.a);
+                drawLine(renderer, x + width - 1, top, x + width - 1, top + rowH - 1);
+            }
+        }
+        if (gridLines_) {
+            SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+            SDL_SetRenderDrawColor(renderer, theme.divider.r, theme.divider.g, theme.divider.b, theme.divider.a);
+            drawLine(renderer, originX, top + rowH - 1, originX + rowsWidth - 1, top + rowH - 1);
         }
     }
 }

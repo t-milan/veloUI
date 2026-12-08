@@ -18,6 +18,7 @@ add_library(velo STATIC
     src/MessageBox.cpp
     src/OleDragDrop.cpp
     src/PlatformChrome.cpp
+    src/ProgressBar.cpp
     src/ScrollViewer.cpp
     src/SingleInstance.cpp
     src/Slider.cpp

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "velo/Image.h"
 #include "velo/Widget.h"
 
 #include <functional>
@@ -128,6 +129,20 @@ public:
     bool isCancel() const { return cancel_; }
     void setCancel(bool isCancel) { cancel_ = isCancel; }
 
+    // Optional icon drawn left of the text (or centered alone when text is empty)
+    const std::shared_ptr<const Image>& icon() const { return icon_; }
+    void setIcon(std::shared_ptr<const Image> icon);
+    int iconSize() const { return iconSize_; }
+    void setIconSize(int size) { setField(iconSize_, std::max(size, 1)); }
+    bool isMonochromeIcon() const { return monochromeIcon_; }
+    void setMonochromeIcon(bool monochrome) { setField(monochromeIcon_, monochrome, false); }
+
+    // Optional toggle state (e.g. toolbar filter buttons): clicking flips isChecked() before onClick runs
+    bool isCheckable() const { return checkable_; }
+    void setCheckable(bool checkable) { setField(checkable_, checkable, false); }
+    bool isChecked() const { return checked_; }
+    void setChecked(bool checked) { setField(checked_, checked, false); }
+
     // Calls onClick, as a click or key press does
     void click() override;
 
@@ -139,11 +154,18 @@ protected:
     SDL_Point measureContent(const LayoutContext& ctx, SDL_Point available) override;
 
 private:
-    static constexpr int kPaddingX  = 16;
-    static constexpr int kMinHeight = 38;
+    static constexpr int kPaddingX        = 16;
+    static constexpr int kMinHeight       = 38;
+    static constexpr int kDefaultIconSize = 16;
+    static constexpr int kIconGap         = 8;
 
-    bool default_ = false;
-    bool cancel_  = false;
+    bool default_        = false;
+    bool cancel_         = false;
+    bool checkable_      = false;
+    bool checked_        = false;
+    bool monochromeIcon_ = false;
+    int iconSize_        = kDefaultIconSize;
+    std::shared_ptr<const Image> icon_;
     std::string text;
     CachedText cache;
     TextMeasureCache measured;

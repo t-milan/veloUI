@@ -86,4 +86,25 @@ Window& showMessageBox(Window& parent, const std::string& title, const std::stri
     return box;
 }
 
+void openFolderDialog(Window& parent, std::function<void(std::optional<std::string>)> onChosen,
+                      const std::string& defaultLocation) {
+    struct DialogState {
+        Application* app;
+        std::function<void(std::optional<std::string>)> callback;
+    };
+    auto* state = new DialogState{&parent.application(), std::move(onChosen)};
+    auto cb     = [](void* userdata, const char* const* filelist, int) {
+        std::unique_ptr<DialogState> st(static_cast<DialogState*>(userdata));
+        std::optional<std::string> chosen;
+        if (filelist && filelist[0] && filelist[0][0] != '\0') {
+            chosen = std::string(filelist[0]);
+        }
+        if (st->callback) {
+            st->app->post([fn = std::move(st->callback), chosen = std::move(chosen)]() { fn(chosen); });
+        }
+    };
+    SDL_ShowOpenFolderDialog(cb, state, parent.sdlWindow(),
+                             defaultLocation.empty() ? nullptr : defaultLocation.c_str(), false);
+}
+
 } // namespace velo

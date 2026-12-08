@@ -15,6 +15,7 @@ add_executable(velo_tests
     test_device_reset.cpp
     test_document.cpp
     test_dragdrop.cpp
+    test_dualpane_features.cpp
     test_enabled.cpp
     test_focus.cpp
     test_fullscreen.cpp
