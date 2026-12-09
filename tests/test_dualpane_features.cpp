@@ -1,4 +1,5 @@
 #include <velo/Document.h>
+#include <velo/FilterChip.h>
 #include <velo/ListView.h>
 #include <velo/ProgressBar.h>
 #include <velo/Widgets.h>
@@ -103,4 +104,53 @@ TEST_CASE(listview_gridlines_cellstyle_and_custom_render) {
     fx.app.processEvents();
     CHECK(left->offset().y == right->offset().y);
     CHECK(left->offset().y > 0);
+}
+
+TEST_CASE(filter_chip_markup_and_toggle) {
+    sdltest::AppFixture fx;
+    velo::Window& win = fx.app.createWindow(R"xaml(
+        <Window title="Filter Chips" width="420" height="120">
+            <StackPanel orientation="horizontal" padding="12" spacing="8">
+                <FilterChip id="chipA" text="To Right" checked="true" count="5"
+                            color="#107C10" darkcolor="#6CCB5F" valign="center" />
+                <FilterChip id="chipB" text="Equal" checked="false" count="0"
+                            color="#555C68" darkcolor="#9CA4B0" valign="center" />
+            </StackPanel>
+        </Window>
+    )xaml");
+    fx.app.processEvents();
+
+    auto* chipA = win.getById<velo::FilterChip>("chipA");
+    auto* chipB = win.getById<velo::FilterChip>("chipB");
+    CHECK(chipA != nullptr && chipB != nullptr);
+    CHECK(chipA->isChecked());
+    CHECK(chipA->badge() == "5");
+    CHECK(!chipA->isBadgeMuted());
+    CHECK(!chipB->isChecked());
+    CHECK(chipB->badge() == "0");
+    CHECK(chipB->isBadgeMuted());
+
+    int clicks = 0;
+    chipA->onClick = [&] { ++clicks; };
+    sdltest::clickCenter(win, "chipA");
+    fx.app.processEvents();
+    CHECK(clicks == 1);
+    CHECK(!chipA->isChecked());
+
+    chipB->setCount(3);
+    CHECK(chipB->badge() == "3");
+    CHECK(!chipB->isBadgeMuted());
+
+    // Render in both dark and light themes with custom vector icon callback
+    int iconDraws = 0;
+    chipA->iconRender = [&](velo::RenderContext& ctx, const SDL_Rect& r, SDL_Color col) {
+        ++iconDraws;
+        SDL_SetRenderDrawColor(ctx.renderer, col.r, col.g, col.b, col.a);
+        velo::fillRect(ctx.renderer, r);
+    };
+    fx.app.setTheme(velo::Theme::dark());
+    fx.app.processEvents();
+    CHECK(iconDraws > 0);
+    fx.app.setTheme(velo::Theme::light());
+    fx.app.processEvents();
 }

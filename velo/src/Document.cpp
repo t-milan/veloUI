@@ -4,6 +4,7 @@
 #include "velo/Border.h"
 #include "velo/BreadcrumbBar.h"
 #include "velo/ComboBox.h"
+#include "velo/FilterChip.h"
 #include "velo/Grid.h"
 #include "velo/GridSplitter.h"
 #include "velo/IconButton.h"
@@ -422,7 +423,7 @@ std::optional<CustomElement> customElement(const std::string& tag) {
 // the elements that only go inside others
 constexpr std::string_view kBuiltInElements[] = {
     "Window", "Menu", "MenuItem", "Separator", "ContextMenu", "DropdownMenu", "HeaderContextMenu", "StackPanel", "Grid", "GridSplitter",
-    "Border", "ScrollViewer", "Label", "Button", "IconButton", "ProgressBar", "Slider", "TextBox", "CheckBox", "RadioButton",
+    "Border", "ScrollViewer", "Label", "Button", "FilterChip", "IconButton", "ProgressBar", "Slider", "TextBox", "CheckBox", "RadioButton",
     "ComboBox", "Item", "TabControl", "TabItem", "TabStrip", "TreeView", "TreeViewItem", "ListView",
     "ListViewColumn", "BreadcrumbBar", "Crumb",
 };
@@ -778,6 +779,28 @@ std::unique_ptr<Widget> buildProgressBar(const MarkupNode& node, BuildContext& b
     return finishWidget(std::move(bar), node, build, false);
 }
 
+std::unique_ptr<Widget> buildFilterChip(const MarkupNode& node, BuildContext& build) {
+    checkAttributes(node, {"text", "checked", "badge", "count", "color", "darkcolor", "icon", "iconsize", "monochrome"});
+    checkNoContent(node);
+    const Attributes attrs(node);
+    auto chip = std::make_unique<FilterChip>(attrs.text("text"));
+    if (node.hasAttr("checked")) chip->setChecked(attrs.flag("checked", false));
+    if (node.hasAttr("count")) {
+        chip->setCount(attrs.number("count", 0, 0));
+    } else if (node.hasAttr("badge")) {
+        chip->setBadge(attrs.text("badge"));
+    }
+    const auto lightCol = attrs.color("color");
+    const auto darkCol  = attrs.color("darkcolor");
+    if (lightCol && darkCol) chip->setAccentColors(*lightCol, *darkCol);
+    else if (lightCol) chip->setAccentColor(*lightCol);
+    else if (darkCol) chip->setAccentColor(*darkCol);
+    if (const std::string path = attrs.text("icon"); !path.empty()) chip->setIcon(iconAt(node, path));
+    if (node.hasAttr("iconsize")) chip->setIconSize(attrs.number("iconsize", FilterChip::kDefaultIconSize, 1));
+    if (node.hasAttr("monochrome")) chip->setMonochromeIcon(attrs.flag("monochrome", true));
+    return finishWidget(std::move(chip), node, build, false);
+}
+
 std::unique_ptr<Widget> buildIconButton(const MarkupNode& node, BuildContext& build) {
     checkAttributes(node, {"icon", "iconsize", "monochrome", "checkable", "checked", "group"});
     const Attributes attrs(node);
@@ -1072,6 +1095,7 @@ constexpr WidgetBuilderEntry kWidgetBuilders[] = {
     {"ContextMenu",    &failMisplacedContextMenu},
     {"Crumb",          &failMisplacedCrumb},
     {"DropdownMenu",   &failMisplacedDropdownEntry},
+    {"FilterChip",     &buildFilterChip},
     {"Grid",           &buildGrid},
     {"GridSplitter",   &buildGridSplitter},
     {"HeaderContextMenu", &failMisplacedHeaderMenuEntry},

@@ -6,6 +6,7 @@ add_library(velo STATIC
 
     src/Document.cpp
     src/DragSession.cpp
+    src/FilterChip.cpp
     src/Grid.cpp
     src/GridSplitter.cpp
     src/Icon.cpp
