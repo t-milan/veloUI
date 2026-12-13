@@ -76,7 +76,8 @@ int main(int argc, char* argv[]) {
 
 ### Adding VeloUI to your project
 
-Put VeloUI in your source tree (a copy, or a git submodule) and add it with
+Put VeloUI in your source tree (a copy, or a git submodule of
+`https://github.com/t-milan/veloUI.git`) and add it with
 `add_subdirectory()`. That builds just the library, not VeloUI's examples
 and tests, and on MinGW downloads SDL3 and SDL3_ttf as described under
 [Building](#building), unless your project has found SDL3 already:
@@ -272,6 +273,23 @@ VeloUI? Start with [Concepts](docs/concepts.md), then
 - [Themes](docs/themes.md), [High DPI](docs/high-dpi.md) and
   [Window chrome](docs/window-chrome.md)
 - [Benchmarks](docs/benchmarks.md) and [Testing](docs/testing.md)
+
+## Changing VeloUI
+
+VeloUI grows with the apps built on it. When an app needs something VeloUI
+doesn't have and other apps could use it too, add it here rather than
+working around it in the app, then move the app's submodule to the new
+commit. Something only one app needs stays in that app, built on VeloUI's
+public API, even when it works around what VeloUI does.
+
+- Make the API general: something any app could use, named for what it
+  does rather than for the app that asked. No app's concepts, names or
+  defaults.
+- Prefer extending an existing widget, callback or markup attribute to adding
+  a parallel one.
+- Add tests, document the change in its guide under [docs](docs/README.md)
+  (including that guide's limitations), and show it in an example when it is
+  visible.
 
 ## Current limitations
 
