@@ -69,6 +69,7 @@ everything across is tighter:
 | Between the icon and the text            | 8       | 4       |
 | Before the first chevron, after the text | 8       | 4       |
 | Selected row's accent bar                | 16      | 12      |
+| Close button                             | 20      | 16      |
 
 Icons stay 16 px. `TreeView::kRegular` and `kCompact` hold the two sets of
 sizes.
@@ -223,6 +224,16 @@ Items are widgets, which gives them what widgets share:
 - `enabled="false"` (`setEnabled(false)`): the item and the items under it
   are greyed out and can't be selected, expanded or collapsed by the user.
   From code they still can.
+- `closable="false"` (`setClosable(false)`): omits the close button from the
+  item's row when the tree view has `closebuttons="true"` (`setCloseButtons(true)`).
+
+With `setCloseButtons(true)`, each closable row gets a close button at its
+right end (text is ellipsized before it). Clicking a close button, or
+middle-clicking a closable row, calls `onItemCloseRequested(item)` without
+selecting the item, expanding or collapsing it, or taking focus. The app decides
+what closing does (for example removing the item or closing a window it
+represents). `closeButtonRect(item)` and `closeButtonAt(x, y)` report the close
+button's bounds in window coordinates.
 
 Add items with `addItem()` and `insertItem()`, on the tree view for top-level
 items or on an item for the items under it, and remove them with
@@ -252,8 +263,8 @@ theme. Icons load like an `IconButton`'s; see
 
 | Element        | Attributes (default)                                       |
 | -------------- | ---------------------------------------------------------- |
-| `TreeView`     | `monochromeicons` (`false`), `compact` (`false`), and the common attributes; contains `TreeViewItem`s |
-| `TreeViewItem` | `text`, `icon` (none), `expanded` (`false`), `selected` (`false`), `hasunrealizedchildren` (`false`), `bold` (`false`), `italic` (`false`), `color` (the theme's text color, or `#RRGGBB`), `id`, `enabled` (`true`), `tooltip`; contains `TreeViewItem`s and a `ContextMenu` |
+| `TreeView`     | `monochromeicons` (`false`), `compact` (`false`), `closebuttons` (`false`), and the common attributes; contains `TreeViewItem`s |
+| `TreeViewItem` | `text`, `icon` (none), `expanded` (`false`), `selected` (`false`), `hasunrealizedchildren` (`false`), `bold` (`false`), `italic` (`false`), `color` (the theme's text color, or `#RRGGBB`), `closable` (`true`), `id`, `enabled` (`true`), `tooltip`; contains `TreeViewItem`s and a `ContextMenu` |
 
 A `TreeViewItem` takes only the attributes in the table: sizes, margins and
 alignment are the tree view's. At most one item of a tree view can be

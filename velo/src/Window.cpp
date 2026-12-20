@@ -231,6 +231,10 @@ Window::Window(Application& app, UIDocument document, Window* parent, const Wind
     // never shows as an empty window
     SDL_WindowFlags flags = SDL_WINDOW_HIDDEN;
     if (doc_.resizable) flags |= SDL_WINDOW_RESIZABLE;
+    if (doc_.alwaysOnTop && !dialog) {
+        flags |= SDL_WINDOW_ALWAYS_ON_TOP;
+        alwaysOnTop_ = true;
+    }
     if (customChrome) {
         detail::prepareBorderlessWindow();
         flags |= SDL_WINDOW_BORDERLESS;
@@ -1212,6 +1216,12 @@ void Window::checkFullscreen() {
     updatePopupArea();
     refreshHover();
     if (onFullscreenChanged) onFullscreenChanged();
+}
+
+void Window::setAlwaysOnTop(bool on) {
+    if (!open_ || parent_ || on == alwaysOnTop_) return;
+    alwaysOnTop_ = on;
+    SDL_SetWindowAlwaysOnTop(window_, on);
 }
 
 void Window::setPosition(SDL_Point screen) {

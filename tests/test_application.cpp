@@ -516,3 +516,30 @@ TEST_CASE(window_on_file_dropped_gets_each_file) {
     dialog.close();
     f.app.processEvents();
 }
+
+TEST_CASE(window_always_on_top_from_markup_and_code) {
+    AppFixture f;
+    Window& normal = f.app.createWindow(kMarkup);
+    CHECK(!normal.isAlwaysOnTop());
+    normal.setAlwaysOnTop(true);
+    CHECK(normal.isAlwaysOnTop());
+    normal.setAlwaysOnTop(false);
+    CHECK(!normal.isAlwaysOnTop());
+
+    Window& floating = f.app.createWindow(R"(
+        <Window title="Float" width="240" height="160" alwaysontop="true">
+            <Label text="Floating" />
+        </Window>)");
+    CHECK(floating.isAlwaysOnTop());
+
+    // No effect on a modal dialog
+    Window& dialog = normal.openDialog(R"(
+        <Window title="Dialog" width="200" height="100" alwaysontop="true">
+            <Label text="Modal" />
+        </Window>)");
+    CHECK(!dialog.isAlwaysOnTop());
+    dialog.setAlwaysOnTop(true);
+    CHECK(!dialog.isAlwaysOnTop());
+    dialog.close();
+    f.app.processEvents();
+}

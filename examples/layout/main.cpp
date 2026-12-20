@@ -135,6 +135,7 @@ int main(int argc, char* argv[]) try {
                     <MenuItem id="mnuStatus" header="_Status Line" checked="true" />
                     <MenuItem id="mnuFolderTabs" header="_Folder Tabs" checked="true" />
                     <MenuItem id="mnuCompactTabs" header="_Compact Tabs" checkable="true" />
+                    <MenuItem id="mnuAlwaysOnTop" header="Always on _Top" checkable="true" />
                     <Separator />
                     <MenuItem id="mnuOptions" header="_Options..." shortcut="F9" />
                 </MenuItem>
@@ -214,8 +215,9 @@ int main(int argc, char* argv[]) try {
                             <TreeView id="treeDevices">
                                 <ContextMenu>
                                     <MenuItem id="mnuCompactTree" header="_Compact" checkable="true" />
+                                    <MenuItem id="mnuCloseButtonsTree" header="Close _Buttons" checkable="true" />
                                 </ContextMenu>
-                                <TreeViewItem text="Computer" expanded="true">
+                                <TreeViewItem text="Computer" expanded="true" closable="false">
                                     <TreeViewItem text="Display adapters" expanded="true">
                                         <TreeViewItem text="GeForce 9600 GT" tooltip="Driver 340.52" />
                                     </TreeViewItem>
@@ -474,6 +476,20 @@ int main(int argc, char* argv[]) try {
     // Its context menu switches it to smaller rows in the caption font and back
     auto* compactTree    = window.getById<velo::MenuItem>("mnuCompactTree");
     compactTree->onClick = [devices, compactTree]() { devices->setCompact(compactTree->isChecked()); };
+    auto* closeButtonsTree    = window.getById<velo::MenuItem>("mnuCloseButtonsTree");
+    closeButtonsTree->onClick = [devices, closeButtonsTree]() {
+        devices->setCloseButtons(closeButtonsTree->isChecked());
+    };
+    devices->onItemCloseRequested = [&, devices](velo::TreeViewItem& item) {
+        status->setText("Removed " + item.text());
+        if (velo::TreeViewItem* parent = item.parentItem()) {
+            parent->removeItem(parent->indexOf(item));
+        } else {
+            devices->removeItem(devices->indexOf(item));
+        }
+    };
+    auto* alwaysOnTop    = window.getById<velo::MenuItem>("mnuAlwaysOnTop");
+    alwaysOnTop->onClick = [&window, alwaysOnTop]() { window.setAlwaysOnTop(alwaysOnTop->isChecked()); };
 
     // The file list holds no rows: it asks for the texts of the rows in view,
     // which are made up from the row's number. Sorting orders the numbers.

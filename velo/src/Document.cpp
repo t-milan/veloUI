@@ -613,7 +613,7 @@ std::unique_ptr<Widget> buildTabItem(const MarkupNode& node, BuildContext& build
 std::unique_ptr<TreeViewItem> buildTreeItem(const MarkupNode& node, BuildContext& build, TreeViewItem*& selected) {
     // Only the common attributes that make sense for a row
     checkAttributes(node, {"id", "enabled", "tooltip", "text", "icon", "expanded", "selected", "hasunrealizedchildren",
-                           "bold", "italic", "color"},
+                           "bold", "italic", "color", "closable"},
                     false);
     const Attributes attrs(node);
     auto item = std::make_unique<TreeViewItem>(attrs.text("text"));
@@ -622,6 +622,7 @@ std::unique_ptr<TreeViewItem> buildTreeItem(const MarkupNode& node, BuildContext
     item->setBold(attrs.flag("bold", false));
     item->setItalic(attrs.flag("italic", false));
     item->setTextColor(attrs.color("color"));
+    item->setClosable(attrs.flag("closable", true));
     const std::string icon = attrs.text("icon");
     if (!icon.empty()) item->setIcon(iconAt(node, icon));
     item->setExpanded(attrs.flag("expanded", false));
@@ -941,11 +942,12 @@ std::unique_ptr<Widget> buildTabStrip(const MarkupNode& node, BuildContext& buil
 
 std::unique_ptr<Widget> buildTreeView(const MarkupNode& node, BuildContext& build) {
     // Its children are its top-level items
-    checkAttributes(node, {"monochromeicons", "compact"});
+    checkAttributes(node, {"monochromeicons", "compact", "closebuttons"});
     const Attributes attrs(node);
     auto tree = std::make_unique<TreeView>();
     tree->setMonochromeIcons(attrs.flag("monochromeicons", false));
     tree->setCompact(attrs.flag("compact", false));
+    tree->setCloseButtons(attrs.flag("closebuttons", false));
     TreeViewItem* selected = nullptr;
     for (const auto& child : node.children) {
         if (isContextMenu(child)) continue;
@@ -1337,7 +1339,9 @@ UIDocument UIFactory::loadFromMarkup(std::string_view markup) {
     UIDocument doc;
     MarkupNode rootNode = MarkupParser::parse(markup);
     if (rootNode.tag != "Window") fail(rootNode, "the root element must be <Window>, found " + element(rootNode));
-    checkAttributes(rootNode, {"title", "width", "height", "bg", "chrome", "resizable", "icon", "smallicon", "renderer"},
+    checkAttributes(rootNode,
+                    {"title", "width", "height", "bg", "chrome", "resizable", "alwaysontop", "icon", "smallicon",
+                     "renderer"},
                     false);
 
     const Attributes attrs(rootNode);
@@ -1347,6 +1351,7 @@ UIDocument UIFactory::loadFromMarkup(std::string_view markup) {
     doc.bgColor      = attrs.color("bg");
     doc.customChrome = attrs.keyword("chrome", true, {{"custom", true}, {"system", false}}, "'custom' or 'system'");
     doc.resizable    = attrs.flag("resizable", true);
+    doc.alwaysOnTop  = attrs.flag("alwaysontop", false);
     doc.icon         = windowIcon(rootNode, attrs);
     doc.renderer     = attrs.keyword("renderer", RenderBackend::Default,
                                      {{"software", RenderBackend::Software}, {"hardware", RenderBackend::Hardware}},

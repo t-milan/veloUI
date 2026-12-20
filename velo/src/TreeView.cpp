@@ -218,6 +218,9 @@ void TreeView::collapseAll() {
         collapsing(*top);
     }
     if (hot_ && hot_->parentItem()) hot_ = nullptr;
+    if (closeHot_ && closeHot_->parentItem()) closeHot_ = nullptr;
+    if (closePressed_ && closePressed_->parentItem()) closePressed_ = nullptr;
+    if (middlePressed_ && middlePressed_->parentItem()) middlePressed_ = nullptr;
     bool any = false;
     for (const auto& child : children) any |= itemOf(child).setSubtreeExpanded(false);
     if (any) changed();
@@ -284,10 +287,30 @@ SDL_Rect TreeView::rowRect(const TreeViewItem& item) const {
     return {bounds.x, bounds.y + row * h, bounds.w, h};
 }
 
+void TreeView::setCloseButtons(bool show) {
+    if (show == closeButtons_) return;
+    closeButtons_ = show;
+    if (!show) {
+        closeHot_      = nullptr;
+        closePressed_  = nullptr;
+        middlePressed_ = nullptr;
+    }
+    invalidate();
+}
+
 SDL_Rect TreeView::chevronRect(const TreeViewItem& item) const {
     const SDL_Rect row = rowRect(item);
     if (row.h == 0 || !item.isExpandable()) return {0, 0, 0, 0};
     return {row.x + indentOf(item), row.y, px(sizes().chevronWidth), row.h};
+}
+
+SDL_Rect TreeView::closeButtonRect(const TreeViewItem& item) const {
+    const SDL_Rect row = rowRect(item);
+    if (row.h == 0 || !hasCloseButton(item)) return {0, 0, 0, 0};
+    const Sizes& size = sizes();
+    const int button  = px(size.closeButton);
+    const int right   = row.x + row.w - px(size.shadeInsetX) - px(size.paddingX) / 2;
+    return {right - button, row.y + (row.h - button) / 2, button, button};
 }
 
 int TreeView::rowAt(int x, int y) const {
@@ -300,6 +323,12 @@ int TreeView::rowAt(int x, int y) const {
 TreeViewItem* TreeView::itemAt(int x, int y) const {
     const int row = rowAt(x, y);
     return row >= 0 ? rows_[row] : nullptr;
+}
+
+TreeViewItem* TreeView::closeButtonAt(int x, int y) const {
+    TreeViewItem* item = itemAt(x, y);
+    if (!item || !item->isEnabled() || !hasCloseButton(*item)) return nullptr;
+    return contains(closeButtonRect(*item), x, y) ? item : nullptr;
 }
 
 // --- Selection and expansion ---
@@ -344,6 +373,9 @@ void TreeView::removing(TreeViewItem& item) {
         }
     }
     if (isInside(hot_, item)) hot_ = nullptr;
+    if (isInside(closeHot_, item)) closeHot_ = nullptr;
+    if (isInside(closePressed_, item)) closePressed_ = nullptr;
+    if (isInside(middlePressed_, item)) middlePressed_ = nullptr;
     if (isInside(reveal_, item)) reveal_ = nullptr;
     if (isInside(dropItem_, item)) {
         dropItem_  = nullptr;
@@ -366,6 +398,9 @@ void TreeView::clearing(Widget& owner) {
         selected_ = &owner != this ? static_cast<TreeViewItem*>(&owner) : nullptr;
     }
     if (strictlyInside(hot_)) hot_ = nullptr;
+    if (strictlyInside(closeHot_)) closeHot_ = nullptr;
+    if (strictlyInside(closePressed_)) closePressed_ = nullptr;
+    if (strictlyInside(middlePressed_)) middlePressed_ = nullptr;
     if (strictlyInside(reveal_)) reveal_ = nullptr;
     if (strictlyInside(dropItem_)) {
         dropItem_  = nullptr;
@@ -381,6 +416,9 @@ void TreeView::clearing(Widget& owner) {
 
 bool TreeView::collapsing(TreeViewItem& item) {
     if (hot_ != &item && isInside(hot_, item)) hot_ = nullptr;
+    if (closeHot_ != &item && isInside(closeHot_, item)) closeHot_ = nullptr;
+    if (closePressed_ != &item && isInside(closePressed_, item)) closePressed_ = nullptr;
+    if (middlePressed_ != &item && isInside(middlePressed_, item)) middlePressed_ = nullptr;
     if (selected_ == &item || !isInside(selected_, item)) return false;
     selected_ = &item;
     invalidate(false);
@@ -545,8 +583,12 @@ bool TreeView::handleKey(const SDL_KeyboardEvent& key) {
 bool TreeView::updateHot() {
     TreeViewItem* hot = itemAt(pointer_.x, pointer_.y);
     if (hot && !hot->isEnabled()) hot = nullptr;
-    if (hot == hot_) return false;
-    hot_ = hot;
+    TreeViewItem* closeHot = hot && hasCloseButton(*hot) && contains(closeButtonRect(*hot), pointer_.x, pointer_.y)
+                                 ? hot
+                                 : nullptr;
+    if (hot == hot_ && closeHot == closeHot_) return false;
+    hot_      = hot;
+    closeHot_ = closeHot;
     return true;
 }
 
@@ -566,11 +608,30 @@ bool TreeView::handleEvent(const SDL_Event& e) {
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
         return pressed(e.button);
     case SDL_EVENT_MOUSE_BUTTON_UP: {
+        const int x = toPixel(e.button.x), y = toPixel(e.button.y);
+        if (e.button.button == SDL_BUTTON_LEFT && closePressed_) {
+            TreeViewItem* closing = std::exchange(closePressed_, nullptr);
+            const bool over       = closeButtonAt(x, y) == closing;
+            pointer_              = {x, y};
+            updateHot();
+            invalidate(false);
+            if (over && onItemCloseRequested) onItemCloseRequested(*closing);
+            updateHot();
+            return true;
+        }
+        if (e.button.button == SDL_BUTTON_MIDDLE && middlePressed_) {
+            TreeViewItem* closing = std::exchange(middlePressed_, nullptr);
+            const bool over       = itemAt(x, y) == closing && closing->isEnabled() && hasCloseButton(*closing);
+            pointer_              = {x, y};
+            if (over && onItemCloseRequested) onItemCloseRequested(*closing);
+            updateHot();
+            return true;
+        }
         if (!pressed_ || e.button.button != (dragRight_ ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT)) return false;
         // The press that waited for a drag: a click after all
         TreeViewItem* item = std::exchange(pressed_, nullptr);
         dragArmed_         = false;
-        if (dragRight_ || itemAt(toPixel(e.button.x), toPixel(e.button.y)) != item || !item->isEnabled()) return false;
+        if (dragRight_ || itemAt(x, y) != item || !item->isEnabled()) return false;
         select(item);
         if (onItemClicked && selected_ == item) onItemClicked(*item);
         return true;
@@ -581,13 +642,16 @@ bool TreeView::handleEvent(const SDL_Event& e) {
 }
 
 VELO_NOINLINE bool TreeView::pressed(const SDL_MouseButtonEvent& button) {
-    const bool left = button.button == SDL_BUTTON_LEFT;
+    const bool left   = button.button == SDL_BUTTON_LEFT;
+    const bool middle = button.button == SDL_BUTTON_MIDDLE;
     // Only a left press on an item pairs with the next one into a
     // double-click; any other press breaks the run
     if (!left) presses_.forget();
-    if (!left && !(button.button == SDL_BUTTON_RIGHT && onDragStarting)) return false;
-    pressed_   = nullptr;
-    dragArmed_ = false;
+    if (!left && !middle && !(button.button == SDL_BUTTON_RIGHT && onDragStarting)) return false;
+    pressed_       = nullptr;
+    dragArmed_     = false;
+    closePressed_  = nullptr;
+    middlePressed_ = nullptr;
     const int x = toPixel(button.x), y = toPixel(button.y);
     TreeViewItem* item = itemAt(x, y);
     if (!item || !item->isEnabled()) {
@@ -598,6 +662,21 @@ VELO_NOINLINE bool TreeView::pressed(const SDL_MouseButtonEvent& button) {
         presses_.forget();
         if (left) toggle(*item); // Without selecting it
         return left;
+    }
+    if (left && hasCloseButton(*item) && contains(closeButtonRect(*item), x, y)) {
+        presses_.forget();
+        closePressed_ = item;
+        pointer_      = {x, y};
+        updateHot();
+        invalidate(false);
+        return true;
+    }
+    if (middle) {
+        if (hasCloseButton(*item)) {
+            middlePressed_ = item;
+            return true;
+        }
+        return false;
     }
     const bool again = left && presses_.press(button.clicks, item); // The second press of a double-click
     if (onDragStarting && (!left || !again)) {
@@ -730,6 +809,7 @@ SDL_Point TreeView::measureContent(const LayoutContext& ctx, SDL_Point) {
         item->textWidth_ = item->measured_.measure(ctx, item->text_, font).x;
         int width        = indentOf(*item) + px(size.chevronWidth) + item->textWidth_ + px(size.paddingX);
         if (item->icon_) width += px(kIconSize) + px(size.iconGap);
+        if (hasCloseButton(*item)) width += px(size.closeButton) + px(size.iconGap);
         widest = std::max(widest, width);
     }
     return {widest, static_cast<int>(rows_.size()) * px(size.rowHeight)};
@@ -886,27 +966,43 @@ void TreeView::render(RenderContext& ctx) {
             }
             x += iconSize + px(size.iconGap);
         }
-        // Cut short with an ellipsis where it would reach into the padding
-        TTF_Font* font      = fontForItem(item);
-        const int room      = bounds.x + bounds.w - paddingX - x;
-        const SDL_Color ink = !enabled ? theme.textDisabled : item.color_ ? *item.color_ : theme.textPrimary;
-        RowCache& slot      = rowCaches_[static_cast<size_t>(row) % rowCaches_.size()];
-        std::string_view shown;
-        if (item.textWidth_ <= room) {
-            shown = item.text_;
-        } else {
-            if (slot.item != &item || slot.textVersion != item.textVersion_ || slot.font != font || slot.room != room) {
-                slot.fitted      = ellipsize(font, item.text_, room);
-                slot.item        = &item;
-                slot.textVersion = item.textVersion_;
-                slot.font        = font;
-                slot.room        = room;
+        // Cut short with an ellipsis where it would reach into the padding or close button
+        const SDL_Rect closeBtn = closeButtonRect(item);
+        TTF_Font* font          = fontForItem(item);
+        const int room          = (closeBtn.w > 0 ? closeBtn.x - px(size.iconGap) : bounds.x + bounds.w - paddingX) - x;
+        const SDL_Color ink     = !enabled ? theme.textDisabled : item.color_ ? *item.color_ : theme.textPrimary;
+        if (room > 0) {
+            RowCache& slot = rowCaches_[static_cast<size_t>(row) % rowCaches_.size()];
+            std::string_view shown;
+            if (item.textWidth_ <= room) {
+                shown = item.text_;
+            } else {
+                if (slot.item != &item || slot.textVersion != item.textVersion_ || slot.font != font || slot.room != room) {
+                    slot.fitted      = ellipsize(font, item.text_, room);
+                    slot.item        = &item;
+                    slot.textVersion = item.textVersion_;
+                    slot.font        = font;
+                    slot.room        = room;
+                }
+                shown = slot.fitted;
             }
-            shown = slot.fitted;
+            slot.text.prepare(ctx, shown, ink, font);
+            if (slot.text.ready()) {
+                slot.text.draw(ctx, x, cy - slot.text.height / 2);
+            }
         }
-        slot.text.prepare(ctx, shown, ink, font);
-        if (slot.text.ready()) {
-            slot.text.draw(ctx, x, cy - slot.text.height / 2);
+        if (closeBtn.w > 0) {
+            if (enabled && &item == closeHot_) {
+                fillRoundedRect(renderer, closeBtn, radius, theme.menuHighlight);
+                if (&item == closePressed_) fillRoundedRect(renderer, closeBtn, radius, theme.menuHighlight);
+            }
+            const int glyph          = px(kCloseGlyph);
+            const SDL_Color crossInk = !enabled             ? theme.textDisabled
+                                       : &item == closeHot_ ? theme.textPrimary
+                                                            : theme.textSecondary;
+            drawGlyph(renderer, Glyph::Cross,
+                      {closeBtn.x + (closeBtn.w - glyph) / 2, closeBtn.y + (closeBtn.h - glyph) / 2, glyph, glyph},
+                      crossInk);
         }
     }
 

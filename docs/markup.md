@@ -16,7 +16,7 @@ one `Menu` (see [Menus](menus.md)), before or after the content.
 
 | Element      | Attributes (default)                                          |
 | ------------ | ------------------------------------------------------------- |
-| `Window`     | `title` ("VeloUI Application"), `width` (420), `height` (250), `bg` (the theme's `windowBg`), `chrome` (`custom`), `resizable` (`true`), `icon` (built-in), `smallicon` (none), `renderer` (`software`) |
+| `Window`     | `title` ("VeloUI Application"), `width` (420), `height` (250), `bg` (the theme's `windowBg`), `chrome` (`custom`), `resizable` (`true`), `alwaysontop` (`false`), `icon` (built-in), `smallicon` (none), `renderer` (`software`) |
 | `StackPanel` | `orientation` (`vertical` or `horizontal`), `padding` (24), `spacing` (14) |
 | `Grid`       | `rows` (`*`), `columns` (`*`), `padding` (0), `spacing` (0), `rowspacing`, `columnspacing` (both default to `spacing`) |
 | `Border`     | `background` (`none`), `borderbrush` (`none`): `none`, `card` (the theme's card colors) or `#RRGGBB`; `borderthickness` (1), `cornerradius` (0), `padding` (0: `8`, `8,4` or `8,4,8,0` like `margin`); contains the content. See [Borders](layout.md#borders). |
@@ -36,10 +36,10 @@ one `Menu` (see [Menus](menus.md)), before or after the content.
 | `TabControl` | `placement` (`top`, `bottom`, `left` or `right`), `tabstyle` (`folder` or `selector`), `compact` (`false`), `strip` (`always`, `multiple` or `never`), `selectedindex` (0), `allowreorder` (`false`), `allowrename` (`false`), `allowtearoff` (`false`), `draggroup` (empty: tabs stay in this control; see [Between windows](tabs.md#between-windows)), `closebuttons` (`false`), `maxtabwidth` (`0`: no limit; longer headers are cut with an ellipsis, see [Long headers](tabs.md#long-headers)); contains `TabItem`s |
 | `TabItem`    | `header`, `closable` (`true`); contains the page's content. Can't take `visible`. |
 | `TabStrip`   | `for` (required): the `id` of a `TabControl`, which then shows only its pages while the strip shows its tabs. The control can come later in the markup; each has one strip at most. `openontoline` (`true`: `false` keeps a menu bar's [bottom line](menus.md#a-line-under-the-row) unbroken under the selected folder tab). See [Tab strips](tabs.md#tab-strips). |
-| `TreeView`   | `monochromeicons` (`false`), `compact` (`false`: `true` for 20 px rows in the caption font); contains `TreeViewItem`s. As tall as its shown rows: put it in a `ScrollViewer`. See [Tree views](tree-view.md). |
+| `TreeView`   | `monochromeicons` (`false`), `compact` (`false`: `true` for 20 px rows in the caption font), `closebuttons` (`false`: shows a close button at the right end of closable rows); contains `TreeViewItem`s. As tall as its shown rows: put it in a `ScrollViewer`. See [Tree views](tree-view.md). |
 | `ListView`   | `compact` (`false`), `detailsinset` (0), `singleselect` (`false`), `rectfromunselected` (`false`), `vscroll` and `hscroll` (`auto`), `scrollstep` (48), `smoothscroll` (`false`), `smoothscrolltime` (120); contains `ListViewColumn`s, and a `HeaderContextMenu` besides its `ContextMenu`. Scrolls by itself: wants its columns' width and its header and ten rows. See [List views](list-view.md). |
 | `ListViewColumn` | `header`, `width` (120), `minwidth` (32), `align` (`left`, `center` or `right`), `resizable` (`true`), `visible` (`true`), and none of the common attributes: a column of a `ListView` |
-| `TreeViewItem` | `text`, `icon` (none), `expanded` (`false`), `selected` (`false`), `hasunrealizedchildren` (`false`), `bold` (`false`), `italic` (`false`), `color` (the theme's: `#RRGGBB` fixes one), and only `id`, `enabled` and `tooltip` of the common attributes; contains `TreeViewItem`s |
+| `TreeViewItem` | `text`, `icon` (none), `expanded` (`false`), `selected` (`false`), `hasunrealizedchildren` (`false`), `bold` (`false`), `italic` (`false`), `color` (the theme's: `#RRGGBB` fixes one), `closable` (`true`), and only `id`, `enabled` and `tooltip` of the common attributes; contains `TreeViewItem`s |
 | `Menu`       | Menu bar: `id`, `bottomline` (`false`: `true` draws a line along the bottom of the row; see [Menus](menus.md#a-line-under-the-row)), `menusvisible` (`true`: `false` hides the top-level menus but keeps the row for the widget after them; see [Menus](menus.md#hiding-just-the-menus)), `visible` (`true`: `false` hides it, keeping no row but its shortcuts; see [Menus](menus.md#hiding-the-menu-bar)); contains top-level `MenuItem`s, and at most one widget element for the rest of the row (see [Menus](menus.md#a-widget-after-the-menus)) |
 | `MenuItem`   | `header`, `shortcut`, `enabled` (`true`), `checkable` (`false`), `checked` (`false`), `group` (none: items of one menu with the same group are exclusive; see [Menus](menus.md#exclusive-items)), `bold` (`false`), `icon` (a PNG, BMP or SVG file, drawn left of the text; none) and `monochrome` (`false`) for it, only inside a menu (see [Menus](menus.md#icons)); inside a menu, can contain `MenuItem`s and `Separator`s of its own, a submenu (see [Menus](menus.md#submenus)), and then has no `shortcut`, `checkable`, `checked` or `group` |
 | `Separator`  | Line between items of a dropdown or context menu              |
@@ -67,8 +67,7 @@ Every widget element (all but `Window`, `Menu`, `MenuItem`, `Separator`,
 
 `width` and `height` are the content size: with custom chrome the window is
 32 px taller to fit the title bar. `auto` sizes the window to its content,
-but never narrower than the title bar and menu bar need. `resizable="false"`
-gives a fixed-size window without a maximize button. `chrome="system"` uses the operating
+but never narrower than the title bar and menu bar need. `resizable="false"` gives a fixed-size window without a maximize button. `alwaysontop="true"` keeps a top-level window above other windows. `chrome="system"` uses the operating
 system's title bar instead. `icon` is the window's icon in the title bar,
 taskbar and Alt+Tab: an SVG, PNG or BMP file, found as an `IconButton`'s is
 (see below), with an optional `smallicon` used instead at 24 px and below,

@@ -872,3 +872,142 @@ TEST_CASE(ellipsize_cuts_text_short_to_fit) {
     }
     TTF_CloseFont(font);
 }
+
+TEST_CASE(tree_view_close_buttons_markup_and_layout) {
+    velo::UIDocument doc = velo::UIFactory::loadFromMarkup(R"(
+        <Window title="Close">
+            <TreeView id="tree" closebuttons="true">
+                <TreeViewItem id="root" text="Root" expanded="true" closable="false">
+                    <TreeViewItem id="child" text="Child" />
+                </TreeViewItem>
+                <TreeViewItem id="other" text="Other" />
+            </TreeView>
+        </Window>)");
+    auto* tree  = doc.getById<TreeView>("tree");
+    auto* root  = doc.getById<TreeViewItem>("root");
+    auto* child = doc.getById<TreeViewItem>("child");
+    auto* other = doc.getById<TreeViewItem>("other");
+    CHECK(tree->hasCloseButtons());
+    CHECK(!root->isClosable());
+    CHECK(child->isClosable());
+    CHECK(other->isClosable());
+
+    const SDL_Point withClose = tree->measure(fakeMetrics());
+    tree->setCloseButtons(false);
+    const SDL_Point withoutClose = tree->measure(fakeMetrics());
+    CHECK(withClose.x > withoutClose.x);
+
+    tree->setCloseButtons(true);
+    tree->arrange({0, 0, 240, withClose.y});
+    CHECK_EQ(tree->closeButtonRect(*root).w, 0);
+    const SDL_Rect btn = tree->closeButtonRect(*child);
+    CHECK_EQ(btn.w, TreeView::kRegular.closeButton);
+    CHECK_EQ(btn.h, TreeView::kRegular.closeButton);
+    CHECK(tree->closeButtonAt(btn.x + btn.w / 2, btn.y + btn.h / 2) == child);
+    CHECK(tree->closeButtonAt(btn.x - 4, btn.y + btn.h / 2) == nullptr);
+    CHECK(!tree->takesFocusAt(btn.x + btn.w / 2, btn.y + btn.h / 2));
+    CHECK(tree->takesFocusAt(btn.x - 10, btn.y + btn.h / 2));
+
+    // Compact sizes use the smaller close button
+    tree->setCompact(true);
+    tree->arrange({0, 0, 240, tree->measure(fakeMetrics()).y});
+    CHECK_EQ(tree->closeButtonRect(*child).w, TreeView::kCompact.closeButton);
+
+    // Hidden child has an empty close button rect
+    root->setExpanded(false);
+    tree->arrange({0, 0, 240, tree->measure(fakeMetrics()).y});
+    CHECK_EQ(tree->closeButtonRect(*child).w, 0);
+}
+
+TEST_CASE(tree_view_close_button_and_middle_click_request_close_without_selecting) {
+    AppFixture f;
+    Window& window = f.app.createWindow(R"(
+        <Window title="Tree" width="300" height="200" chrome="system">
+            <StackPanel padding="0" spacing="0">
+                <Button id="btn" text="Focus" height="32" />
+                <TreeView id="tree" closebuttons="true">
+                    <TreeViewItem id="a" text="Alpha" expanded="true" closable="false">
+                        <TreeViewItem id="a1" text="One" />
+                        <TreeViewItem id="a2" text="Two" enabled="false" />
+                    </TreeViewItem>
+                    <TreeViewItem id="b" text="Beta" />
+                </TreeView>
+            </StackPanel>
+        </Window>)");
+    auto& tree = *window.getById<TreeView>("tree");
+    auto* a1   = window.getById<TreeViewItem>("a1");
+    auto* a2   = window.getById<TreeViewItem>("a2");
+    auto* b    = window.getById<TreeViewItem>("b");
+    auto* btn  = window.getById<velo::Button>("btn");
+    window.setFocus(btn);
+    f.app.processEvents();
+
+    std::vector<std::string> closed;
+    int clicks = 0;
+    tree.onItemClicked        = [&](TreeViewItem&) { ++clicks; };
+    tree.onItemCloseRequested = [&](TreeViewItem& item) { closed.push_back(item.text()); };
+
+    // Clicking the close button does not select, click, or steal focus
+    const SDL_Rect closeA1 = tree.closeButtonRect(*a1);
+    CHECK(closeA1.w > 0);
+    click(window, closeA1.x + closeA1.w / 2, closeA1.y + closeA1.h / 2);
+    f.app.processEvents();
+    CHECK_EQ(closed.size(), size_t{1});
+    if (!closed.empty()) CHECK_EQ(closed[0], std::string("One"));
+    CHECK(tree.selectedItem() == nullptr);
+    CHECK_EQ(clicks, 0);
+    CHECK(window.focusedWidget() == btn);
+
+    // Pressing on the close button and releasing outside cancels
+    const SDL_Rect closeB = tree.closeButtonRect(*b);
+    SDL_Event down{};
+    down.type            = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    down.button.windowID = idOf(window);
+    down.button.button   = SDL_BUTTON_LEFT;
+    down.button.down     = true;
+    down.button.clicks   = 1;
+    down.button.x        = static_cast<float>(closeB.x + closeB.w / 2);
+    down.button.y        = static_cast<float>(closeB.y + closeB.h / 2);
+    push(down);
+    SDL_Event up   = down;
+    up.type        = SDL_EVENT_MOUSE_BUTTON_UP;
+    up.button.down = false;
+    up.button.x    = static_cast<float>(closeB.x - 20);
+    push(up);
+    f.app.processEvents();
+    CHECK_EQ(closed.size(), size_t{1});
+
+    // Disabled item's close button is ignored
+    const SDL_Rect closeA2 = tree.closeButtonRect(*a2);
+    click(window, closeA2.x + closeA2.w / 2, closeA2.y + closeA2.h / 2);
+    f.app.processEvents();
+    CHECK_EQ(closed.size(), size_t{1});
+
+    // Middle-clicking a closable row also requests close, without selecting
+    const SDL_Rect rowB = tree.rowRect(*b);
+    SDL_Event midDown{};
+    midDown.type            = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    midDown.button.windowID = idOf(window);
+    midDown.button.button   = SDL_BUTTON_MIDDLE;
+    midDown.button.down     = true;
+    midDown.button.clicks   = 1;
+    midDown.button.x        = static_cast<float>(rowB.x + 40);
+    midDown.button.y        = static_cast<float>(rowB.y + rowB.h / 2);
+    push(midDown);
+    SDL_Event midUp   = midDown;
+    midUp.type        = SDL_EVENT_MOUSE_BUTTON_UP;
+    midUp.button.down = false;
+    push(midUp);
+    f.app.processEvents();
+    CHECK_EQ(closed.size(), size_t{2});
+    if (closed.size() == 2) CHECK_EQ(closed[1], std::string("Beta"));
+    CHECK(tree.selectedItem() == nullptr);
+
+    // Removing the item inside onItemCloseRequested stays safe
+    tree.onItemCloseRequested = [&](TreeViewItem& item) {
+        if (TreeViewItem* p = item.parentItem()) p->removeItem(p->indexOf(item));
+    };
+    click(window, closeA1.x + closeA1.w / 2, closeA1.y + closeA1.h / 2);
+    f.app.processEvents();
+    CHECK(window.getById<TreeViewItem>("a1") == nullptr);
+}

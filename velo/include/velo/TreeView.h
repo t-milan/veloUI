@@ -47,6 +47,11 @@ public:
     const std::shared_ptr<Image>& icon() const { return icon_; }
     void setIcon(std::shared_ptr<Image> icon);
 
+    // Whether its row has a close button while the tree view shows them
+    // (see TreeView::setCloseButtons()); true by default
+    bool isClosable() const { return closable_; }
+    void setClosable(bool closable) { setField(closable_, closable); }
+
     // Collapsing an item that holds the selected item selects it instead.
     // From code, no callbacks run (see TreeView).
     bool isExpanded() const { return expanded_; }
@@ -100,6 +105,7 @@ private:
     bool unrealized_ = false;
     bool bold_       = false;
     bool italic_     = false;
+    bool closable_   = true;
     std::optional<SDL_Color> color_;
 
     TreeView* tree_ = nullptr; // The tree view it is in, set for the whole subtree
@@ -155,10 +161,12 @@ public:
         int shadeInsetX;  // Between the row's sides and its shading (selected, hovered, focus ring)
         int shadeInsetY;  // Between the row's top and bottom and its shading
         int barHeight;    // The selected row's accent bar
+        int closeButton;  // A close button's width and height, square
     };
-    static constexpr Sizes kRegular = {32, 20, 24, 12, 8, 8, 4, 2, 16};
-    static constexpr Sizes kCompact = {20, 16, 16, 8, 4, 4, 2, 1, 12};
-    static constexpr int kIconSize  = 16; // Either way
+    static constexpr Sizes kRegular   = {32, 20, 24, 12, 8, 8, 4, 2, 16, 20};
+    static constexpr Sizes kCompact   = {20, 16, 16, 8, 4, 4, 2, 1, 12, 16};
+    static constexpr int kIconSize    = 16; // Either way
+    static constexpr int kCloseGlyph  = 8;  // The cross on a close button
 
     // After the user changed it, not after setSelectedItem() or a removal
     std::function<void()> onSelectionChanged;
@@ -179,6 +187,11 @@ public:
 
     // After the user expanded or collapsed item (see TreeViewItem::isExpanded())
     std::function<void(TreeViewItem& item)> onExpandedChanged;
+
+    // The user asked to close item, with its close button or a middle-click
+    // (while setCloseButtons(true) and item.isClosable()). Clicking a close
+    // button doesn't select the item, expand or collapse it, or take the focus.
+    std::function<void(TreeViewItem& item)> onItemCloseRequested;
 
     // --- Dragging items out, and dropping on items (see docs/drag-and-drop.md) ---
 
@@ -279,6 +292,10 @@ public:
     bool monochromeIcons() const { return monochrome_; }
     void setMonochromeIcons(bool monochrome) { setField(monochrome_, monochrome, false); }
 
+    // A close button at the end of each closable item (TreeViewItem::setClosable())
+    bool hasCloseButtons() const { return closeButtons_; }
+    void setCloseButtons(bool show);
+
     // kCompact sizes and the caption fonts (TextStyle::Caption, CaptionStrong
     // for bold items), for a dense tree such as a document outline: 20 px rows
     // rather than 32
@@ -292,13 +309,16 @@ public:
     TreeViewItem* rowItem(int row) const; // Null if row is out of range
 
     // In window coordinates, from the last layout: an item's row (empty while it
-    // is hidden), its chevron (empty if it has none), and the item whose row is
-    // at x, y (null if none)
+    // is hidden), its chevron (empty if it has none), its close button (empty if
+    // it has none), and the item whose row or close button is at x, y (null if none)
     SDL_Rect rowRect(const TreeViewItem& item) const;
     SDL_Rect chevronRect(const TreeViewItem& item) const;
+    SDL_Rect closeButtonRect(const TreeViewItem& item) const;
     TreeViewItem* itemAt(int x, int y) const;
+    TreeViewItem* closeButtonAt(int x, int y) const;
 
     bool acceptsFocus() const override { return true; }
+    bool takesFocusAt(int x, int y) const override { return closeButtonAt(x, y) == nullptr; }
     bool handleEvent(const SDL_Event& e) override;
     bool handleKey(const SDL_KeyboardEvent& key) override;
     void layout(const SDL_Rect& rect) override;
@@ -360,6 +380,7 @@ private:
     int rowStartingWith(char c, int after) const; // Wrapping; -1 if none
     int rowAt(int x, int y) const;
     int indentOf(const TreeViewItem& item) const; // From the row's left edge to its chevron
+    bool hasCloseButton(const TreeViewItem& item) const { return closeButtons_ && item.closable_; }
     bool updateHot();                             // From pointer_; true if that changed it
     bool pressed(const SDL_MouseButtonEvent& button);
     bool startDrag();                             // The armed press moved far enough; true if a drag began
@@ -380,9 +401,12 @@ private:
     mutable std::vector<TreeViewItem*> rows_;
     mutable bool rowsDirty_ = true;
 
-    TreeViewItem* selected_ = nullptr;
-    TreeViewItem* hot_      = nullptr; // Under the pointer
-    TreeViewItem* reveal_   = nullptr; // To scroll into view after the next layout
+    TreeViewItem* selected_      = nullptr;
+    TreeViewItem* hot_           = nullptr; // Under the pointer
+    TreeViewItem* closeHot_      = nullptr; // Whose close button is under the pointer
+    TreeViewItem* closePressed_  = nullptr; // Whose close button the left button went down on
+    TreeViewItem* middlePressed_ = nullptr; // Closable row the middle button went down on
+    TreeViewItem* reveal_        = nullptr; // To scroll into view after the next layout
     TreeViewItem* pressed_  = nullptr; // The item a press is held on, which the release selects (with onDragStarting)
     TreeViewItem* dropItem_ = nullptr; // The item with the drop highlight or line
     DropPlace dropPlace_    = DropPlace::On;
@@ -395,6 +419,7 @@ private:
     SDL_Point pointer_      = {-1, -1};
     bool monochrome_        = false;
     bool compact_           = false;
+    bool closeButtons_      = false;
     bool layoutPending_     = true;    // The rows changed since the last layout
 };
 

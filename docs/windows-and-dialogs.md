@@ -102,6 +102,10 @@ the menus and tabs too, hide the menu bar (see [Menus](menus.md#hiding-the-menu-
 `onScaleChanged` runs when `scale()` changes (see [High DPI](high-dpi.md)),
 once the window has laid out for the new scale.
 
+`setAlwaysOnTop(true)` (or `alwaysontop="true"` on `<Window>`) keeps a
+top-level window floating above other windows, e.g. for a tool palette or
+window switcher; `isAlwaysOnTop()` reports its state. No effect on a dialog.
+
 `Window::isActive()` says whether a window has the keyboard focus, as SDL
 last reported; a new window starts active. `onActivated` runs when a window
 becomes the active one again, e.g. to remember the last active window, which

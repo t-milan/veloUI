@@ -35,8 +35,9 @@ struct UIDocument {
     int width         = 420; // Content size; 0 (width="auto") sizes the window to its content
     int height        = 250;
     std::optional<SDL_Color> bgColor; // bg="#RRGGBB"; unset uses the theme's windowBg
-    bool customChrome = true; // chrome="custom" (default) or "system"
-    bool resizable    = true; // resizable="false": fixed size, no maximize button
+    bool customChrome = true;  // chrome="custom" (default) or "system"
+    bool resizable    = true;  // resizable="false": fixed size, no maximize button
+    bool alwaysOnTop  = false; // alwaysontop="true": floats above other windows
     // icon="app.svg" (an SVG, PNG or BMP file) with an optional
     // smallicon="app-small.svg" for 24 px and below, or icon="resource:1"
     // (the program's icon resource 1, on Windows); empty uses the built-in icon

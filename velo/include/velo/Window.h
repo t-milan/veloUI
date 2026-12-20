@@ -202,6 +202,11 @@ public:
     void setFullscreen(bool fullscreen);
     bool isFullscreen() const { return fullscreen_; }
 
+    // Keeps a top-level window above other windows (SDL_WINDOW_ALWAYS_ON_TOP),
+    // e.g. for a floating tool palette or switcher. No effect on a dialog.
+    void setAlwaysOnTop(bool on);
+    bool isAlwaysOnTop() const { return alwaysOnTop_; }
+
     // Moves the window's top-left corner to screen, in SDL screen
     // coordinates, as WindowPlacement::position. Not kept on a display. No
     // effect while the window is maximized or fullscreen (as in SDL).
@@ -401,6 +406,7 @@ private:
     float restoredScale_   = 1.0f;         // The scale restored_'s size was taken at
     bool fullscreen_       = false;
     bool maximized_        = false;        // Kept while not fullscreen: what leaving fullscreen goes back to
+    bool alwaysOnTop_      = false;        // Stays above other windows (top-level only)
 
     Widget* focus_     = nullptr; // Kept while the window is inactive, when the widget isn't isFocused()
     bool focusVisible_ = false;
