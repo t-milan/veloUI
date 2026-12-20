@@ -457,6 +457,8 @@ void Application::simulateDragLeave() { drag_->simulateLeave(); }
 
 DropResult Application::simulateDrop() { return drag_->simulateDrop(); }
 
+DropResult Application::simulateDrop(DragData data) { return drag_->simulateDrop(std::move(data)); }
+
 bool Application::animations() const {
     return animations_ ? *animations_ : detail::systemAnimates();
 }

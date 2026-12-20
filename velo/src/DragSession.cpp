@@ -159,6 +159,16 @@ bool isInside(const Widget* widget, const Widget& subtree) {
     return false;
 }
 
+class SimulatedPayload final : public DragPayload {
+public:
+    explicit SimulatedPayload(DragData d) : data(std::move(d)), payload(data) {}
+    const std::vector<std::string>& files() override { return payload.files(); }
+    bool hasFiles() override { return payload.hasFiles(); }
+    std::optional<std::string> format(std::string_view name) override { return payload.format(name); }
+    DragData data;
+    DataPayload payload;
+};
+
 } // namespace
 
 DragSession::DragSession(Application& app) : app_(app) { oleStart(); }
@@ -483,18 +493,9 @@ std::string DragSession::label() const {
 
 DropEffect DragSession::simulateEnter(Window& window, DragData data, SDL_Point at, SDL_Keymod mods, bool rightButton) {
     if (payload_) leave();
-    // The payload keeps its data
-    struct Simulated final : DragPayload {
-        explicit Simulated(DragData d) : data(std::move(d)), payload(data) {}
-        const std::vector<std::string>& files() override { return payload.files(); }
-        bool hasFiles() override { return payload.hasFiles(); }
-        std::optional<std::string> format(std::string_view name) override { return payload.format(name); }
-        DragData data;
-        DataPayload payload;
-    };
-    auto payload             = std::make_unique<Simulated>(std::move(data));
+    auto payload             = std::make_unique<SimulatedPayload>(std::move(data));
     const DropEffect allowed = payload->data.allowed;
-    Simulated& held          = *payload;
+    SimulatedPayload& held   = *payload;
     simulated_               = std::move(payload);
     return enter(window, held, nullptr, allowed, rightButton, at, mods);
 }
@@ -513,6 +514,16 @@ DropResult DragSession::simulateDrop() {
         leave();
         return {};
     }
+    return drop(*overWindow_, at_, mods_);
+}
+
+DropResult DragSession::simulateDrop(DragData data) {
+    if (!simulated_ || payload_ != simulated_.get()) return {};
+    if (!overWindow_) {
+        leave();
+        return {};
+    }
+    static_cast<SimulatedPayload&>(*simulated_).data = std::move(data);
     return drop(*overWindow_, at_, mods_);
 }
 

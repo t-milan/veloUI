@@ -168,6 +168,10 @@ public:
     DropEffect simulateDragOver(Window& window, SDL_Point at, SDL_Keymod mods = SDL_KMOD_NONE);
     void simulateDragLeave();
     DropResult simulateDrop();
+    // Like simulateDrop(), replacing the payload right before onDrop runs, as
+    // an external source (such as an archive manager) can return new CF_HDROP
+    // paths when GetData is called during Drop()
+    DropResult simulateDrop(DragData data);
 
     // Animations, such as smooth scrolling (see ScrollViewer). By default they
     // follow the system: on Windows, the "Animation effects" setting

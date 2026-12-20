@@ -566,6 +566,21 @@ public:
         return bytes;
     }
 
+    // External sources such as archive managers can return placeholder paths
+    // during DragEnter/DragOver and only extract the real CF_HDROP when
+    // GetData is called inside Drop(). Clear the cache so Drop() re-reads it.
+    void refreshForDrop(IDataObject* data) {
+        if (data && data != data_) {
+            data->AddRef();
+            data_->Release();
+            data_ = data;
+        }
+        read_ = false;
+        files_.clear();
+        hasFilesAsked_ = false;
+        hasFiles_      = false;
+    }
+
     IDataObject* data() const { return data_; }
 
 private:
@@ -669,6 +684,7 @@ public:
     HRESULT STDMETHODCALLTYPE Drop(IDataObject* data, DWORD keyState, POINTL point, DWORD* effect) override {
         if (!data || !effect) return E_INVALIDARG;
         if (!payload_) payload_ = std::make_unique<OlePayload>(data); // Without an enter: shouldn't happen
+        else if (!session_.source()) payload_->refreshForDrop(data);
         DropResult result;
         if (window_.isOpen() && session_.entered()) result = session_.drop(window_, local(point), modsOf(keyState));
         if (helper_) {

@@ -155,8 +155,12 @@ drags and other programs' alike.
   when it is dropped where the last answer was none. The highlight or line
   is gone by then.
 - `onDrop(drag, effect)` runs once, with the effect last answered (never
-  none) and where it was dropped. Copy what the drag holds and start the
-  work; return what was done. For a move the app makes itself, return
+  none) and where it was dropped. On Windows, an external drag's `files()`
+  is re-read fresh from `CF_HDROP` during `Drop()` (rather than reusing what
+  `DragEnter`/`DragOver` cached), so sources that extract or finalize files on
+  drop — such as archive managers like 7-Zip — deliver their final paths. Copy
+  what the drag holds and start the work; return what was done. For a move the
+  app makes itself, return
   `{DropEffect::Move, true}`: another program that is the source, such as
   Explorer, then deletes nothing (it is told as the shell tells it: no
   effect, and the move as `CFSTR_LOGICALPERFORMEDDROPEFFECT`). No

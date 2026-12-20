@@ -105,6 +105,7 @@ public:
     DropEffect simulateOver(Window& window, SDL_Point at, SDL_Keymod mods);
     void simulateLeave();
     DropResult simulateDrop();
+    DropResult simulateDrop(DragData data);
 
     // Scrolling and expanding under a drag held in place
     Uint64 nextTick() const;

@@ -1219,3 +1219,31 @@ TEST_CASE(drag_ends_when_its_source_goes) {
     CHECK(t.f.app.dropTarget() == nullptr);
     CHECK(t.f.app.simulateDragOver(b.window, {60, 200}) == DropEffect::None);
 }
+
+TEST_CASE(external_drop_can_deliver_updated_files_on_drop) {
+    Fixture t;
+    std::vector<std::string> seenOver, seenDrop;
+    t.a.list.onDragOver = [&](const velo::DragOver& drag) {
+        seenOver = drag.files();
+        return velo::ListView::DropFeedback{{DropEffect::Copy, "", ""}, 0};
+    };
+    t.a.list.onDrop = [&](const velo::DragOver& drag, DropEffect effect) {
+        seenDrop = drag.files();
+        return DropResult{effect, false};
+    };
+
+    DragData pre;
+    pre.files   = {"C:/Temp/7zE1234.tmp"};
+    pre.allowed = DropEffect::Copy | DropEffect::Move;
+    CHECK(t.f.app.simulateDragEnter(t.a.window, pre, t.a.row(0)) == DropEffect::Copy);
+    CHECK_EQ(seenOver.size(), size_t{1});
+    if (!seenOver.empty()) CHECK_EQ(seenOver[0], std::string("C:/Temp/7zE1234.tmp"));
+
+    DragData finalData;
+    finalData.files   = {"C:/Temp/7zE1234.tmp/extracted.txt"};
+    finalData.allowed = DropEffect::Copy | DropEffect::Move;
+    const DropResult result = t.f.app.simulateDrop(finalData);
+    CHECK(result.effect == DropEffect::Copy);
+    CHECK_EQ(seenDrop.size(), size_t{1});
+    if (!seenDrop.empty()) CHECK_EQ(seenDrop[0], std::string("C:/Temp/7zE1234.tmp/extracted.txt"));
+}
