@@ -55,6 +55,8 @@ public:
     static constexpr int kMinHeight         = 32;
     static constexpr int kDefaultWidth      = 160; // Content width without an explicit width
     static constexpr int kPaddingX          = 8;
+    static constexpr int kClearButtonSize   = 20;  // Clear 'x' button width and height, square
+    static constexpr int kClearGlyph        = 8;   // The cross on the clear button
     static constexpr Uint64 kBlinkMs        = 530;   // Windows' default caret blink time
     static constexpr Uint64 kBlinkTimeoutMs = 10000; // As GTK; then the caret stays on
     static constexpr size_t kUndoLimit      = 100;
@@ -62,6 +64,14 @@ public:
     // Shown dimmed while the text is empty
     const std::string& placeholder() const { return placeholder_; }
     void setPlaceholder(const std::string& placeholder) { setField(placeholder_, placeholder, false); }
+
+    // Shows a clear ('x') button at the right end of the box while it holds
+    // text (and is enabled and single-line). Clicking it clears the text as a
+    // user edit (running onTextChanged and pushing an undo step). Off by default.
+    bool hasClearButton() const { return clearButton_; }
+    void setClearButton(bool show);
+    // In window coordinates; empty while the button isn't shown
+    SDL_Rect clearButtonRect() const;
 
     // The smaller caption font (window chrome's) rather than the body font, as
     // in a compact tab control's rename box
@@ -254,8 +264,9 @@ private:
     int lineSkip() const { return lineSkip_ > 0 ? lineSkip_ : lineHeight_; }
     void renderWrapped(RenderContext& ctx, TTF_Font* font, const SDL_Rect& view);
     void scrollToCaret();
+    int rightPadding() const; // Right inset of the text area: paddingX_, or past the clear button while shown
     void restartBlink();
-    void updateCursor(); // I-beam while hovered
+    void updateCursor(); // I-beam while hovered (arrow over the clear button)
 
     // Suggestions
     struct SuggestionList;
@@ -277,8 +288,11 @@ private:
     std::vector<Snapshot> undo_, redo_;
     Edit lastEdit_ = Edit::None;
 
-    bool hovered_  = false;
-    bool dragging_ = false;
+    bool hovered_      = false;
+    bool dragging_     = false;
+    bool clearButton_  = false;
+    bool clearHot_     = false;
+    bool clearPressed_ = false;
     SDL_Cursor* ibeam_ = nullptr;
 
     bool caretOn_      = true;

@@ -639,3 +639,63 @@ TEST_CASE(textbox_wrapping_clicks_find_the_line) {
     f.clickAt(8, 36); // Below the lines, still in the box: the last line
     CHECK_EQ(f.box.caret(), size_t(8));
 }
+
+TEST_CASE(textbox_clear_button_shows_with_text_and_clears_on_click) {
+    AppFixture f;
+    Window& window = f.app.createWindow(R"(
+        <Window title="Clear" width="320" height="120">
+            <StackPanel>
+                <TextBox id="search" width="200" placeholder="Search" clearbutton="true" />
+            </StackPanel>
+        </Window>)");
+    f.app.processEvents();
+    auto* box = window.getById<TextBox>("search");
+    CHECK(box->hasClearButton());
+    // Empty: no clear button
+    CHECK_EQ(box->clearButtonRect().w, 0);
+
+    int changes = 0;
+    box->onTextChanged = [&] { ++changes; };
+
+    // Typing text reveals the clear button inside the right edge
+    window.setFocus(box);
+    typeKey(window, SDLK_A, "a");
+    typeKey(window, SDLK_B, "b");
+    f.app.processEvents();
+    const SDL_Rect btn = box->clearButtonRect();
+    CHECK(btn.w > 0 && btn.h > 0);
+    CHECK(btn.x > box->bounds.x && btn.x + btn.w < box->bounds.x + box->bounds.w);
+    CHECK_EQ(changes, 2);
+
+    // Pressing on the button and releasing outside cancels without clearing
+    const int cx = btn.x + btn.w / 2, cy = btn.y + btn.h / 2;
+    mouseButton(window, SDL_EVENT_MOUSE_BUTTON_DOWN, cx, cy);
+    mouseMove(window, box->bounds.x + 4, cy);
+    mouseButton(window, SDL_EVENT_MOUSE_BUTTON_UP, box->bounds.x + 4, cy);
+    f.app.processEvents();
+    CHECK_EQ(box->getText(), std::string("ab"));
+    CHECK_EQ(changes, 2);
+
+    // Clicking the clear button empties the box, fires onTextChanged, and hides the button
+    mouseMove(window, cx, cy);
+    mouseButton(window, SDL_EVENT_MOUSE_BUTTON_DOWN, cx, cy);
+    mouseButton(window, SDL_EVENT_MOUSE_BUTTON_UP, cx, cy);
+    f.app.processEvents();
+    CHECK(box->getText().empty());
+    CHECK_EQ(changes, 3);
+    CHECK_EQ(box->clearButtonRect().w, 0);
+
+    // Ctrl+Z undoes the clear and brings the button back
+    tap(window, SDLK_Z, SDL_KMOD_LCTRL);
+    f.app.processEvents();
+    CHECK_EQ(box->getText(), std::string("ab"));
+    CHECK(box->clearButtonRect().w > 0);
+
+    // Disabled or turned off hides the button
+    box->setEnabled(false);
+    CHECK_EQ(box->clearButtonRect().w, 0);
+    box->setEnabled(true);
+    CHECK(box->clearButtonRect().w > 0);
+    box->setClearButton(false);
+    CHECK_EQ(box->clearButtonRect().w, 0);
+}

@@ -24,7 +24,7 @@ one `Menu` (see [Menus](menus.md)), before or after the content.
 | `ScrollViewer` | `vscroll` (`auto`), `hscroll` (`disabled`): `auto`, `visible`, `hidden` or `disabled`; `scrollstep` (`48`, 1 to 1000 px a wheel notch or arrow key); `smoothscroll` (`false`), `smoothscrolltime` (`120`, 20 to 1000 ms a notch): see [Smooth scrolling](scrolling.md#smooth-scrolling); contains the content |
 | `Label`      | `text`, `color` (`primary`, `secondary` or `#RRGGBB`), `style` (`body`; also `caption`, `captionstrong`, `bodystrong`, `subtitle` or `title`, see [Text styles](text-styles.md)), `wrap` (`false`: `true` wraps the text to the width it gets, see [Wrapping](layout.md#wrapping)). Sizes to its text, at least 26 px tall. |
 | `Button`     | `text`, `width` (150), `height` (38), `default` (`false`), `cancel` (`false`) |
-| `TextBox`    | `text`, `placeholder`. 160 px wide unless stretched or given a `width`; at least 32 px tall. |
+| `TextBox`    | `text`, `placeholder`, `clearbutton` (`false`: shows a clear `×` button on the right while text is entered). 160 px wide unless stretched or given a `width`; at least 32 px tall. |
 | `CheckBox`   | `text`, `checked` (`false`). Left-aligned by default; at least 32 px tall. |
 | `RadioButton` | `text`, `checked` (`false`), `group` (none: the radio buttons of the same parent) |
 | `ComboBox`   | `placeholder`, `selectedindex` (-1: none); contains `Item`s. As wide as its widest item; at least 32 px tall. |

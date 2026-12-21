@@ -46,6 +46,12 @@ A `TextBox` edits one line of UTF-8 text and behaves like a native edit box:
 - `setCaptionFont(true)` uses the smaller caption font (13 px, the title
   bar's and menus') rather than the body font, as a compact tab control's
   rename box does.
+- `setClearButton(true)` (or `clearbutton="true"` in markup) shows a small
+  `×` button at the right end of the box while it holds text (and is enabled
+  and single-line). Text scrolls left of it, the pointer becomes an arrow over
+  it, and clicking it clears the text as a user edit (running `onTextChanged`
+  and pushing an undo step). `clearButtonRect()` gives its rectangle in window
+  coordinates (empty while hidden).
 - `setTextStyle(style)` uses the font of a [text style](text-styles.md)
   instead, and `setPaddingX(px)` sets the room between the box's sides and
   its text (8 px by default). A list view's

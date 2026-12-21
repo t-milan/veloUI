@@ -128,9 +128,38 @@ void TextBox::setText(std::string_view newText) {
     undo_.clear();
     redo_.clear();
     lastEdit_ = Edit::None;
+    if (text_.empty()) {
+        clearHot_ = clearPressed_ = false;
+        updateCursor();
+    }
     wrapLines();
     scrollToCaret();
     if (changed) invalidate(false); // The text doesn't size the box
+}
+
+void TextBox::setClearButton(bool show) {
+    if (show == clearButton_) return;
+    clearButton_ = show;
+    if (!show) {
+        clearHot_ = clearPressed_ = false;
+        updateCursor();
+    }
+    scrollToCaret();
+    invalidate(false);
+}
+
+SDL_Rect TextBox::clearButtonRect() const {
+    if (!clearButton_ || wrapping_ || text_.empty() || !isEnabled()) return {0, 0, 0, 0};
+    const int border = px(1);
+    const int size   = std::min(px(kClearButtonSize), std::max(bounds.h - border * 2 - px(2), 0));
+    const int inset  = px(4); // Between the button and the right border
+    if (size <= 0 || bounds.w < px(paddingX_) + size + inset + px(4)) return {0, 0, 0, 0};
+    return {bounds.x + bounds.w - border - inset - size, bounds.y + (bounds.h - size) / 2, size, size};
+}
+
+int TextBox::rightPadding() const {
+    const SDL_Rect btn = clearButtonRect();
+    return btn.w > 0 ? (bounds.x + bounds.w - btn.x) + px(4) : px(paddingX_);
 }
 
 void TextBox::setWrapping(bool wrap) {
@@ -375,7 +404,7 @@ void TextBox::scrollToCaret() {
         scrollX_ = 0; // Every line fits across
         return;
     }
-    const int view   = std::max(bounds.w - px(paddingX_) * 2, 1);
+    const int view   = std::max(bounds.w - px(paddingX_) - rightPadding(), 1);
     const int caretW = px(1);
     const int caretX = textWidth(caret_);
     if (caretX < scrollX_) {
@@ -413,8 +442,9 @@ bool TextBox::tick(Uint64 now) {
 }
 
 void TextBox::focusChanged(bool focused) {
-    dragging_ = false;
-    lastEdit_ = Edit::None;
+    dragging_     = false;
+    clearPressed_ = false;
+    lastEdit_     = Edit::None;
     if (focused) {
         restartBlink();
     } else {
@@ -448,6 +478,10 @@ void TextBox::replaceSelection(std::string_view replacement, Edit kind) {
 }
 
 void TextBox::textEdited() {
+    if (text_.empty()) {
+        clearHot_ = clearPressed_ = false;
+        updateCursor();
+    }
     wrapLines();
     scrollToCaret();
     restartBlink();
@@ -680,15 +714,19 @@ bool TextBox::handleEvent(const SDL_Event& e) {
 bool TextBox::handleBoxEvent(const SDL_Event& e) {
     switch (e.type) {
     case SDL_EVENT_MOUSE_MOTION: {
-        const int x = toPixel(e.motion.x), y = toPixel(e.motion.y);
-        const bool inside = x >= bounds.x && x < bounds.x + bounds.w && y >= bounds.y && y < bounds.y + bounds.h;
-        if (inside != hovered_) {
+        const int x             = toPixel(e.motion.x), y = toPixel(e.motion.y);
+        const bool inside       = x >= bounds.x && x < bounds.x + bounds.w && y >= bounds.y && y < bounds.y + bounds.h;
+        const SDL_Rect clearBtn = clearButtonRect();
+        const bool overClear    = !dragging_ && clearBtn.w > 0 && contains(clearBtn, x, y);
+        const bool clearChanged = overClear != clearHot_;
+        if (clearChanged) clearHot_ = overClear;
+        if (inside != hovered_ || clearChanged) {
             hovered_ = inside;
             updateCursor();
         }
-        if (!dragging_) return false;
+        if (!dragging_) return clearChanged;
         const size_t to = hitIndex(x, y);
-        if (to == caret_) return false;
+        if (to == caret_) return clearChanged;
         moveCaret(to, true);
         return true;
     }
@@ -702,6 +740,14 @@ bool TextBox::handleBoxEvent(const SDL_Event& e) {
             return true;
         }
         if (e.button.button != SDL_BUTTON_LEFT || !inside) return false;
+        const SDL_Rect clearBtn = clearButtonRect();
+        if (clearBtn.w > 0 && contains(clearBtn, x, y)) {
+            clearPressed_ = true;
+            clearHot_     = true;
+            dragging_     = false;
+            updateCursor();
+            return true;
+        }
         // Fast clicks cycle: caret, word, everything, then the caret again
         const int click = (e.button.clicks - 1) % 3 + 1;
         if (click == 3) {
@@ -715,7 +761,26 @@ bool TextBox::handleBoxEvent(const SDL_Event& e) {
         return true;
     }
     case SDL_EVENT_MOUSE_BUTTON_UP:
-        if (e.button.button == SDL_BUTTON_LEFT) dragging_ = false;
+        if (e.button.button == SDL_BUTTON_LEFT) {
+            dragging_ = false;
+            if (clearPressed_) {
+                clearPressed_           = false;
+                const int x             = toPixel(e.button.x), y = toPixel(e.button.y);
+                const SDL_Rect clearBtn = clearButtonRect();
+                if (clearBtn.w > 0 && contains(clearBtn, x, y)) {
+                    anchor_ = 0;
+                    caret_  = text_.size();
+                    replaceSelection({}, Edit::Other);
+                    clearHot_ = false;
+                    updateCursor();
+                    textEdited();
+                } else {
+                    clearHot_ = clearBtn.w > 0 && contains(clearBtn, x, y);
+                    updateCursor();
+                }
+                return true;
+            }
+        }
         return false;
     default:
         return false;
@@ -723,7 +788,7 @@ bool TextBox::handleBoxEvent(const SDL_Event& e) {
 }
 
 void TextBox::updateCursor() {
-    if (hovered_) {
+    if (hovered_ && !clearHot_) {
         if (!ibeam_) {
             if (Window* host = window()) ibeam_ = host->application().systemCursor(SDL_SYSTEM_CURSOR_TEXT);
         }
@@ -742,48 +807,64 @@ void TextBox::render(RenderContext& ctx) {
     // Null for the body font
     TTF_Font* font = styled_ ? ctx.fontFor(style_) : captionFont_ ? ctx.captionFont : nullptr;
 
-    const int border = px(1), padding = px(paddingX_);
+    const int border = px(1), padding = px(paddingX_), rightPad = rightPadding();
     const SDL_Color& edge = focused ? theme.inputBorderFocus : (enabled ? theme.inputBorder : theme.borderDisabled);
     fillRoundedRectWithBorder(renderer, bounds, px(theme.cornerRadius), enabled ? theme.inputBg : theme.controlDisabled,
                               edge, border);
 
-    const SDL_Rect view = {bounds.x + padding, bounds.y + border, std::max(bounds.w - padding * 2, 0),
+    const SDL_Rect view = {bounds.x + padding, bounds.y + border, std::max(bounds.w - padding - rightPad, 0),
                            std::max(bounds.h - border * 2, 0)};
-    if (view.w <= 0 || view.h <= 0) return;
-    ClipScope scope(renderer, view);
-    if (scope.empty()) return;
-    if (wrapping_ && !lines_.empty()) {
-        renderWrapped(ctx, font, view);
-        return;
-    }
+    if (view.w > 0 && view.h > 0) {
+        ClipScope scope(renderer, view);
+        if (!scope.empty()) {
+            if (wrapping_ && !lines_.empty()) {
+                renderWrapped(ctx, font, view);
+                return;
+            }
 
-    const int originX = view.x - scrollX_;
-    const int lineH   = lineHeight_ > 0 ? lineHeight_ : view.h;
-    const int lineY   = bounds.y + (bounds.h - lineH) / 2;
+            const int originX = view.x - scrollX_;
+            const int lineH   = lineHeight_ > 0 ? lineHeight_ : view.h;
+            const int lineY   = bounds.y + (bounds.h - lineH) / 2;
 
-    // Like native edit boxes, the selection only shows while focused
-    if (focused && hasSelection()) {
-        const int from = textWidth(selectionStart());
-        setDrawColor(renderer, theme.selectionBg);
-        fillRect(renderer, {originX + from, lineY, textWidth(selectionEnd()) - from, lineH});
-    }
+            // Like native edit boxes, the selection only shows while focused
+            if (focused && hasSelection()) {
+                const int from = textWidth(selectionStart());
+                setDrawColor(renderer, theme.selectionBg);
+                fillRect(renderer, {originX + from, lineY, textWidth(selectionEnd()) - from, lineH});
+            }
 
-    if (!text_.empty()) {
-        textCache_.prepare(ctx, text_, enabled ? theme.textPrimary : theme.textDisabled, font);
-        if (textCache_.ready()) {
-            textCache_.draw(ctx, originX, bounds.y + (bounds.h - textCache_.height) / 2);
+            if (!text_.empty()) {
+                textCache_.prepare(ctx, text_, enabled ? theme.textPrimary : theme.textDisabled, font);
+                if (textCache_.ready()) {
+                    textCache_.draw(ctx, originX, bounds.y + (bounds.h - textCache_.height) / 2);
+                }
+            } else if (!placeholder_.empty()) {
+                placeholderCache_.prepare(ctx, placeholder_, enabled ? theme.inputPlaceholder : theme.textDisabled,
+                                          font);
+                if (placeholderCache_.ready()) {
+                    placeholderCache_.draw(ctx, view.x, bounds.y + (bounds.h - placeholderCache_.height) / 2);
+                }
+            }
+
+            if (focused && caretOn_) {
+                setDrawColor(renderer, theme.caret);
+                fillRect(renderer, {originX + textWidth(caret_), lineY, px(1), lineH});
+            }
         }
-    } else if (!placeholder_.empty()) {
-        placeholderCache_.prepare(ctx, placeholder_, enabled ? theme.inputPlaceholder : theme.textDisabled,
-                                  font);
-        if (placeholderCache_.ready()) {
-            placeholderCache_.draw(ctx, view.x, bounds.y + (bounds.h - placeholderCache_.height) / 2);
-        }
     }
 
-    if (focused && caretOn_) {
-        setDrawColor(renderer, theme.caret);
-        fillRect(renderer, {originX + textWidth(caret_), lineY, px(1), lineH});
+    const SDL_Rect clearBtn = clearButtonRect();
+    if (clearBtn.w > 0) {
+        const int radius = px(theme.cornerRadius);
+        if (clearHot_) {
+            fillRoundedRect(renderer, clearBtn, radius, theme.menuHighlight);
+            if (clearPressed_) fillRoundedRect(renderer, clearBtn, radius, theme.menuHighlight);
+        }
+        const int glyph          = px(kClearGlyph);
+        const SDL_Color crossInk = clearHot_ ? theme.textPrimary : theme.textSecondary;
+        drawGlyph(renderer, Glyph::Cross,
+                  {clearBtn.x + (clearBtn.w - glyph) / 2, clearBtn.y + (clearBtn.h - glyph) / 2, glyph, glyph},
+                  crossInk);
     }
 }
 
