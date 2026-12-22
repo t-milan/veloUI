@@ -95,6 +95,10 @@ ctest --test-dir build --output-on-failure
   - sliders: markup and its errors, size, range and snapping, track presses
     and thumb drags (also outside the window), keys, vertical sliders,
     disabling mid-drag
+  - time charts: markup and its errors, round value axes that follow the points
+    in view, time not going back, averaging and thinning, gaps, the mark by
+    pointer and keys, linked charts, every theme
+  - trimmed labels: cuts at the end and in the middle, two-byte characters
   - combo boxes: markup, keys while closed and open, mouse, list placement
     and scrolling, how the open list takes the input in a window
   - tab controls: markup, strip and page layout on every side, strip

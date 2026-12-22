@@ -44,6 +44,10 @@ private:
 // Each '\n' in the text starts a new line. With setWrap(true), lines also
 // wrap between words to fit the width the label's parent can give it (see
 // WrappedText); the label is then as wide as its longest line.
+//
+// Text that doesn't fit is drawn past the label's edge unless it wraps or
+// setTrim() cuts it short with an ellipsis: at the end, or in the middle for
+// a path, whose file name then stays readable. For a single line of text.
 class Label : public Widget {
 public:
     static constexpr int kMinHeight = 26;
@@ -66,6 +70,11 @@ public:
     void setWrap(bool wrap) { setField(wrap_, wrap); }
     bool wraps() const { return wrap_; }
 
+    enum class Trim { None, End, Middle };
+    void setTrim(Trim trim) { setField(trim_, trim); }
+    Trim trim() const { return trim_; }
+    const std::string& shownText() const { return shown_; } // As last drawn
+
     void render(RenderContext& ctx) override;
 
 protected:
@@ -78,6 +87,8 @@ private:
     SDL_Color color = {0, 0, 0, 255}; // Only if fixed
     bool fixed      = false;
     bool wrap_      = false;
+    Trim trim_      = Trim::None;
+    std::string shown_;
     CachedText cache;
     WrappedText measured;
 };

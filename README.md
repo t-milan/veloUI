@@ -165,6 +165,7 @@ velo/                      the library (CMake target velo::velo)
   src/                     platform-specific code and the built-in themes
 docs/                      guides to every part of the library
 examples/
+  chart/                   two live time charts that share their time axis and mark
   diagnostics/             demo app: Model, IView, View, Presenter + Presenter tests
   layout/                  layout showcase: Grid, horizontal StackPanel, alignment, margins, tabs
                            that can be dragged and renamed, a scrolling summary (make the window
@@ -295,7 +296,7 @@ public API, even when it works around what VeloUI does.
 
 - Widgets: `StackPanel`, `Grid`, `ScrollViewer`, `Label`, `Button`, `TextBox`,
   `CheckBox`, `RadioButton`, `ComboBox`, `TabControl`, `TabStrip`, `TreeView`, `ListView`,
-  `IconButton`, `Slider` and `BreadcrumbBar`. Only labels wrap their text.
+  `IconButton`, `Slider`, `TimeChart` and `BreadcrumbBar`. Only labels wrap their text.
 - One font family, with text sizes and weights limited to five label styles.
 - Only Windows has been tested: the build, custom chrome (on Windows 11) and
   high DPI.

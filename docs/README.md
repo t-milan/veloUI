@@ -47,6 +47,8 @@ to a project, then [Concepts](concepts.md).
   the drop highlight and label, right-button drags
 - [Icon buttons, images and sliders](toolbars.md): toolbar buttons with PNG,
   BMP or SVG icons, button groups and `Slider`
+- [Time charts](time-chart.md): `TimeChart`, live values over time, marks shared
+  between stacked charts
 - [Breadcrumb bars](breadcrumb-bar.md): `BreadcrumbBar`, an address bar of
   crumbs with dropdown menus that turns into a text box to type a path
 - [Themes](themes.md): the built-in themes and making your own
@@ -86,6 +88,7 @@ velo/include/velo/
   TabControl.h           TabControl and TabItem: pages behind horizontal or vertical tabs
   TextBox.h              single-line text entry
   Theme.h                themes (light, dark, classic, nord, system), parseHexColor, parseInt
+  TimeChart.h            TimeChart: a value over time as a filled line, with a mark under the pointer
   TitleBar.h             custom title bar, caption buttons, window hit testing
   TreeView.h             TreeView and TreeViewItem: a collapsible hierarchy of items
   ToggleButton.h         CheckBox and RadioButton

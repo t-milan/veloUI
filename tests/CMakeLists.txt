@@ -47,6 +47,7 @@ add_executable(velo_tests
     test_tabstrip.cpp
     test_textbox.cpp
     test_textstyles.cpp
+    test_timechart.cpp
     test_titlebar.cpp
     test_toggles.cpp
     test_treeview.cpp

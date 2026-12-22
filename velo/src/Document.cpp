@@ -15,6 +15,7 @@
 #include "velo/Slider.h"
 #include "velo/TabControl.h"
 #include "velo/TextBox.h"
+#include "velo/TimeChart.h"
 #include "velo/ToggleButton.h"
 #include "velo/TreeView.h"
 #include "velo/Widgets.h"
@@ -423,7 +424,7 @@ std::optional<CustomElement> customElement(const std::string& tag) {
 // the elements that only go inside others
 constexpr std::string_view kBuiltInElements[] = {
     "Window", "Menu", "MenuItem", "Separator", "ContextMenu", "DropdownMenu", "HeaderContextMenu", "StackPanel", "Grid", "GridSplitter",
-    "Border", "ScrollViewer", "Label", "Button", "FilterChip", "IconButton", "ProgressBar", "Slider", "TextBox", "CheckBox", "RadioButton",
+    "Border", "ScrollViewer", "Label", "Button", "FilterChip", "IconButton", "ProgressBar", "Slider", "TextBox", "TimeChart", "CheckBox", "RadioButton",
     "ComboBox", "Item", "TabControl", "TabItem", "TabStrip", "TreeView", "TreeViewItem", "ListView",
     "ListViewColumn", "BreadcrumbBar", "Crumb",
 };
@@ -721,7 +722,7 @@ std::unique_ptr<Widget> buildScrollViewer(const MarkupNode& node, BuildContext& 
 }
 
 std::unique_ptr<Widget> buildLabel(const MarkupNode& node, BuildContext& build) {
-    checkAttributes(node, {"text", "color", "style", "wrap"});
+    checkAttributes(node, {"text", "color", "style", "wrap", "trim"});
     checkNoContent(node);
     const Attributes attrs(node);
     // "primary" (default) or "secondary" follow the theme; #RRGGBB is fixed
@@ -752,6 +753,9 @@ std::unique_ptr<Widget> buildLabel(const MarkupNode& node, BuildContext& build) 
                                           "'caption', 'captionstrong', 'body', 'bodystrong', 'subtitle' or 'title'"));
     }
     if (node.hasAttr("wrap")) label->setWrap(attrs.flag("wrap", false));
+    label->setTrim(attrs.keyword("trim", Label::Trim::None,
+                                 {{"none", Label::Trim::None}, {"end", Label::Trim::End}, {"middle", Label::Trim::Middle}},
+                                 "'none', 'end' or 'middle'"));
     return finishWidget(std::move(label), node, build, false);
 }
 
@@ -778,6 +782,20 @@ std::unique_ptr<Widget> buildProgressBar(const MarkupNode& node, BuildContext& b
     bar->setValue(attrs.decimal("value", 0.0, 0.0, 1.0));
     if (const auto col = attrs.color("color")) bar->setFillColor(*col);
     return finishWidget(std::move(bar), node, build, false);
+}
+
+std::unique_ptr<Widget> buildTimeChart(const MarkupNode& node, BuildContext& build) {
+    checkAttributes(node, {"timespan", "minaxismax", "axiswidth", "timeaxis", "color", "darkcolor"});
+    checkNoContent(node);
+    const Attributes attrs(node);
+    auto chart = std::make_unique<TimeChart>();
+    chart->setTimeSpan(attrs.decimal("timespan", chart->timeSpan(), 0));
+    chart->setMinAxisMaximum(attrs.decimal("minaxismax", 0, 0));
+    chart->setAxisWidth(attrs.number("axiswidth", 0, 0));
+    chart->setShowsTimeAxis(attrs.flag("timeaxis", true));
+    const auto light = attrs.color("color"), dark = attrs.color("darkcolor");
+    if (light || dark) chart->setLineColors(light ? *light : *dark, dark ? *dark : *light);
+    return finishWidget(std::move(chart), node, build, false);
 }
 
 std::unique_ptr<Widget> buildFilterChip(const MarkupNode& node, BuildContext& build) {
@@ -1119,6 +1137,7 @@ constexpr WidgetBuilderEntry kWidgetBuilders[] = {
     {"TabItem",        &failMisplacedTabItem},
     {"TabStrip",       &buildTabStrip},
     {"TextBox",        &buildTextBox},
+    {"TimeChart",      &buildTimeChart},
     {"TreeView",       &buildTreeView},
     {"TreeViewItem",   &failMisplacedTreeViewItem},
 };

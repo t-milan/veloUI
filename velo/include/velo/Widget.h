@@ -222,6 +222,9 @@ private:
 // even the ellipsis fits, the ellipsis alone.
 std::string ellipsize(TTF_Font* font, const std::string& text, int maxWidth);
 
+// The same with the middle cut out, keeping more of the end, for a path
+std::string ellipsizeMiddle(TTF_Font* font, const std::string& text, int maxWidth);
+
 // An available length with no limit, such as a vertical StackPanel's height
 // for its children
 constexpr int kUnbounded = INT_MAX;

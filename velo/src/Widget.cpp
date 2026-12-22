@@ -381,6 +381,32 @@ std::string ellipsize(TTF_Font* font, const std::string& text, int maxWidth) {
     return text.substr(0, length) + kEllipsis;
 }
 
+std::string ellipsizeMiddle(TTF_Font* font, const std::string& text, int maxWidth) {
+    static const std::string kEllipsis = "\xE2\x80\xA6"; // U+2026
+    const auto width = [font](const std::string& s) {
+        int w = 0;
+        TTF_GetStringSize(font, s.c_str(), s.size(), &w, nullptr);
+        return w;
+    };
+    if (!font || text.empty() || width(text) <= maxWidth) return text;
+    // A cut never falls inside a character
+    const auto whole = [&](size_t at) {
+        while (at < text.size() && (static_cast<unsigned char>(text[at]) & 0xC0) == 0x80) ++at;
+        return at;
+    };
+    const auto cut = [&](size_t keep) {
+        const size_t head = whole(keep / 3), tail = whole(text.size() - (keep - keep / 3));
+        return text.substr(0, head) + kEllipsis + text.substr(tail);
+    };
+    size_t low = 0, high = text.size() - 1; // Bytes kept
+    while (low < high) {
+        const size_t middle = (low + high + 1) / 2;
+        if (width(cut(middle)) <= maxWidth) low = middle;
+        else high = middle - 1;
+    }
+    return cut(low);
+}
+
 SDL_Point LayoutContext::textSize(const std::string& text, TTF_Font* withFont) const {
     if (measureText) return measureText(text);
     if (!withFont) withFont = font;

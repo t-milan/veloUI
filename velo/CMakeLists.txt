@@ -29,6 +29,7 @@ add_library(velo STATIC
     src/TreeView.cpp
     src/TextBox.cpp
     src/Theme.cpp
+    src/TimeChart.cpp
     src/TitleBar.cpp
     src/ToolTip.cpp
     src/ToggleButton.cpp

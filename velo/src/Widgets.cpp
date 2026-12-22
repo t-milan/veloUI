@@ -88,11 +88,16 @@ SDL_Color Label::colorIn(const Theme& theme) const {
 
 SDL_Point Label::measureContent(const LayoutContext& ctx, SDL_Point available) {
     SDL_Point size = measured.measure(ctx, text, wrap_ ? available.x : kUnbounded, ctx.fontFor(style));
+    if (trim_ != Trim::None && !wrap_) size.x = std::min(size.x, available.x);
     return {size.x, std::max(size.y, px(kMinHeight))};
 }
 
 void Label::render(RenderContext& ctx) {
-    cache.update(ctx, measured.lines(), colorIn(ctx.theme), ctx.fontFor(style));
+    TTF_Font* font = ctx.fontFor(style);
+    shown_         = trim_ == Trim::None || wrap_ ? measured.lines()
+                     : trim_ == Trim::End         ? ellipsize(font, text, bounds.w)
+                                                  : ellipsizeMiddle(font, text, bounds.w);
+    cache.update(ctx, shown_, colorIn(ctx.theme), font);
     if (cache.texture) {
         SDL_Rect dst = {bounds.x, bounds.y + (bounds.h - cache.height) / 2, cache.width, cache.height};
         drawTexture(ctx.renderer, cache.texture, dst);

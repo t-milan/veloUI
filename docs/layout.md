@@ -257,6 +257,15 @@ Wrapping re-runs with the window's layout, so resizing the window wraps the
 text again. Lines are measured once per width; while the window grows and
 the lines still fit, nothing is measured again.
 
+### Trimming
+
+A `Label` that doesn't wrap draws a line too long for it past its edge.
+`trim="end"` cuts the line short with an ellipsis instead, and `trim="middle"`
+takes the cut out of the middle, which keeps the file name of a path readable.
+Such a label asks for no more than the width it can get from the table above, so
+put it in a `*` column or a vertical `StackPanel`. `getText()` still returns the
+whole text; set it as the tooltip too if it matters. Only for single lines.
+
 Custom widgets get the space in `measureContent(ctx, available)`, where
 either length may be `velo::kUnbounded`. A container passes each child what
 it may have with `child->measure(ctx, space)`, taking off its own padding
