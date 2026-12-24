@@ -3,6 +3,7 @@
 #include "velo/Document.h"
 #include "velo/TitleBar.h"
 
+#include <array>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -43,8 +44,10 @@ struct WindowPlacement {
 // addItem()...) make it lay out again or repaint on their own.
 //
 // With custom chrome (the default) the window is borderless and draws its own
-// TitleBar above the document; the document keeps its declared size. A <Menu>
-// adds a MenuBar between the title bar and the content; a widget after its
+// TitleBar above the document; the document keeps its declared size. The title
+// bar can hold widgets (setTitleBarWidget() and the like), which
+// take input, focus, tooltips, context menus and drops like the content's. A
+// <Menu> adds a MenuBar between the title bar and the content; a widget after its
 // menus (MenuBar::setTrailing()) takes input, focus, tooltips and context
 // menus like the content's widgets while no menu has the input. Its dropdowns, and
 // the popup of the focused widget (a combo box's list), open in a popup
@@ -157,6 +160,32 @@ public:
 
     void setTitle(const std::string& title);
     const std::string& title() const { return doc_.title; }
+
+    // Widgets in the title bar of a window with custom chrome, or null for
+    // none; also from a <TitleBar> in markup. The first goes after the icon, in
+    // the title's place, e.g. a TabStrip: the title isn't drawn while it takes
+    // room. The after widget comes right after that one or the title, e.g. a
+    // button for a new tab, and moves with its end. The end widget touches the leftmost caption button, e.g. an
+    // IconButton that pins the window. Each gets the width it measures and
+    // the title bar's height; the first is cut short so that
+    // TitleBar::kDragRoom before the end widget always stays empty. A press on
+    // them is theirs, but on their bare parts (Widget::dragsWindowAt()) it
+    // drags the window, as on the rest of the title bar. They go away with
+    // the title bar in fullscreen. Setting one hands back the one it replaces.
+    // With system chrome there is no such title bar: the setters throw
+    // std::logic_error, and the getters return null.
+    std::unique_ptr<Widget> setTitleBarWidget(std::unique_ptr<Widget> widget);
+    std::unique_ptr<Widget> setTitleBarAfterWidget(std::unique_ptr<Widget> widget);
+    std::unique_ptr<Widget> setTitleBarEndWidget(std::unique_ptr<Widget> widget);
+    Widget* titleBarWidget() const { return titleBar_ ? titleBar_->widget() : nullptr; }
+    Widget* titleBarAfterWidget() const { return titleBar_ ? titleBar_->afterWidget() : nullptr; }
+    Widget* titleBarEndWidget() const { return titleBar_ ? titleBar_->endWidget() : nullptr; }
+
+    // What the window tells the system is at a point, in window coordinates:
+    // SDL_HITTEST_DRAGGABLE where a press drags the window, a resize edge, or
+    // SDL_HITTEST_NORMAL where input is the window's own. Always NORMAL with
+    // system chrome, whose title bar and edges aren't in the window. For tests.
+    SDL_HitTestResult hitTestAt(SDL_Point at) const;
 
     // Keyboard focus: the widget that gets key presses first. Clicking a widget
     // that accepts focus focuses it; Tab and Shift+Tab move through the tab
@@ -341,7 +370,9 @@ private:
     void updateTextInput();                   // SDL text input on while a focused widget wants it
     void releasePointer();                    // Nothing stays hovered or pressed, e.g. under a menu
     Widget* menuTrailing() const;             // The menu bar's trailing widget; null if none
-    Widget* contentAt(int x, int y) const;    // The innermost widget at x, y in the menu row's trailing widget or the content
+    std::array<Widget*, 4> chromeWidgets() const; // The title bar's and the menu row's, in tab order; null where none
+    Widget* chromeWidgetAt(int x, int y) const; // The one of those at x, y; null if none
+    Widget* contentAt(int x, int y) const;    // The innermost widget at x, y in those or the content
 
     // Context menus. contextSource() finds, from target outwards, the first
     // widget for which has() is true, skipping those whose tooltip and context
@@ -382,7 +413,8 @@ private:
     void pointerLeft();                       // The pointer left the window or the dropdown popup
     void requestClose();
 
-    void layoutWindow(int w, int h); // Then runs the callbacks layout raised, laying out again for their changes
+    void layoutWindow(int w, int h); // layoutPasses(), then the minimum size, which may follow the title bar's end widget
+    void layoutPasses(int w, int h); // Then runs the callbacks layout raised, laying out again for their changes
     void layoutTrees(int w, int h);  // One layout pass over the title bar, menu bar and content
     void relayout();     // Lays out for the current window size, unless already done
     void paint();        // Lays out if needed and renders, if anything changed
@@ -396,6 +428,7 @@ private:
     Window* parent_ = nullptr;
     UIDocument doc_;
     std::unique_ptr<TitleBar> titleBar_; // Only with custom chrome
+    int leastWidth_ = 0;                 // titleBar_'s, as the window's minimum size was last set for
     SDL_Window* window_     = nullptr;
     SDL_Renderer* renderer_ = nullptr;
     detail::RendererTextEngine textEngine_;

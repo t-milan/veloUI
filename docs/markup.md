@@ -12,7 +12,9 @@
 
 The root must be a `Window` with a single content child, which fills the
 window's content area (unless it has its own alignment). It may also contain
-one `Menu` (see [Menus](menus.md)), before or after the content.
+one `Menu` (see [Menus](menus.md)) and one `TitleBar` (see
+[Window chrome](window-chrome.md#widgets-in-the-title-bar)), before or after
+the content.
 
 | Element      | Attributes (default)                                          |
 | ------------ | ------------------------------------------------------------- |
@@ -42,13 +44,16 @@ one `Menu` (see [Menus](menus.md)), before or after the content.
 | `ListViewColumn` | `header`, `width` (120), `minwidth` (32), `align` (`left`, `center` or `right`), `resizable` (`true`), `visible` (`true`), and none of the common attributes: a column of a `ListView` |
 | `TreeViewItem` | `text`, `icon` (none), `expanded` (`false`), `selected` (`false`), `hasunrealizedchildren` (`false`), `bold` (`false`), `italic` (`false`), `color` (the theme's: `#RRGGBB` fixes one), `closable` (`true`), and only `id`, `enabled` and `tooltip` of the common attributes; contains `TreeViewItem`s |
 | `Menu`       | Menu bar: `id`, `bottomline` (`false`: `true` draws a line along the bottom of the row; see [Menus](menus.md#a-line-under-the-row)), `menusvisible` (`true`: `false` hides the top-level menus but keeps the row for the widget after them; see [Menus](menus.md#hiding-just-the-menus)), `visible` (`true`: `false` hides it, keeping no row but its shortcuts; see [Menus](menus.md#hiding-the-menu-bar)); contains top-level `MenuItem`s, and at most one widget element for the rest of the row (see [Menus](menus.md#a-widget-after-the-menus)) |
+| `TitleBar`   | No attributes; contains at most one widget element, shown in the title's place, and at most one `TitleBarAfter` and one `TitleBarEnd`. An error with `chrome="system"` (see [Window chrome](window-chrome.md#widgets-in-the-title-bar)) |
+| `TitleBarAfter` | No attributes; contains the one widget element shown right after the title, or the widget in its place. Only inside a `TitleBar` |
+| `TitleBarEnd` | No attributes; contains the one widget element shown before the caption buttons. Only inside a `TitleBar` |
 | `MenuItem`   | `header`, `shortcut`, `enabled` (`true`), `checkable` (`false`), `checked` (`false`), `group` (none: items of one menu with the same group are exclusive; see [Menus](menus.md#exclusive-items)), `bold` (`false`), `icon` (a PNG, BMP or SVG file, drawn left of the text; none) and `monochrome` (`false`) for it, only inside a menu (see [Menus](menus.md#icons)); inside a menu, can contain `MenuItem`s and `Separator`s of its own, a submenu (see [Menus](menus.md#submenus)), and then has no `shortcut`, `checkable`, `checked` or `group` |
 | `Separator`  | Line between items of a dropdown or context menu              |
 | `ContextMenu` | `id`; contains `MenuItem`s and `Separator`s. Goes inside any widget element, at most one each (see [Context menus](context-menus.md)) |
 | `DropdownMenu` | `id`; contains `MenuItem`s and `Separator`s. Goes inside an `IconButton`, at most one, which then opens it instead of clicking (see [Dropdown menus](toolbars.md#dropdown-menus)) |
 | `HeaderContextMenu` | `id`; contains `MenuItem`s and `Separator`s. Goes inside a `ListView`, at most one: the header's own context menu, which a right-click on the header opens instead of the list view's (see [List views](list-view.md#the-headers-menu)) |
 
-Every widget element (all but `Window`, `Menu`, `MenuItem`, `Separator`,
+Every widget element (all but `Window`, `TitleBar`, `TitleBarAfter`, `TitleBarEnd`, `Menu`, `MenuItem`, `Separator`,
 `Item`, `Crumb`, `ContextMenu`, `DropdownMenu`, `HeaderContextMenu`, `TreeViewItem` and `ListViewColumn`) also accepts:
 
 | Attribute            | Meaning                                                |
@@ -170,7 +175,7 @@ outside a `BreadcrumbBar`, children of a
 `Button` other than a `ContextMenu`, two `ContextMenu`s in one element, a
 `DropdownMenu` outside an `IconButton`, a `HeaderContextMenu` outside a
 `ListView`, two
-widget elements in a `Menu`) or an `id` used twice, an icon that doesn't load,
+widget elements in a `Menu` or a `TitleBar`) or an `id` used twice, an icon that doesn't load,
 or a `TabStrip` whose `for` names no `TabControl`, or one that already has a strip. Its `what()` gives the place, counting lines
 from the start of the markup string; errors about an element or its
 attributes point at the element's `<`:

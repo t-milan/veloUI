@@ -509,6 +509,14 @@ public:
     // widgets whose contextCoversChildren() is false.
     virtual Widget* contextTargetAt(int /*x*/, int /*y*/) { return this; }
 
+    // For a widget in the title bar (Window::setTitleBarWidget()): whether
+    // the point x, y in its bounds, which none of its children takes, is bare,
+    // so that a press there drags the window rather than reaching the widget.
+    // A widget with a tooltip or a context menu keeps all its presses. The
+    // panels and labels are bare; a class derived from one that takes the
+    // mouse itself overrides this.
+    virtual bool dragsWindowAt(int /*x*/, int /*y*/) const { return false; }
+
     // False if the widget's tooltip and context menu don't cover its children,
     // as a TabItem's belong to its tab, not to its page
     virtual bool contextCoversChildren() const { return true; }

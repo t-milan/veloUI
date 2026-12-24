@@ -173,6 +173,13 @@ public:
     // paths when GetData is called during Drop()
     DropResult simulateDrop(DragData data);
 
+    // For tests: the user moves window by its title bar, the pointer at a
+    // point of the screen, then lets go of it there, or cancels with Esc. Over
+    // the title bar of a window with tabs of the same group, its only tab goes
+    // in there (see TabControl). The window itself isn't moved.
+    void simulateWindowMove(Window& window, SDL_Point screen);
+    void simulateWindowMoveEnd(Window& window, SDL_Point screen, bool cancelled = false);
+
     // Animations, such as smooth scrolling (see ScrollViewer). By default they
     // follow the system: on Windows, the "Animation effects" setting
     // (Settings > Accessibility > Visual effects). true or false overrides

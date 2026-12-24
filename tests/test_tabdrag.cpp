@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+using velo::Button;
 using velo::TabControl;
 using velo::Window;
 using velo::WindowPlacement;
@@ -467,4 +468,130 @@ TEST_CASE(other_groups_and_hidden_strips_take_no_tabs) {
     CHECK_EQ(headers(tabsOf(hiddenStrip)), std::string("Z"));
     pointer.release({hiddenAt.x + 40, hiddenAt.y + 50});
     CHECK(maker.made && maker.made->isOpen());
+}
+
+TEST_CASE(a_title_bar_strip_takes_tabs_close_to_its_own) {
+    AppFixture f;
+    const auto window = [&](const char* tabs, int x) -> Window& {
+        return f.app.createWindow(std::string(R"(<Window title="W" width="600" height="300">
+            <TitleBar><TabStrip for="tabs" /><TitleBarEnd><Button id="end" width="30" height="24" /></TitleBarEnd></TitleBar>
+            <TabControl id="tabs" compact="true" allowreorder="true" allowtearoff="true" draggroup="docs">)") +
+            tabs + "</TabControl></Window>", at(x, 100));
+    };
+    Window& source = window(R"(<TabItem header="One" /><TabItem header="Two" />)", 100);
+    Window& target = window(R"(<TabItem header="Other" />)", 900);
+    Maker maker{f};
+    maker.serve(tabsOf(source));
+    Pointer pointer{f, source};
+    const SDL_Point from = tabOnScreen(source, 0);
+    pointer.press(from);
+    pointer.moveTo(offset(from, 10, 0));
+    pointer.moveTo(offset(from, 10, 80));
+    CHECK_EQ(maker.asked, 1);
+
+    // Not in the empty room well past the target's only tab, but just beside it
+    const SDL_Rect strip = tabsOf(target).stripRect();
+    const int end        = target.getById<Button>("end")->bounds.x;
+    pointer.moveTo(offset(positionOf(target), end - 10, 16));
+    CHECK_EQ(headers(tabsOf(target)), std::string("Other"));
+    pointer.moveTo(offset(positionOf(target), strip.x + strip.w + 30, 16));
+    CHECK_EQ(headers(tabsOf(target)), std::string("Other"));
+    const SDL_Point room = offset(positionOf(target), strip.x + strip.w + 20, 16);
+    pointer.moveTo(room);
+    CHECK_EQ(headers(tabsOf(target)), std::string("Other|One"));
+    pointer.moveTo(offset(room, 0, 60)); // Out again
+    CHECK_EQ(headers(tabsOf(target)), std::string("Other"));
+    pointer.moveTo(offset(positionOf(target), end + 10, 16)); // Not over the end widget
+    CHECK_EQ(headers(tabsOf(target)), std::string("Other"));
+    pointer.moveTo(room);
+    pointer.release(room);
+    CHECK_EQ(headers(tabsOf(target)), std::string("Other|One"));
+    CHECK_EQ(headers(tabsOf(source)), std::string("Two"));
+}
+
+TEST_CASE(a_window_moved_by_its_title_bar_goes_into_another_as_a_tab) {
+    AppFixture f;
+    const auto window = [&](const char* title, const char* tabs, int x) -> Window& {
+        return f.app.createWindow(std::string(R"(<Window title=")") + title + R"(" width="600" height="300">
+            <TitleBar><TabStrip for="tabs" /></TitleBar>
+            <TabControl id="tabs" strip="multiple" compact="true" allowreorder="true" allowtearoff="true" draggroup="docs">)" +
+            tabs + "</TabControl></Window>", at(x, 100));
+    };
+    Window& moved  = window("Moved", R"(<TabItem header="One" />)", 100);
+    Window& target = window("Target of the drag", R"(<TabItem header="Other" />)", 900);
+    Calls calls;
+    calls.watch(tabsOf(moved), "moved");
+    calls.watch(tabsOf(target), "target");
+    f.app.processEvents();
+    const SDL_Point bar = offset(positionOf(target), 165, 16), away = offset(bar, 0, 150);
+    const auto opacity  = [&] { return SDL_GetWindowOpacity(moved.sdlWindow()); };
+
+    // Elsewhere, it is a window on the move
+    f.app.simulateWindowMove(moved, away);
+    CHECK_EQ(tabsOf(moved).tabCount(), 1);
+    f.app.simulateWindowMoveEnd(moved, away);
+
+    // Nor in the empty end of a title bar
+    f.app.simulateWindowMove(moved, offset(positionOf(target), 400, 16));
+    CHECK_EQ(tabsOf(moved).tabCount(), 1);
+    CHECK_EQ(opacity(), 1.0f);
+
+    // Over the title of a window with a lone tab, it is a tab beside that
+    f.app.simulateWindowMove(moved, bar);
+    CHECK_EQ(headers(tabsOf(target)), std::string("Other|One"));
+    CHECK(tabsOf(target).isStripShown());
+    CHECK_EQ(tabsOf(target).selectedIndex(), 1);
+    CHECK_EQ(tabsOf(moved).tabCount(), 0);
+    f.app.simulateWindowMove(moved, away); // And out again
+    CHECK_EQ(headers(tabsOf(target)), std::string("Other"));
+    CHECK_EQ(headers(tabsOf(moved)), std::string("One"));
+    CHECK(!tabsOf(target).isStripShown());
+    CHECK_EQ(opacity(), 1.0f);
+
+    // Esc, while it is in there
+    const SDL_Point place = positionOf(moved);
+    f.app.simulateWindowMove(moved, bar);
+    f.app.simulateWindowMoveEnd(moved, bar, true);
+    f.app.processEvents();
+    CHECK_EQ(headers(tabsOf(target)), std::string("Other"));
+    CHECK_EQ(headers(tabsOf(moved)), std::string("One"));
+    CHECK(positionOf(moved).x == place.x && positionOf(moved).y == place.y); // The system's to put back
+    CHECK_EQ(opacity(), 1.0f);
+    CHECK_EQ(calls.str(), std::string(""));
+
+    // Let go of there: told from the event loop, as the window may be closed
+    f.app.simulateWindowMove(moved, bar);
+    f.app.simulateWindowMoveEnd(moved, bar);
+    CHECK_EQ(calls.str(), std::string(""));
+    f.app.processEvents();
+    CHECK_EQ(calls.str(), std::string("moved out 0, target in 1"));
+    CHECK_EQ(headers(tabsOf(target)), std::string("Other|One"));
+
+    // With more than one tab, a window only moves
+    Window& third = window("Third", R"(<TabItem header="Third" />)", 100);
+    const SDL_Point thirdBar = offset(positionOf(third), 165, 16);
+    f.app.simulateWindowMove(target, thirdBar);
+    f.app.simulateWindowMoveEnd(target, thirdBar);
+    CHECK_EQ(tabsOf(target).tabCount(), 2);
+    CHECK_EQ(headers(tabsOf(third)), std::string("Third"));
+
+    // Its target closed on the way, nothing is left half done
+    f.app.simulateWindowMove(third, offset(positionOf(target), tabsOf(target).stripRect().x + tabsOf(target).stripRect().w + 10, 16));
+    CHECK_EQ(headers(tabsOf(target)), std::string("Other|One|Third"));
+    target.close();
+    f.app.simulateWindowMove(third, away);
+    f.app.simulateWindowMoveEnd(third, away);
+    f.app.processEvents();
+    CHECK_EQ(SDL_GetWindowOpacity(third.sdlWindow()), 1.0f);
+
+    // A title longer than the tabs that replace it: the tab stays where it came in
+    Window& wide = window("A title that is quite a bit longer than two short tabs are", R"(<TabItem header="W" />)", 900);
+    f.app.processEvents();
+    Window& last        = window("Last", R"(<TabItem header="L" />)", 100);
+    const SDL_Point end = offset(positionOf(wide), 300, 16);
+    for (int i = 0; i < 4; ++i) {
+        f.app.simulateWindowMove(last, offset(end, i % 2, 0));
+        CHECK_EQ(tabsOf(wide).tabCount(), 2);
+    }
+    f.app.simulateWindowMoveEnd(last, end, true);
 }

@@ -206,7 +206,18 @@ tabs->onTabMovedIn = [&](int index) { showDocument(index); };
   there, selected; releasing anywhere else leaves the window that followed
   the pointer where it is. Hidden strips (`strip="multiple"` with one tab, or
   `"never"`) take no tabs: switch them to `"always"` while there are other
-  windows to drag between, if one-tab windows should take tabs.
+  windows to drag between, if one-tab windows should take tabs. A strip that
+  another window covers there, of any program, takes none either (on Windows).
+- **In the title bar**: a strip in the
+  [title bar](window-chrome.md#widgets-in-the-title-bar) takes tabs from
+  the bar's left edge to 24 px past its own (or past the widget after them),
+  and with `strip="multiple"` and one tab, past the title shown in its place.
+  In the empty room beyond, a window or tab dragged there stays as it is. A window with one tab in its title bar is
+  itself that tab: moved by the title bar onto another window's, it becomes a
+  tab there, with everything below as for a dragged tab. The system moves
+  the window until then, so it snaps as ever (this needs `allowtearoff`; on
+  Windows only). In tests, `Application::simulateWindowMove()` and
+  `simulateWindowMoveEnd()` play it.
 - **Esc** cancels: the tab goes back to its place, the window made for it is
   closed (its `onClosed` runs), and a window that followed the pointer goes
   back to where it was.
@@ -278,8 +289,9 @@ toolbar->addChild(std::make_unique<velo::TabStrip>(tabs)); // Or from code
 
 A `TabStrip` shows the tabs of the tab control its `for` names (its `id`;
 the control can come later in the markup, as in the menu row above) wherever
-the strip is placed: in the [menu row](menus.md#a-widget-after-the-menus), a
-toolbar, or a grid cell beside the pages. The tab control then shows only its
+the strip is placed: in the
+[title bar](window-chrome.md#widgets-in-the-title-bar), where the tabs take no
+height, the [menu row](menus.md#a-widget-after-the-menus), a toolbar, or a grid cell beside the pages. The tab control then shows only its
 pages, as with a hidden strip: the selected page takes the whole control, with
 no line or pane.
 
@@ -296,7 +308,8 @@ Over a tab, the tooltip and context menu are its `TabItem`'s, or else the tab
 control's; over the rest of the strip, the strip's own.
 
 - It is as long as its tabs and as thick as the strip, unless it is stretched
-  (in the menu row it fills the rest of the row). The tabs scroll within it.
+  (in the menu row it fills the rest of the row; in the title bar it stops
+  where the bar must stay empty). The tabs scroll within it.
 - `strip` applies to it: with `multiple` and one tab, it takes no room, draws
   nothing and is no tab stop. It draws nothing while the tab control is hidden.
 - It draws only the tabs. The folder style's selected tab has no pane to
@@ -315,7 +328,7 @@ control's; over the rest of the strip, the strip's own.
 ## Limitations
 
 - Tabs have no icons. A tab dragged between windows can't be dropped onto
-  a hidden strip, there's no translucent preview of it while it is over
+  a hidden strip outside the title bar, there's no translucent preview of it while it is over
   another strip, and the drag doesn't scroll a strip whose tabs don't fit. There's no built-in key for closing a tab; give the window a
   menu item with a shortcut that calls `closeTab()`.
 - A strip whose tabs don't fit scrolls with the wheel and to the selected

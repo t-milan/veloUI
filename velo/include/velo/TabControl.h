@@ -489,8 +489,9 @@ private:
 // TAB STRIP (A Tab Control's Tabs, Placed Elsewhere)
 // ============================================================================
 // Shows the tabs of the TabControl it is bound to wherever it is placed, e.g.
-// in the menu bar's row (MenuBar::setTrailing()) or a toolbar, and the tab
-// control then shows only its pages. The tabs look and work as they would in
+// in the title bar (Window::setTitleBarWidget()), the menu bar's row
+// (MenuBar::setTrailing()) or a toolbar, and the tab control then shows only
+// its pages. The tabs look and work as they would in
 // the control: its placement, style, compact sizes, close buttons, max tab
 // width, reordering and renaming apply, and so do its callbacks. The strip
 // draws only the tabs, without the selector style's line or the folder style's
@@ -535,6 +536,7 @@ public:
     bool takesFocusAt(int x, int y) const override;
     Widget* contextTargetAt(int x, int y) override; // The TabItem of the tab at x, y
     SDL_Rect contextAnchor() const override;        // The selected tab, where it is visible
+    bool dragsWindowAt(int x, int y) const override { return !control_ || control_->tabAt(x, y) < 0; }
     bool handleEvent(const SDL_Event& e) override;
     bool handleKey(const SDL_KeyboardEvent& key) override;
     bool wantsTextInput() const override { return control_ && control_->isRenaming(); }

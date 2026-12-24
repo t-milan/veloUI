@@ -52,6 +52,7 @@ add_executable(velo_tests
     test_textstyles.cpp
     test_timechart.cpp
     test_titlebar.cpp
+    test_titlebar_widgets.cpp
     test_toggles.cpp
     test_treeview.cpp
     test_tooltip.cpp

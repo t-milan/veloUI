@@ -1,5 +1,8 @@
 #include "velo/TitleBar.h"
 
+#include <algorithm>
+#include <utility>
+
 namespace velo {
 
 // --- CaptionButton ---
@@ -81,6 +84,12 @@ TitleBar::~TitleBar() {
     if (iconSurface_) SDL_DestroySurface(iconSurface_);
 }
 
+void TitleBar::setTitle(const std::string& title) {
+    if (title_ == title) return;
+    title_ = title;
+    if (afterWidget_) invalidate(); // It moves with the title's end
+}
+
 void TitleBar::setIcon(SDL_Surface* icon) {
     releaseIconTexture();
     if (iconSurface_) SDL_DestroySurface(iconSurface_);
@@ -115,15 +124,90 @@ void TitleBar::setActive(bool active) {
     }
 }
 
+std::unique_ptr<Widget> TitleBar::replace(Widget*& slot, std::unique_ptr<Widget> widget) {
+    std::unique_ptr<Widget> old = slot ? removeChild(*slot) : nullptr;
+    slot                        = widget.get();
+    if (widget) addChild(std::move(widget));
+    return old;
+}
+
+std::unique_ptr<Widget> TitleBar::setWidget(std::unique_ptr<Widget> widget) {
+    slot_ = {0, 0, 0, 0};
+    return replace(widget_, std::move(widget));
+}
+
+std::unique_ptr<Widget> TitleBar::setAfterWidget(std::unique_ptr<Widget> widget) {
+    afterSlot_ = {0, 0, 0, 0};
+    return replace(afterWidget_, std::move(widget));
+}
+
+std::unique_ptr<Widget> TitleBar::setEndWidget(std::unique_ptr<Widget> widget) {
+    endSlot_ = {0, 0, 0, 0};
+    return replace(endWidget_, std::move(widget));
+}
+
+namespace {
+
+// Whether a press at x, y is for widget or one inside it, rather than on a bare part
+bool takesPress(const Widget& widget, int x, int y) {
+    if (!contains(widget.bounds, x, y) || !widget.isVisible()) return false;
+    if (const Widget* top = widget.topChildAt(x, y); top && takesPress(*top, x, y)) return true;
+    return !widget.dragsWindowAt(x, y) || widget.contextMenu() || !widget.toolTip().empty();
+}
+
+} // namespace
+
 bool TitleBar::isDragArea(int x, int y) const {
-    return x >= bounds.x && x < buttonsLeft() &&
-           y >= bounds.y && y < bounds.y + bounds.h;
+    if (x < bounds.x || x >= buttonsLeft() || y < bounds.y || y >= bounds.y + bounds.h) return false;
+    // Content cut off at the slot's end is not there
+    if (widget_ && contains(slot_, x, y) && takesPress(*widget_, x, y)) return false;
+    if (afterWidget_ && contains(afterSlot_, x, y) && takesPress(*afterWidget_, x, y)) return false;
+    return !(endWidget_ && contains(endSlot_, x, y) && takesPress(*endWidget_, x, y));
+}
+
+int TitleBar::contentOffset() const { return px(12) + (iconSurface_ ? px(kIconSize) + px(10) : 0); }
+
+SDL_Rect TitleBar::widgetArea() const {
+    const int left = bounds.x + contentOffset(), right = endSlot_.w > 0 ? endSlot_.x : buttonsLeft();
+    return {left, bounds.y, std::max(right - left, 0), bounds.h};
+}
+
+SDL_Rect TitleBar::headArea() const {
+    const SDL_Rect area = widgetArea();
+    int end             = area.x + (slot_.w > 0 ? slot_.w : std::min(titleWidth_, area.w));
+    if (afterSlot_.w > 0) end = afterSlot_.x + afterSlot_.w;
+    return {bounds.x, bounds.y, end - bounds.x, bounds.h};
+}
+
+int TitleBar::fixedWidth() const { return contentOffset() + px(kDragRoom) + buttonCount() * px(kButtonWidth); }
+
+int TitleBar::leastWidth() const {
+    return fixedWidth() + (afterWidget_ ? afterWidget_->desiredSize().x : 0) + (endWidget_ ? endWidget_->desiredSize().x : 0);
 }
 
 int TitleBar::minimumWidth(const LayoutContext& ctx) const {
-    const int icon  = iconSurface_ ? kIconSize + 10 : 0;
-    const int title = ctx.textSize(title_, ctx.chromeFont()).x;
-    return title + scaled(12 + icon + 8 + buttonCount() * kButtonWidth, ctx.scale);
+    const int icon   = iconSurface_ ? kIconSize + 10 : 0;
+    const int height = scaled(kHeight, ctx.scale);
+    const int widget = widget_ ? widget_->measure(ctx, {kUnbounded, height}).x : 0;
+    const int after  = afterWidget_ ? afterWidget_->measure(ctx, {kUnbounded, height}).x : 0;
+    const int end    = endWidget_ ? endWidget_->measure(ctx, {kUnbounded, height}).x : 0;
+    const int middle = widget > 0 ? widget : ctx.textSize(title_, ctx.chromeFont()).x;
+    const int empty  = (widget > 0 || after > 0 ? kDragRoom : 0) + (widget > 0 ? 0 : kTitleGap);
+    return middle + after + end + scaled(12 + icon + empty + buttonCount() * kButtonWidth, ctx.scale);
+}
+
+SDL_Point TitleBar::measureContent(const LayoutContext& ctx, SDL_Point available) {
+    const int height = px(kHeight);
+    for (CaptionButton* button : {close_, maximize_, minimize_}) {
+        if (button) button->measure(ctx);
+    }
+    titleWidth_ = ctx.textSize(title_, ctx.chromeFont()).x;
+    // The main widget last: it gets what the others and the empty stretch leave
+    int room = shrink(available.x, fixedWidth());
+    if (endWidget_) room = shrink(room, endWidget_->measure(ctx, {room, height}).x);
+    if (afterWidget_) room = shrink(room, afterWidget_->measure(ctx, {room, height}).x);
+    if (widget_) widget_->measure(ctx, {room, height});
+    return {0, height}; // As wide as its window
 }
 
 void TitleBar::layout(const SDL_Rect& available) {
@@ -137,6 +221,23 @@ void TitleBar::layout(const SDL_Rect& available) {
         x -= buttonWidth;
         button->layout({x, bounds.y, buttonWidth, bounds.h});
     }
+
+    int room         = std::max(bounds.w - fixedWidth(), 0);
+    const int height = bounds.h, top = bounds.y;
+    const auto take  = [&room](const Widget* widget) { // Null or hidden: nothing
+        const int w = widget ? std::clamp(widget->desiredSize().x, 0, room) : 0;
+        room -= w;
+        return w;
+    };
+    const int end = take(endWidget_);
+    endSlot_      = {buttonsLeft() - end, top, end, height};
+    const int after = take(afterWidget_);
+    slot_           = {bounds.x + contentOffset(), top, take(widget_), height};
+    const int before = slot_.w > 0 ? slot_.w : std::min(titleWidth_ + px(kTitleGap), room);
+    afterSlot_       = {slot_.x + before, top, after, height};
+    if (endWidget_) endWidget_->arrange(endSlot_);
+    if (afterWidget_) afterWidget_->arrange(afterSlot_);
+    if (widget_) widget_->arrange(slot_);
 }
 
 void TitleBar::render(RenderContext& ctx) {
@@ -161,11 +262,14 @@ void TitleBar::render(RenderContext& ctx) {
         x += size + px(10);
     }
 
-    // Title, clipped only when it would run under the caption buttons
-    SDL_Color color = active_ ? ctx.theme.titleText : ctx.theme.titleTextInactive;
-    titleCache_.update(ctx, title_, color, ctx.captionFont);
-    SDL_Rect clip = {x, bounds.y, buttonsLeft() - px(8) - x, bounds.h};
-    if (titleCache_.texture && clip.w > 0) {
+    // Title, clipped only when it would run under the next widget or the caption
+    // buttons; not while a widget is in its place
+    const SDL_Color color = active_ ? ctx.theme.titleText : ctx.theme.titleTextInactive;
+    const bool titled     = slot_.w <= 0;
+    if (titled) titleCache_.update(ctx, title_, color, ctx.captionFont);
+    const int next        = afterSlot_.w > 0 ? afterSlot_.x : endSlot_.w > 0 ? endSlot_.x : buttonsLeft();
+    const SDL_Rect clip   = {x, bounds.y, next - px(kTitleGap) - x, bounds.h};
+    if (titled && titleCache_.texture && clip.w > 0) {
         SDL_Rect dst = {x, bounds.y + (bounds.h - titleCache_.height) / 2, titleCache_.width, titleCache_.height};
         if (titleCache_.width > clip.w || titleCache_.height > clip.h) {
             ClipScope scope(ctx.renderer, clip);
@@ -175,7 +279,25 @@ void TitleBar::render(RenderContext& ctx) {
         }
     }
 
-    Widget::render(ctx); // Caption buttons
+    for (CaptionButton* button : {minimize_, maximize_, close_}) {
+        if (button) button->render(ctx);
+    }
+
+    // The widgets' texts and monochrome icons have the title's color, and dim
+    // with it while the window is inactive
+    const SDL_Color primary = ctx.theme.textPrimary, secondary = ctx.theme.textSecondary;
+    ctx.theme.textPrimary = color;
+    if (!active_) ctx.theme.textSecondary = color;
+    const auto draw = [&ctx](Widget* widget, const SDL_Rect& slot) {
+        if (!widget || !widget->isVisible() || slot.w <= 0) return;
+        ClipScope scope(ctx.renderer, slot);
+        if (!scope.empty()) widget->render(ctx);
+    };
+    draw(widget_, slot_);
+    draw(afterWidget_, afterSlot_);
+    draw(endWidget_, endSlot_);
+    ctx.theme.textPrimary   = primary;
+    ctx.theme.textSecondary = secondary;
 }
 
 // --- Window hit test ---

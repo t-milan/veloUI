@@ -1,5 +1,7 @@
 #pragma once
 
+#include "PlatformChrome.h"
+
 #include <SDL3/SDL.h>
 
 #include <string>
@@ -22,12 +24,20 @@ namespace detail {
 // that control, driven from here), or floating in the window that follows the
 // pointer, which is either made for it (onTabTearOff) or, for a window's only
 // tab, its own window.
+//
+// A window dragged by its title bar is moved by the system, which keeps the
+// mouse until the end (and offers its snapping). If its only tab is in that
+// title bar, a drag of it starts as the pointer comes over another strip:
+// the system goes on moving the window, invisible while the tab is in a strip.
 class TabDrag {
 public:
     // From a tab control whose reorder drag went far enough across its strip;
     // pointer in window coordinates. Returns false, changing nothing, if the
     // tab can't tear off (refused, or a drag is going on already).
     static bool begin(TabControl& control, SDL_Point pointer);
+
+    // The system moves window, or has moved it: see watchWindowMoves()
+    static void windowMoved(Window& window, WindowMove what, SDL_Point screen);
 
     // An event for any window while the drag lasts; true if it was used up.
     // done() is true once the drag has ended (and its callbacks have run).
@@ -44,6 +54,8 @@ public:
 private:
     TabDrag(Application& app, TabControl& origin);
 
+    void takeHints();
+    bool windowsOpen() const; // Those it needs
     SDL_Point screenPointer(const SDL_Event& event) const;
     void move(SDL_Point screen);
     void attach(TabControl& target, SDL_Point screen); // Into target's strip, from the floating window
@@ -56,6 +68,7 @@ private:
     void restoreHints();
     void end(); // Lets go of the hints; done() from now on
     bool stillOver(const TabControl& control, SDL_Point screen) const;
+    static SDL_Rect dropArea(const TabControl& control); // Where its strip takes a tab, in its window; empty for nowhere
     TabControl* targetAt(SDL_Point screen) const; // A strip of the group under the pointer; null if none
     bool isOpen(const Window* window) const;      // One of the application's, still open
 
@@ -75,7 +88,10 @@ private:
     SDL_Point grab_        = {0, 0};  // The pointer from the floating window's top-left
     SDL_Point startPosition_ = {0, 0}; // Where the floating window was, if it is input_
     bool wasMaximized_     = false;   // It was maximized, and restored for the drag
+    SDL_Rect entered_      = {0, 0, 0, 0}; // holder_'s dropArea() as the tab went in, in its window
     int grabAlong_         = 0;       // The pointer along the tab, from its start
+    bool systemMoves_      = false;   // The system moves floating_, the window dragged by its title bar
+    bool released_         = false;   // By the system: finish() is to come
     bool done_             = false;
 
     // Windows shown and raised during the drag don't take the keyboard focus

@@ -52,6 +52,8 @@ public:
     void setRowSpacing(int spacing) { setField(rowSpacing_, spacing); }
     void setColumnSpacing(int spacing) { setField(columnSpacing_, spacing); }
 
+    bool dragsWindowAt(int, int) const override { return true; }
+
     bool handleEvent(const SDL_Event& e) override;
     void layout(const SDL_Rect& rect) override;
     void offsetBounds(int dx, int dy) override;

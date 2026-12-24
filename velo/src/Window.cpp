@@ -3,6 +3,7 @@
 #include "DragSession.h"
 #include "OleDragDrop.h"
 #include "PlatformChrome.h"
+#include "TabDrag.h"
 #include "ToolTip.h"
 #include "velo/Application.h"
 #include "velo/Icon.h"
@@ -145,6 +146,10 @@ Widget* widgetAt(Widget& widget, int x, int y) {
     return &widget;
 }
 
+[[noreturn]] void failSystemChrome() {
+    throw std::logic_error("A window with system chrome can't have title bar widgets");
+}
+
 Uint32 buttonMask(Uint8 button) { return button >= 1 && button <= 32 ? SDL_BUTTON_MASK(button) : 0; }
 
 // The first enabled, shown scroll viewer in markup order
@@ -180,6 +185,7 @@ Window::Window(Application& app, UIDocument document, Window* parent, const Wind
     if (doc_.menu) doc_.menu->host_ = this;
 
     const bool customChrome = doc_.customChrome;
+    if (!customChrome && (doc_.titleBarWidget || doc_.titleBarAfterWidget || doc_.titleBarEndWidget)) failSystemChrome();
     const bool dialog       = parent_ != nullptr;
 
     // The scale where the window will open: on its parent's display, the
@@ -290,6 +296,12 @@ Window::Window(Application& app, UIDocument document, Window* parent, const Wind
         detail::styleBorderlessWindow(window_);
         SDL_SetWindowHitTest(window_, &Window::hitTest, this);
         if (doc_.resizable) detail::installBorderlessMaximizeFix(window_);
+        // Dragged by the title bar, a window can go into another's tabs
+        if (!parent_) {
+            detail::watchWindowMoves(window_, [](void* data, detail::WindowMove what, SDL_Point screen) {
+                detail::TabDrag::windowMoved(*static_cast<Window*>(data), what, screen);
+            }, this);
+        }
     }
     if (doc_.menu && createPopup()) doc_.menu->dropdownInWindow = false;
     updatePopupArea();
@@ -384,7 +396,11 @@ void Window::replaceRenderer(const SDL_Event& event) {
 
 void Window::createTitleBar() {
     // Dialogs can't be minimized on their own; fixed-size windows can't be maximized
-    titleBar_ = std::make_unique<TitleBar>(doc_.title, parent_ == nullptr, doc_.resizable);
+    titleBar_        = std::make_unique<TitleBar>(doc_.title, parent_ == nullptr, doc_.resizable);
+    titleBar_->host_ = this;
+    titleBar_->setWidget(std::move(doc_.titleBarWidget));
+    titleBar_->setAfterWidget(std::move(doc_.titleBarAfterWidget));
+    titleBar_->setEndWidget(std::move(doc_.titleBarEndWidget));
     titleBar_->onMinimize       = [this]() { SDL_MinimizeWindow(window_); };
     titleBar_->onToggleMaximize = [this]() {
         if (SDL_GetWindowFlags(window_) & SDL_WINDOW_MAXIMIZED) {
@@ -424,6 +440,7 @@ bool Window::updateScale(bool resizeWindow) {
     // read first, as a larger minimum size grows the window at once.
     int w, h;
     SDL_GetWindowSize(window_, &w, &h);
+    if (titleBar_) titleBar_->measure(layoutCtx_); // The minimum follows its sizes; laid out below
     updateMinimumSize(); // Before resizing: the old one could keep the window from shrinking
     const SDL_WindowFlags flags = SDL_GetWindowFlags(window_);
     if (resizeWindow && !(flags & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_FULLSCREEN))) {
@@ -444,7 +461,9 @@ bool Window::updateScale(bool resizeWindow) {
 void Window::updateMinimumSize() {
     if (!titleBar_ || !doc_.resizable) return;
     const int chromeHeight = scaled(TitleBar::kHeight, scale_) + (doc_.menu ? scaled(MenuBar::kHeight, scale_) : 0);
-    SDL_SetWindowMinimumSize(window_, scaled(TitleBar::kButtonWidth * 3 + 120, scale_), chromeHeight + scaled(60, scale_));
+    leastWidth_ = titleBar_->leastWidth(); // First: growing the window lays it out
+    SDL_SetWindowMinimumSize(window_, std::max(scaled(TitleBar::kButtonWidth * 3 + 120, scale_), leastWidth_),
+                             chromeHeight + scaled(60, scale_));
 }
 
 SDL_Surface* Window::renderIcon(int size) const {
@@ -488,6 +507,21 @@ void Window::setTitle(const std::string& title) {
     SDL_SetWindowTitle(window_, title.c_str());
     if (titleBar_) titleBar_->setTitle(title);
     dirty_ = true;
+}
+
+std::unique_ptr<Widget> Window::setTitleBarWidget(std::unique_ptr<Widget> widget) {
+    if (!titleBar_) failSystemChrome();
+    return titleBar_->setWidget(std::move(widget));
+}
+
+std::unique_ptr<Widget> Window::setTitleBarAfterWidget(std::unique_ptr<Widget> widget) {
+    if (!titleBar_) failSystemChrome();
+    return titleBar_->setAfterWidget(std::move(widget));
+}
+
+std::unique_ptr<Widget> Window::setTitleBarEndWidget(std::unique_ptr<Widget> widget) {
+    if (!titleBar_) failSystemChrome();
+    return titleBar_->setEndWidget(std::move(widget));
 }
 
 Window& Window::openDialog(std::string_view markup) {
@@ -814,7 +848,7 @@ void Window::dispatch(const SDL_Event& input) {
         if (event.button.button == SDL_BUTTON_LEFT) {
             focusAt(x, y, false);
         } else if (rightButton) {
-            rightPress_ = (doc_.root && contains(doc_.root->bounds, x, y)) || (trailing && contains(trailing->bounds, x, y));
+            rightPress_   = (doc_.root && contains(doc_.root->bounds, x, y)) || chromeWidgetAt(x, y);
             rightPressAt_ = {x, y};
             focusAt(x, y, true);
         } else if ((event.button.button == SDL_BUTTON_X1 || event.button.button == SDL_BUTTON_X2) &&
@@ -980,11 +1014,12 @@ void Window::reveal(Widget& widget) {
 
 void Window::refreshHover() {
     if (SDL_GetMouseFocus() != window_) return;
-    Widget* trailing     = menuTrailing();
-    const bool toTrailing = trailing && trailing->isEnabled() && trailing->isVisible() &&
-                            !(doc_.menu && doc_.menu->capturesInput());
+    Widget* trailing      = menuTrailing();
+    const bool menuOpen   = doc_.menu && doc_.menu->capturesInput();
+    const bool toTrailing = trailing && trailing->isEnabled() && trailing->isVisible() && !menuOpen;
+    const bool toTitleBar = showsTitleBar() && (titleBarWidget() || titleBarAfterWidget() || titleBarEndWidget()) && !menuOpen;
     const bool toRoot     = doc_.root && doc_.root->isEnabled() && doc_.root->isVisible();
-    if (!toTrailing && !toRoot) return;
+    if (!toTrailing && !toTitleBar && !toRoot) return;
     SDL_Event motion = pointerOutside(SDL_GetWindowID(window_));
     if (hasGlobalPointer()) {
         SDL_GetMouseState(&motion.motion.x, &motion.motion.y);
@@ -994,6 +1029,7 @@ void Window::refreshHover() {
         motion.motion.y = static_cast<float>(tipPointer_.y);
     }
     pointerInput(motion); // Another widget's tooltip may apply now
+    if (toTitleBar) dirty_ |= titleBar_->handleEvent(motion);
     if (toTrailing) dirty_ |= trailing->handleEvent(motion);
     if (toRoot) dirty_ |= doc_.root->handleEvent(motion);
 }
@@ -1018,9 +1054,19 @@ Widget* Window::menuTrailing() const {
     return doc_.menu ? doc_.menu->trailing() : nullptr;
 }
 
+std::array<Widget*, 4> Window::chromeWidgets() const {
+    return {titleBarWidget(), titleBarAfterWidget(), titleBarEndWidget(), menuTrailing()};
+}
+
+Widget* Window::chromeWidgetAt(int x, int y) const {
+    for (Widget* widget : chromeWidgets()) {
+        if (widget && contains(widget->bounds, x, y)) return widget; // Not one in a hidden bar: it has no size
+    }
+    return nullptr;
+}
+
 Widget* Window::contentAt(int x, int y) const {
-    Widget* trailing = menuTrailing();
-    if (trailing && contains(trailing->bounds, x, y)) return widgetAt(*trailing, x, y);
+    if (Widget* chrome = chromeWidgetAt(x, y)) return widgetAt(*chrome, x, y);
     return doc_.root ? widgetAt(*doc_.root, x, y) : nullptr;
 }
 
@@ -1084,8 +1130,8 @@ bool Window::moveFocus(bool backward) {
 
 Widget* Window::nextTabStop(bool backward) const {
     std::vector<Widget*> stops;
-    if (Widget* trailing = menuTrailing(); trailing && trailing->isEnabled() && trailing->isVisible()) {
-        collectTabStops(*trailing, focus_, stops); // The menu row comes first
+    for (Widget* widget : chromeWidgets()) { // The title bar and the menu row come first
+        if (widget && widget->isEnabled() && widget->isVisible()) collectTabStops(*widget, focus_, stops);
     }
     if (doc_.root) collectTabStops(*doc_.root, focus_, stops);
     const auto current = std::find(stops.begin(), stops.end(), focus_);
@@ -1100,10 +1146,10 @@ Widget* Window::nextTabStop(bool backward) const {
 }
 
 void Window::focusAt(int x, int y, bool rightClick) {
-    Widget* trailing = menuTrailing();
-    Widget* widget   = trailing && contains(trailing->bounds, x, y) ? focusableAt(*trailing, x, y)
-                       : doc_.root                                   ? focusableAt(*doc_.root, x, y)
-                                                                     : nullptr;
+    Widget* chrome = chromeWidgetAt(x, y);
+    Widget* widget = chrome      ? focusableAt(*chrome, x, y)
+                     : doc_.root ? focusableAt(*doc_.root, x, y)
+                                 : nullptr;
     if (!widget) return; // Clicking where nothing takes focus keeps it, as in native dialogs
     if (rightClick && !widget->takesFocusOnRightClick()) return;
     focusOn(widget);     // Without scrolling it into view: the press that follows must land where it was aimed
@@ -1204,6 +1250,7 @@ void Window::setFullscreen(bool fullscreen) {
 
 void Window::applyFullscreen(bool fullscreen) {
     fullscreen_ = fullscreen;
+    if (titleBar_) titleBar_->setVisible(!fullscreen); // Its widgets with it: no focus, no size
     if (doc_.menu) doc_.menu->close();
     closeContextMenu();
     hideToolTip(false);
@@ -1803,6 +1850,11 @@ void Window::updateLayout() {
 }
 
 void Window::layoutWindow(int w, int h) {
+    layoutPasses(w, h);
+    if (titleBar_ && titleBar_->leastWidth() != leastWidth_) updateMinimumSize();
+}
+
+void Window::layoutPasses(int w, int h) {
     // Callbacks raised during layout run once it is done; if they change
     // widgets, the window lays out again, a few times at most
     constexpr int kPasses = 4;
@@ -1817,9 +1869,8 @@ void Window::layoutWindow(int w, int h) {
 void Window::layoutTrees(int w, int h) {
     inLayout_      = true;
     int contentTop = 0;
-    if (showsTitleBar()) {
-        titleBar_->measure(layoutCtx_); // Takes the scale
-        titleBar_->layout({0, 0, w, scaled(TitleBar::kHeight, scale_)});
+    if (titleBar_) { // Hidden in fullscreen: no size
+        layoutTree(*titleBar_, {0, 0, w, scaled(TitleBar::kHeight, scale_)}, layoutCtx_);
         contentTop = titleBar_->bounds.h;
     }
     if (doc_.menu) {
@@ -1919,7 +1970,7 @@ void Window::removing(Widget& subtree) {
             if (inside(owner)) owner = nullptr;
         }
     }
-    std::vector<Widget*> pending = {doc_.root.get(), doc_.menu.get()}; // The menu bar for its trailing widget
+    std::vector<Widget*> pending = {doc_.root.get(), doc_.menu.get(), titleBar_.get()}; // The bars for their widgets
     while (!pending.empty()) {
         Widget* widget = pending.back();
         pending.pop_back();
@@ -2058,20 +2109,24 @@ void Window::renderFrame(bool main, bool popups) {
     }
 }
 
-SDL_HitTestResult SDLCALL Window::hitTest(SDL_Window* window, const SDL_Point* point, void* data) {
-    auto* self = static_cast<Window*>(data);
+SDL_HitTestResult SDLCALL Window::hitTest(SDL_Window*, const SDL_Point* point, void* data) {
+    return static_cast<Window*>(data)->hitTestAt(*point);
+}
+
+SDL_HitTestResult Window::hitTestAt(SDL_Point at) const {
+    if (!titleBar_ || !open_) return SDL_HITTEST_NORMAL;
     // While a menu or a popup has the input, a click anywhere (even on the title
     // bar or an edge) must reach it so it can close. With a dialog open, nothing
     // may move or resize the window, where the system doesn't disable it; nor
     // anything a fullscreen one.
-    if (self->fullscreen_ || (self->doc_.menu && self->doc_.menu->capturesInput()) ||
-        (self->focus_ && self->focus_->popup()) || self->openContextMenu() || self->hasDialog()) {
+    if (fullscreen_ || (doc_.menu && doc_.menu->capturesInput()) || (focus_ && focus_->popup()) || openContextMenu() ||
+        hasDialog()) {
         return SDL_HITTEST_NORMAL;
     }
     int w, h;
-    SDL_GetWindowSize(window, &w, &h);
-    const bool resizable = self->doc_.resizable && (SDL_GetWindowFlags(window) & SDL_WINDOW_MAXIMIZED) == 0;
-    return chromeHitTest(*self->titleBar_, point->x, point->y, w, h, resizable);
+    SDL_GetWindowSize(window_, &w, &h);
+    const bool resizable = doc_.resizable && (SDL_GetWindowFlags(window_) & SDL_WINDOW_MAXIMIZED) == 0;
+    return chromeHitTest(*titleBar_, at.x, at.y, w, h, resizable);
 }
 
 } // namespace velo

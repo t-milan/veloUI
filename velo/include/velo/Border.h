@@ -61,6 +61,7 @@ public:
     void render(RenderContext& ctx) override;
     void layout(const SDL_Rect& rect) override;
     bool seeThrough() const override { return background_.kind == Paint::Kind::None; }
+    bool dragsWindowAt(int, int) const override { return true; }
 
 protected:
     SDL_Point measureContent(const LayoutContext& ctx, SDL_Point available) override;

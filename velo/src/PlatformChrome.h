@@ -33,6 +33,20 @@ void setDarkFrame(SDL_Window* window, bool dark);
 // rounded corners and a drop shadow on Windows 11. No-op elsewhere.
 void styleDropdownPopup(SDL_Window* popup);
 
+// The system moves a window dragged by its title bar, in a loop of its own
+// that the event loop only gets control back from at the end. On Windows,
+// tells how such a move by the mouse goes, from inside that loop: the pointer
+// moved (on the screen), time passed (every few ms), and it ended, with the
+// button released or cancelled (Esc, or another program came to the front),
+// which puts the window back. Nothing elsewhere.
+enum class WindowMove { Moving, Tick, Released, Cancelled };
+void watchWindowMoves(SDL_Window* window, void (*moved)(void* data, WindowMove what, SDL_Point screen), void* data);
+
+// Whether another window, but for ignored and target's own popups, covers
+// target at a point of the screen. False on platforms other than Windows and
+// for windows without a Windows handle.
+bool isCoveredAt(SDL_Window* target, SDL_Point screen, SDL_Window* ignored);
+
 // Whether the window is the one Windows has in the foreground, e.g. after
 // SDL_RaiseWindow(), which Windows may refuse. True elsewhere, and for
 // windows without a Windows handle (SDL's dummy video driver).

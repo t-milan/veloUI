@@ -459,6 +459,15 @@ DropResult Application::simulateDrop() { return drag_->simulateDrop(); }
 
 DropResult Application::simulateDrop(DragData data) { return drag_->simulateDrop(std::move(data)); }
 
+void Application::simulateWindowMove(Window& window, SDL_Point screen) {
+    detail::TabDrag::windowMoved(window, detail::WindowMove::Moving, screen);
+    detail::TabDrag::windowMoved(window, detail::WindowMove::Tick, screen);
+}
+
+void Application::simulateWindowMoveEnd(Window& window, SDL_Point screen, bool cancelled) {
+    detail::TabDrag::windowMoved(window, cancelled ? detail::WindowMove::Cancelled : detail::WindowMove::Released, screen);
+}
+
 bool Application::animations() const {
     return animations_ ? *animations_ : detail::systemAnimates();
 }

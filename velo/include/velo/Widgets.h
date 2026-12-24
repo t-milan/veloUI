@@ -23,6 +23,7 @@ public:
     void setPadding(int padding) { setField(padding_, padding); }
     void setSpacing(int spacing) { setField(spacing_, spacing); }
 
+    bool dragsWindowAt(int, int) const override { return true; }
     void layout(const SDL_Rect& rect) override;
     bool seeThrough() const override { return true; } // Draws nothing of its own
 
@@ -59,6 +60,8 @@ public:
 
     void setText(const std::string& newText);
     const std::string& getText() const { return text; }
+
+    bool dragsWindowAt(int, int) const override { return true; }
 
     void setTone(Tone newTone);
     void setColor(SDL_Color newColor);

@@ -46,6 +46,12 @@ struct UIDocument {
 
     std::unique_ptr<Widget> root;
     std::unique_ptr<MenuBar> menu; // From a <Menu> element; null if the window has none
+    // From a <TitleBar> element, null if there are none: the window's title bar
+    // takes them as the window opens (see Window::setTitleBarWidget()), and a
+    // window with system chrome throws std::logic_error for them
+    std::unique_ptr<Widget> titleBarWidget;
+    std::unique_ptr<Widget> titleBarAfterWidget;
+    std::unique_ptr<Widget> titleBarEndWidget;
     std::unordered_map<std::string, Widget*> idRegistry;
 
     template <typename T>

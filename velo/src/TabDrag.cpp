@@ -47,6 +47,12 @@ bool hasGlobalPointer() {
     return driver && std::strcmp(driver, "dummy") != 0 && std::strcmp(driver, "offscreen") != 0;
 }
 
+// Whether the strip of tabs is in its window's title bar
+bool inTitleBar(const TabControl& tabs) {
+    const Window* window = tabs.window();
+    return window && tabs.tabStrip() && window->titleBarWidget() == tabs.tabStrip();
+}
+
 // Where the pointer goes in the window of tabs, as far along the tab at index
 // as it was pressed (along), across its middle; fallback if the tab isn't shown
 SDL_Point grabIn(const TabControl& tabs, int index, int along, SDL_Point fallback) {
@@ -80,14 +86,7 @@ bool TabDrag::begin(TabControl& control, SDL_Point pointer) {
     drag->grabAlong_    = control.grab_;
     const int index     = control.selected_;
 
-    // Windows shown and raised from now on don't take the focus, and the mouse, from this one
-    drag->hintsSet_     = true;
-    drag->hadShowHint_  = SDL_GetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN) != nullptr;
-    drag->hadRaiseHint_ = SDL_GetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_RAISED) != nullptr;
-    if (drag->hadShowHint_) drag->showHint_ = SDL_GetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN);
-    if (drag->hadRaiseHint_) drag->raiseHint_ = SDL_GetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_RAISED);
-    SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN, "0");
-    SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_RAISED, "0");
+    drag->takeHints();
 
     if (control.tabCount() == 1) {
         // Nothing to tear off from: the window follows the pointer
@@ -137,17 +136,99 @@ bool TabDrag::begin(TabControl& control, SDL_Point pointer) {
         drag->madeWindow_   = true;
 
         // The pointer stays over the tab, as far along it as it was; with no
-        // strip shown there, as far into the window as it was
+        // strip shown there, as far into the window as it was, or on the title
+        // bar that the strip would be in
         made->updateLayout();
-        drag->grab_ = grabIn(*tabs, tabs->indexOf(*item), drag->grabAlong_, pointer);
+        SDL_Point into = pointer;
+        if (inTitleBar(*tabs)) {
+            const SDL_Rect bar = made->titleBar_->widgetArea();
+            into = {std::clamp(pointer.x, bar.x, bar.x + std::max(bar.w - 1, 0)), bar.y + bar.h / 2};
+        }
+        drag->grab_ = grabIn(*tabs, tabs->indexOf(*item), drag->grabAlong_, into);
         drag->placeFloating(screen);
     }
     app.tabDrag_ = std::move(drag);
     return true;
 }
 
+void TabDrag::windowMoved(Window& window, WindowMove what, SDL_Point screen) {
+    Application& app = window.application();
+    if (!app.tabDrag_ && what == WindowMove::Moving) {
+        if (!window.open_ || window.parent() || window.hasDialog()) return;
+        for (TabControl* tabs : tabControlsOf(window)) {
+            if (tabs->dragGroup.empty() || !tabs->allowTearOff || tabs->tabCount() != 1 || !tabs->selectedTab() ||
+                !tabs->isEnabled() || !inTitleBar(*tabs)) {
+                continue;
+            }
+            std::unique_ptr<TabDrag> drag(new TabDrag(app, *tabs));
+            drag->floating_ = &window;
+            if (!drag->targetAt(screen)) return; // Only a window on the move
+            drag->systemMoves_  = true;
+            drag->item_         = tabs->selectedTab();
+            drag->input_        = &window;
+            drag->originWindow_ = &window;
+            drag->originIndex_  = tabs->selectedIndex();
+            drag->floatingTabs_ = tabs;
+            drag->holder_       = tabs;
+            drag->holderWindow_ = &window;
+            drag->takeHints();
+            app.tabDrag_ = std::move(drag);
+            break;
+        }
+    }
+    TabDrag* drag = app.tabDrag_.get();
+    if (!drag || !drag->systemMoves_ || drag->floating_ != &window || drag->released_) return;
+    if (!drag->windowsOpen()) {
+        drag->abandon();
+        app.tabDrag_.reset();
+        return;
+    }
+    switch (what) {
+    case WindowMove::Moving:
+        drag->move(screen);
+        break;
+    case WindowMove::Tick:
+        app.runFrame(); // The event loop waits for the end of the move: the windows go on from here
+        break;
+    case WindowMove::Cancelled:
+        drag->cancel();
+        app.tabDrag_.reset();
+        break;
+    case WindowMove::Released:
+        // The callbacks may close the window, which is still being told of the
+        // move here: from the event loop
+        drag->released_ = true;
+        app.post([&app, drag, screen] {
+            if (app.tabDrag_.get() != drag) return;
+            if (drag->windowsOpen()) {
+                drag->finish(screen);
+            } else {
+                drag->abandon();
+            }
+            app.tabDrag_.reset();
+        });
+        break;
+    }
+}
+
+void TabDrag::takeHints() {
+    // Windows shown and raised from now on don't take the focus, and the mouse, from input_
+    hintsSet_     = true;
+    hadShowHint_  = SDL_GetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN) != nullptr;
+    hadRaiseHint_ = SDL_GetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_RAISED) != nullptr;
+    if (hadShowHint_) showHint_ = SDL_GetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN);
+    if (hadRaiseHint_) raiseHint_ = SDL_GetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_RAISED);
+    SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN, "0");
+    SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_RAISED, "0");
+}
+
+bool TabDrag::windowsOpen() const {
+    return isOpen(input_) && isOpen(holderWindow_) && isOpen(originWindow_) && isOpen(floating_);
+}
+
 bool TabDrag::handleEvent(const SDL_Event& event) {
-    if (!isOpen(input_) || !isOpen(holderWindow_) || !isOpen(originWindow_) || !isOpen(floating_)) {
+    if (systemMoves_) return false; // It has the mouse
+    if (!windowsOpen()) {
         abandon(); // A window it needs went
         return false;
     }
@@ -215,10 +296,12 @@ void TabDrag::attach(TabControl& target, SDL_Point screen) {
     std::unique_ptr<TabItem> tab = holder_->removeTab(holder_->indexOf(*item_));
     showFloating(false);
 
+    entered_ = dropArea(target);
     target.insertTab(std::move(tab));
     target.setSelectedIndex(target.indexOf(*item_));
     Window* window = target.window();
     window->updateLayout(); // Its header measured for the drag
+    if (systemMoves_) grabAlong_ = item_->size_ / 2; // It wasn't pressed: the pointer goes to its middle
     target.pressed_ = target.selected_;
     target.grab_    = std::clamp(grabAlong_, 0, std::max(item_->size_ - 1, 0));
     target.beginDrag();
@@ -239,8 +322,10 @@ void TabDrag::detach(SDL_Point screen) {
     holder_       = floatingTabs_;
     holderWindow_ = floating_;
     attached_     = false;
+    entered_      = {0, 0, 0, 0};
     showFloating(true);
     placeFloating(screen);
+    if (!madeWindow_) SDL_RaiseWindow(floating_->sdlWindow()); // Over the window it left, raised as the tab went in
 }
 
 void TabDrag::dragIn(TabControl& control, SDL_Point screen) {
@@ -297,7 +382,7 @@ void TabDrag::cancel() {
     Window* made = madeWindow_ ? floating_ : nullptr;
     if (!madeWindow_) {
         showFloating(true);
-        floating_->setPosition(startPosition_);
+        if (!systemMoves_) floating_->setPosition(startPosition_); // Else the system puts it back
         if (wasMaximized_) SDL_MaximizeWindow(floating_->sdlWindow());
     }
     end();
@@ -330,7 +415,7 @@ void TabDrag::showFloating(bool show) {
 }
 
 void TabDrag::placeFloating(SDL_Point screen) {
-    if (isOpen(floating_)) floating_->setPosition(minus(screen, grab_));
+    if (!systemMoves_ && isOpen(floating_)) floating_->setPosition(minus(screen, grab_));
 }
 
 void TabDrag::restoreHints() {
@@ -352,9 +437,25 @@ void TabDrag::end() {
     done_ = true;
 }
 
+SDL_Rect TabDrag::dropArea(const TabControl& control) {
+    // In the title bar a strip is only as long as its tabs: what is close to
+    // them takes a tab too, as does the title in place of a lone tab
+    const bool lone = !control.isStripShown() && control.stripVisibility() == TabControl::StripVisibility::Multiple;
+    if (inTitleBar(control) && control.tabStrip()->isVisible() && (control.isStripShown() || lone)) {
+        const TitleBar& bar = *control.window()->titleBar_;
+        const SDL_Rect room = bar.widgetArea();
+        SDL_Rect area       = bar.headArea();
+        area.w              = std::min(area.x + area.w + control.px(TabControl::kTearOffDistance), room.x + room.w) - area.x;
+        return area;
+    }
+    return control.stripRect(); // Empty while it is hidden
+}
+
 bool TabDrag::stillOver(const TabControl& control, SDL_Point screen) const {
-    const SDL_Rect strip = control.stripRect();
+    SDL_Rect strip = dropArea(control);
     if (strip.w <= 0 || strip.h <= 0) return false;
+    // The title it went in on may be longer than the tabs that came for it
+    if (inTitleBar(control) && entered_.w > strip.w) strip.w = entered_.w;
     const SDL_Point local = minus(screen, positionOf(*holderWindow_));
     const int distance    = control.px(TabControl::kTearOffDistance);
     const SDL_Rect near   = {strip.x - distance, strip.y - distance, strip.w + distance * 2, strip.h + distance * 2};
@@ -372,8 +473,9 @@ TabControl* TabDrag::targetAt(SDL_Point screen) const {
         SDL_GetWindowSize(window.sdlWindow(), &w, &h);
         if (local.x < 0 || local.y < 0 || local.x >= w || local.y >= h) continue;
         for (TabControl* tabs : tabControlsOf(window)) {
-            if (tabs->dragGroup != group_ || !tabs->isStripShown() || !tabs->isVisible() || !tabs->isEnabled()) continue;
-            if (contains(tabs->stripRect(), local.x, local.y)) return tabs;
+            if (tabs->dragGroup != group_ || !tabs->isVisible() || !tabs->isEnabled()) continue;
+            if (!contains(dropArea(*tabs), local.x, local.y)) continue;
+            if (!isCoveredAt(window.sdlWindow(), screen, floating_ ? floating_->sdlWindow() : nullptr)) return tabs;
         }
     }
     return nullptr;

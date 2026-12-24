@@ -426,7 +426,7 @@ constexpr std::string_view kBuiltInElements[] = {
     "Window", "Menu", "MenuItem", "Separator", "ContextMenu", "DropdownMenu", "HeaderContextMenu", "StackPanel", "Grid", "GridSplitter",
     "Border", "ScrollViewer", "Label", "Button", "FilterChip", "IconButton", "ProgressBar", "Slider", "TextBox", "TimeChart", "CheckBox", "RadioButton",
     "ComboBox", "Item", "TabControl", "TabItem", "TabStrip", "TreeView", "TreeViewItem", "ListView",
-    "ListViewColumn", "BreadcrumbBar", "Crumb",
+    "ListViewColumn", "BreadcrumbBar", "Crumb", "TitleBar", "TitleBarAfter", "TitleBarEnd",
 };
 
 void checkNoChildren(const MarkupNode& node) {
@@ -1091,6 +1091,12 @@ std::unique_ptr<Widget> failMisplacedListViewColumn(const MarkupNode& node, Buil
 std::unique_ptr<Widget> failMisplacedMenu(const MarkupNode& node, BuildContext&) {
     fail(node, "<Menu> must be a child of <Window>");
 }
+std::unique_ptr<Widget> failMisplacedTitleBar(const MarkupNode& node, BuildContext&) {
+    fail(node, "<TitleBar> must be a child of <Window>");
+}
+std::unique_ptr<Widget> failMisplacedTitleBarPart(const MarkupNode& node, BuildContext&) {
+    fail(node, element(node) + " must be inside a <TitleBar>");
+}
 std::unique_ptr<Widget> failMisplacedMenuChild(const MarkupNode& node, BuildContext&) {
     fail(node, element(node) + " must be inside a <Menu>");
 }
@@ -1140,6 +1146,9 @@ constexpr WidgetBuilderEntry kWidgetBuilders[] = {
     {"TabStrip",       &buildTabStrip},
     {"TextBox",        &buildTextBox},
     {"TimeChart",      &buildTimeChart},
+    {"TitleBar",       &failMisplacedTitleBar},
+    {"TitleBarAfter",  &failMisplacedTitleBarPart},
+    {"TitleBarEnd",    &failMisplacedTitleBarPart},
     {"TreeView",       &buildTreeView},
     {"TreeViewItem",   &failMisplacedTreeViewItem},
 };
@@ -1200,6 +1209,29 @@ std::unique_ptr<MenuBar> buildMenu(const MarkupNode& node, BuildContext& build) 
         }
     }
     return bar;
+}
+
+// The title bar's widgets: one element for the title's place, one in a
+// <TitleBarAfter> for the place after it, and one in a <TitleBarEnd> for the
+// place before the caption buttons
+void buildTitleBar(const MarkupNode& node, BuildContext& build) {
+    checkAttributes(node, {}, false);
+    if (!build.doc.customChrome) fail(node, "a <Window> with chrome=\"system\" can't have a <TitleBar>");
+    for (const auto& child : node.children) {
+        if (isContextMenu(child)) fail(child, "<TitleBar> can't have a <ContextMenu>: a right-click opens the system menu");
+        if (child.tag == "TitleBarAfter" || child.tag == "TitleBarEnd") {
+            auto& place = child.tag == "TitleBarEnd" ? build.doc.titleBarEndWidget : build.doc.titleBarAfterWidget;
+            if (place) fail(child, "a <TitleBar> can have only one " + element(child));
+            checkAttributes(child, {}, false);
+            if (child.children.size() != 1) fail(child, element(child) + " must contain one element");
+            place = buildWidget(child.children[0], build);
+        } else {
+            if (build.doc.titleBarWidget) {
+                fail(child, "a <TitleBar> can have only one element other than <TitleBarAfter> and <TitleBarEnd>");
+            }
+            build.doc.titleBarWidget = buildWidget(child, build);
+        }
+    }
 }
 
 std::unique_ptr<ContextMenu> buildContextMenu(const MarkupNode& node, BuildContext& build) {
@@ -1379,12 +1411,16 @@ UIDocument UIFactory::loadFromMarkup(std::string_view markup) {
                                      {{"software", RenderBackend::Software}, {"hardware", RenderBackend::Hardware}},
                                      "'software' or 'hardware'");
 
-    // An optional <Menu> plus one content element, in either order
+    // An optional <TitleBar> and <Menu> plus one content element, in any order
     BuildContext build{doc, {}};
+    bool titleBar = false;
     for (const auto& child : rootNode.children) {
         if (child.tag == "Menu") {
             if (doc.menu) fail(child, "a <Window> can have only one <Menu>");
             doc.menu = buildMenu(child, build);
+        } else if (child.tag == "TitleBar") {
+            if (std::exchange(titleBar, true)) fail(child, "a <Window> can have only one <TitleBar>");
+            buildTitleBar(child, build);
         } else {
             if (doc.root) {
                 fail(child, "a <Window> can have only one content element; put them in a panel such as <StackPanel>");

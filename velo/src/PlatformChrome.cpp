@@ -12,6 +12,7 @@
 #include <dwmapi.h>
 
 #include <algorithm>
+#include <memory>
 #include <utility>
 #endif
 
@@ -80,6 +81,102 @@ void installBorderlessMaximizeFix(SDL_Window* window) {
     // SetWindowSubclass is idempotent for the same (proc, id) and safely composable
     // with IMEs, overlays, and other window subclasses.
     SetWindowSubclass(hwnd, &chromeSubclassProc, kChromeSubclassId, 0);
+}
+
+namespace {
+
+constexpr UINT_PTR kMoveSubclassId = 0x56454C4D; // 'VELM'
+constexpr UINT_PTR kMoveTimerId    = 0x56454C4D;
+constexpr UINT kMoveTimerMs        = 15;
+
+struct MoveWatch {
+    void (*moved)(void* data, WindowMove what, SDL_Point screen);
+    void* data;
+    bool moving = false; // By the mouse, since the loop began; not a resize
+};
+
+bool leftButtonDown() { return (GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) & 0x8000) != 0; }
+
+LRESULT CALLBACK moveSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR data) {
+    auto* watch = reinterpret_cast<MoveWatch*>(data);
+    const auto tell = [watch](WindowMove what) {
+        POINT at{};
+        GetCursorPos(&at);
+        watch->moved(watch->data, what, {static_cast<int>(at.x), static_cast<int>(at.y)});
+    };
+    switch (msg) {
+    case WM_NCDESTROY:
+        RemoveWindowSubclass(hwnd, &moveSubclassProc, id);
+        delete watch;
+        break;
+    case WM_MOVING:
+        if (!watch->moving && leftButtonDown()) {
+            watch->moving = true;
+            SetTimer(hwnd, kMoveTimerId, kMoveTimerMs, nullptr);
+        }
+        if (watch->moving) tell(WindowMove::Moving);
+        break;
+    case WM_TIMER:
+        if (wParam != kMoveTimerId) break;
+        if (watch->moving) tell(WindowMove::Tick);
+        return 0;
+    case WM_EXITSIZEMOVE:
+        if (!std::exchange(watch->moving, false)) break;
+        KillTimer(hwnd, kMoveTimerId);
+        // Still held: Esc ended it, or the loss of the mouse
+        tell(leftButtonDown() ? WindowMove::Cancelled : WindowMove::Released);
+        break;
+    default: break;
+    }
+    return DefSubclassProc(hwnd, msg, wParam, lParam);
+}
+
+HWND handleOf(SDL_Window* window) {
+    return static_cast<HWND>(
+        SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
+}
+
+// Whether a window can be seen at a point, and takes the mouse there
+bool showsAt(HWND window, POINT at) {
+    if (!IsWindowVisible(window) || IsIconic(window)) return false;
+    const LONG_PTR style = GetWindowLongPtrW(window, GWL_EXSTYLE);
+    if (style & WS_EX_TRANSPARENT) return false; // An overlay that clicks go through
+    DWORD cloaked = 0; // On another virtual desktop, or a suspended app's
+    const DWORD kCloaked = 14, kFrameBounds = 9; // DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS
+    if (SUCCEEDED(DwmGetWindowAttribute(window, kCloaked, &cloaked, sizeof(cloaked))) && cloaked) return false;
+    if (style & WS_EX_TOPMOST) {
+        // The shell's own, such as the snap layouts it offers during the move
+        DWORD shell = 0, owner = 0;
+        GetWindowThreadProcessId(GetShellWindow(), &shell);
+        GetWindowThreadProcessId(window, &owner);
+        if (shell && shell == owner) return false;
+    }
+    RECT rect{}; // Without the invisible borders it is resized by
+    if (FAILED(DwmGetWindowAttribute(window, kFrameBounds, &rect, sizeof(rect)))) GetWindowRect(window, &rect);
+    return PtInRect(&rect, at) != FALSE;
+}
+
+} // namespace
+
+void watchWindowMoves(SDL_Window* window, void (*moved)(void* data, WindowMove what, SDL_Point screen), void* data) {
+    HWND hwnd = handleOf(window);
+    if (!hwnd) return;
+    auto watch = std::make_unique<MoveWatch>(MoveWatch{moved, data});
+    if (SetWindowSubclass(hwnd, &moveSubclassProc, kMoveSubclassId, reinterpret_cast<DWORD_PTR>(watch.get()))) {
+        watch.release(); // Goes with the window
+    }
+}
+
+bool isCoveredAt(SDL_Window* target, SDL_Point screen, SDL_Window* ignored) {
+    HWND hwnd = handleOf(target), skipped = ignored ? handleOf(ignored) : nullptr;
+    if (!hwnd) return false;
+    for (HWND above = GetWindow(hwnd, GW_HWNDPREV); above; above = GetWindow(above, GW_HWNDPREV)) {
+        if (above == skipped) continue;
+        const HWND owner = GetAncestor(above, GA_ROOTOWNER);
+        if (owner == hwnd || (skipped && owner == skipped)) continue;
+        if (showsAt(above, {screen.x, screen.y})) return true;
+    }
+    return false;
 }
 
 void styleBorderlessWindow(SDL_Window* window, bool rounded) {
@@ -284,6 +381,8 @@ void waitEventHighRes(Uint64 timeoutNs) {
     SDL_WaitEventTimeout(nullptr, ms);
 }
 void installBorderlessMaximizeFix(SDL_Window*) {}
+void watchWindowMoves(SDL_Window*, void (*)(void*, WindowMove, SDL_Point), void*) {}
+bool isCoveredAt(SDL_Window*, SDL_Point, SDL_Window*) { return false; }
 void styleBorderlessWindow(SDL_Window*, bool) {}
 void setDarkFrame(SDL_Window*, bool) {}
 void styleDropdownPopup(SDL_Window*) {}

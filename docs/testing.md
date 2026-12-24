@@ -23,6 +23,10 @@ ctest --test-dir build --output-on-failure
     Ctrl+wheel zooming; nested clipping
   - button hover/press/click logic and the built-in icon
   - the title bar: caption buttons, drag area, resize-edge hit testing
+  - widgets in the title bar: markup and its errors, the room they get and
+    leave empty, their bare parts dragging the window, the title showing or
+    not, tabs and an icon button used there, tab stops, drops, open menus and
+    dialogs, fullscreen, scales, the window's minimum width, dimming
   - the menu bar: markup, shortcut parsing, dropdown layout, mouse and
     keyboard navigation
   - long menus: a menu cut to its area scrolling with the wheel, the
@@ -290,6 +294,9 @@ real one (see [Drag and drop](drag-and-drop.md)):
   (also onto another window, or with other modifier keys),
   `simulateDragLeave()` and `simulateDrop()`. The targets see a `DragOver`
   whose `source` is null.
+- `Window::hitTestAt(at)` gives what the window tells the system is at a
+  point: `SDL_HITTEST_DRAGGABLE` where a press drags the window, a resize
+  edge, or `SDL_HITTEST_NORMAL` where input reaches its widgets.
 - Scrolling and expanding under a held drag follow the clock, as tooltips
   do: shorten the waits with `Application::setDragTimes({scrollDelay,
   expandDelay})`, then `SDL_Delay()` and `processEvents()`.
