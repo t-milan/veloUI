@@ -302,3 +302,9 @@ public API, even when it works around what VeloUI does.
   high DPI.
 
 Each guide in [docs](docs/README.md) ends with the limitations in its area.
+
+## License
+
+VeloUI is available under the [MIT license](LICENSE). It includes
+[NanoSVG](velo/third_party/nanosvg/LICENSE.txt) (zlib license) and uses SDL3 and
+SDL3_ttf (zlib license).
