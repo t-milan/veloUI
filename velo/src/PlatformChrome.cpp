@@ -1,5 +1,7 @@
 #include "PlatformChrome.h"
 
+#include <algorithm>
+
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -11,7 +13,6 @@
 #include <commctrl.h>
 #include <dwmapi.h>
 
-#include <algorithm>
 #include <memory>
 #include <utility>
 #endif
