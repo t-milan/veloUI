@@ -33,6 +33,11 @@ void setDarkFrame(SDL_Window* window, bool dark);
 // rounded corners and a drop shadow on Windows 11. No-op elsewhere.
 void styleDropdownPopup(SDL_Window* popup);
 
+// SDL puts an always-on-top window in front of the other such windows as the
+// pointer enters it. With this it stays behind them until it is clicked or
+// raised, as other programs' do. No-op on platforms other than Windows.
+void keepOrderOnHover(SDL_Window* window);
+
 // The system moves a window dragged by its title bar, in a loop of its own
 // that the event loop only gets control back from at the end. On Windows,
 // tells how such a move by the mouse goes, from inside that loop: the pointer

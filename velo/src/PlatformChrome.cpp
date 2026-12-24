@@ -136,6 +136,20 @@ HWND handleOf(SDL_Window* window) {
         SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
 }
 
+constexpr UINT_PTR kOrderSubclassId = 0x56454C48; // 'VELH'
+
+LRESULT CALLBACK orderSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR) {
+    if (msg == WM_NCDESTROY) RemoveWindowSubclass(hwnd, &orderSubclassProc, id);
+    if (msg == WM_WINDOWPOSCHANGING && (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST)) {
+        // As the pointer enters, SDL puts it at the position it has, in front.
+        // SDL_RaiseWindow() says not to move it, and a click activates it.
+        auto* change     = reinterpret_cast<WINDOWPOS*>(lParam);
+        const UINT flags = change->flags & (SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOMOVE | SWP_SHOWWINDOW);
+        if (flags == (SWP_NOACTIVATE | SWP_NOSIZE)) change->flags |= SWP_NOZORDER;
+    }
+    return DefSubclassProc(hwnd, msg, wParam, lParam);
+}
+
 // Whether a window can be seen at a point, and takes the mouse there
 bool showsAt(HWND window, POINT at) {
     if (!IsWindowVisible(window) || IsIconic(window)) return false;
@@ -157,6 +171,10 @@ bool showsAt(HWND window, POINT at) {
 }
 
 } // namespace
+
+void keepOrderOnHover(SDL_Window* window) {
+    if (HWND hwnd = handleOf(window)) SetWindowSubclass(hwnd, &orderSubclassProc, kOrderSubclassId, 0);
+}
 
 void watchWindowMoves(SDL_Window* window, void (*moved)(void* data, WindowMove what, SDL_Point screen), void* data) {
     HWND hwnd = handleOf(window);
@@ -381,6 +399,7 @@ void waitEventHighRes(Uint64 timeoutNs) {
     SDL_WaitEventTimeout(nullptr, ms);
 }
 void installBorderlessMaximizeFix(SDL_Window*) {}
+void keepOrderOnHover(SDL_Window*) {}
 void watchWindowMoves(SDL_Window*, void (*)(void*, WindowMove, SDL_Point), void*) {}
 bool isCoveredAt(SDL_Window*, SDL_Point, SDL_Window*) { return false; }
 void styleBorderlessWindow(SDL_Window*, bool) {}

@@ -105,6 +105,7 @@ once the window has laid out for the new scale.
 `setAlwaysOnTop(true)` (or `alwaysontop="true"` on `<Window>`) keeps a
 top-level window floating above other windows, e.g. for a tool palette or
 window switcher; `isAlwaysOnTop()` reports its state. No effect on a dialog.
+Of several such windows, the one clicked or raised last is in front.
 
 `Window::isActive()` says whether a window has the keyboard focus, as SDL
 last reported; a new window starts active. `onActivated` runs when a window

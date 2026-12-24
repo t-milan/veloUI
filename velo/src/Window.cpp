@@ -292,6 +292,7 @@ Window::Window(Application& app, UIDocument document, Window* parent, const Wind
     }
 
     detail::setDarkFrame(window_, ctx_.theme.isDark);
+    if (!parent_) detail::keepOrderOnHover(window_); // For while it is always on top
     if (titleBar_) {
         detail::styleBorderlessWindow(window_);
         SDL_SetWindowHitTest(window_, &Window::hitTest, this);
