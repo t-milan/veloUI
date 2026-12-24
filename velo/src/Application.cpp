@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstring>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -148,8 +149,13 @@ Application::Application(const char* fontPath, std::optional<Theme> theme)
     fontsFor(initialScale);
 
     // Repaint while the user drags a window edge: Windows runs a modal loop during
-    // resizing, so the event loop doesn't get control back until release.
-    SDL_AddEventWatch(&Application::liveResizeWatch, this);
+    // resizing, so the event loop doesn't get control back until release. Wayland
+    // and X11 have no such loop, and there SDL's surface still has the old size
+    // when the watch runs: the frame would show stretched to the new one.
+    const char* driver = SDL_GetCurrentVideoDriver();
+    if (!driver || (std::strcmp(driver, "wayland") != 0 && std::strcmp(driver, "x11") != 0)) {
+        SDL_AddEventWatch(&Application::liveResizeWatch, this);
+    }
     SingleInstance::attach(this);
     drag_ = std::make_unique<detail::DragSession>(*this);
 }
