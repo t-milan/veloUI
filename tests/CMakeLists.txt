@@ -35,6 +35,7 @@ add_executable(velo_tests
     test_menuicons.cpp
     test_menuscroll.cpp
 
+    test_mousebuttons.cpp
     test_moving.cpp
     test_overlap.cpp
     test_remove.cpp

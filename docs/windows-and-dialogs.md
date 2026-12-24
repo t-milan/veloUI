@@ -118,6 +118,19 @@ no text into a text box or a list view's type-ahead. `setTitle()` renames a wind
 `Application::processEvents()` handles the queued events once, without
 waiting, for driving VeloUI from another loop or tests.
 
+`onMouseBack` and `onMouseForward` run when the mouse's back or forward
+button, often at its side, is clicked anywhere in the window, for an app that
+goes from place to place as a browser does:
+
+```cpp
+window.onMouseBack    = [&] { goBack(); };
+window.onMouseForward = [&] { goForward(); };
+```
+
+They run on the button's release, as Windows' own apps take it, and leave the
+focus where it is. A press that closes a menu or a dropdown does only that, and
+one made while another button is held, as in a drag, does nothing.
+
 `onFileDropped(path, at)` runs for each file dropped on a window, e.g. from
 Explorer, with its UTF-8 path and where it was dropped, in window
 coordinates; not while the window has a dialog open, and not for a drop on a

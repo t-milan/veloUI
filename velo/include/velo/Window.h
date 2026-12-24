@@ -93,6 +93,13 @@ public:
     // navigation (Tab) nor a scroll viewer used. Return true if the key was handled.
     std::function<bool(const SDL_KeyboardEvent&)> onKeyDown;
 
+    // The mouse's back and forward buttons (often at its side), clicked
+    // anywhere in the window: on release, as Windows' own apps take them. Not
+    // while another button is held, and not for a press that a menu, a popup
+    // or a dialog took, as when it closed one.
+    std::function<void()> onMouseBack;
+    std::function<void()> onMouseForward;
+
     // A file dropped on the window, e.g. from Explorer: once per file, with its
     // path (UTF-8) and where it was dropped, in window coordinates. Not while
     // a dialog is open, and not for a drop on a widget that takes drops
@@ -438,6 +445,7 @@ private:
     std::vector<std::vector<Widget*>*> runningOwners_; // Those runPendingCommands() is going through now
     std::vector<Widget*> commandOwners_;
     bool rightPress_      = false; // The right button went down over the content, not to close a menu
+    Uint8 sidePress_      = 0;     // The back or forward button that went down likewise (SDL_BUTTON_X1, _X2)
     SDL_Point rightPressAt_ = {0, 0}; // Where it went down, for Widget::partMenuAt()
     void* dropTarget_     = nullptr; // The system's drop target for the window (OLE's); null without one
 

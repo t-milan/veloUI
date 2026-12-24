@@ -61,6 +61,8 @@ ctest --test-dir build --output-on-failure
     dragging, a lost release, removing the pressed widget
   - keyboard focus: Tab order, click to focus, button keys, default and
     cancel buttons, key routing with a menu bar
+  - the mouse's back and forward buttons: on release, anywhere in the
+    window, not with another button held or after closing a menu
   - disabled widgets: markup and inheritance; in windows no clicks, focus or
     Tab, the focus moving on, letting go of a press, Enter and Esc, radio
     groups, scroll viewers, combo boxes, disabled tabs and tab controls

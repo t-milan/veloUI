@@ -501,6 +501,7 @@ Window& Window::openDialog(UIDocument document) {
     closeContextMenu();
     releasePointer();
     buttonsHeld_ = 0; // The dialog gets the release
+    sidePress_   = 0;
     return app_.addWindow(std::move(document), this, nullptr);
 }
 
@@ -637,6 +638,7 @@ void Window::handleWindowEvent(const SDL_Event& event) {
             if (doc_.menu) doc_.menu->close(); // Native menus close when the window is deactivated
             closeContextMenu();
             buttonsHeld_ = 0; // The release may go elsewhere
+            sidePress_   = 0;
             keyMods_     = SDL_KMOD_NONE; // SDL lets go of the keys
             dirty_       = true;
         }
@@ -754,6 +756,7 @@ void Window::dispatch(const SDL_Event& input) {
     const bool rightButton = (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP) &&
                              event.button.button == SDL_BUTTON_RIGHT;
     if (rightButton && event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) rightPress_ = false; // Unless it reaches the content
+    if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) sidePress_ = 0; // Likewise; and any other press calls it off
 
     // While the focused widget's popup is open, all mouse input belongs to the
     // widget, including the click outside that closes the popup
@@ -814,6 +817,9 @@ void Window::dispatch(const SDL_Event& input) {
             rightPress_ = (doc_.root && contains(doc_.root->bounds, x, y)) || (trailing && contains(trailing->bounds, x, y));
             rightPressAt_ = {x, y};
             focusAt(x, y, true);
+        } else if ((event.button.button == SDL_BUTTON_X1 || event.button.button == SDL_BUTTON_X2) &&
+                   buttonsHeld_ == buttonMask(event.button.button)) {
+            sidePress_ = event.button.button;
         }
     }
     if (showsTitleBar()) dirty_ |= titleBar_->handleEvent(event);
@@ -823,6 +829,13 @@ void Window::dispatch(const SDL_Event& input) {
     // Context menus open on release, like native ones
     if (rightButton && event.type == SDL_EVENT_MOUSE_BUTTON_UP && std::exchange(rightPress_, false)) {
         openContextMenuAt(toPixel(event.button.x), toPixel(event.button.y));
+    }
+    if (event.type == SDL_EVENT_MOUSE_BUTTON_UP && sidePress_ && event.button.button == sidePress_) {
+        const auto& clicked = std::exchange(sidePress_, Uint8(0)) == SDL_BUTTON_X1 ? onMouseBack : onMouseForward;
+        if (clicked) {
+            clicked();
+            dirty_ = true;
+        }
     }
 }
 
