@@ -45,6 +45,42 @@ bool onWayland() {
     return driver && std::strcmp(driver, "wayland") == 0;
 }
 
+// Where Wayland's compositor puts a popup of window asked for at rect: moved to
+// stay on the screen. It is never drawn, so it doesn't show.
+bool probePopup(SDL_Window* window, SDL_Rect& rect) {
+    const SDL_PropertiesID props = SDL_CreateProperties();
+    SDL_SetPointerProperty(props, SDL_PROP_WINDOW_CREATE_PARENT_POINTER, window);
+    SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_TOOLTIP_BOOLEAN, true); // Takes no input
+    SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_CONSTRAIN_POPUP_BOOLEAN, true);
+    SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_HIDDEN_BOOLEAN, true);
+    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_X_NUMBER, rect.x);
+    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_Y_NUMBER, rect.y);
+    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, rect.w);
+    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, rect.h);
+    SDL_Window* popup = SDL_CreateWindowWithProperties(props);
+    SDL_DestroyProperties(props);
+    if (!popup) return false;
+    const bool placed = SDL_ShowWindow(popup) && SDL_GetWindowPosition(popup, &rect.x, &rect.y);
+    SDL_DestroyWindow(popup);
+    return placed;
+}
+
+// The part of the screen popups may cover, in window coordinates, on Wayland:
+// it doesn't tell where the window is, but moves popups to stay on the screen.
+// One asked for beyond the window's top left corner and one beyond its bottom
+// right corner tell where the screen ends there, or that there is ample room.
+// They are smaller than the screen, which they must fit on beside its panels.
+// Takes about 5 ms.
+bool probePopupArea(SDL_Window* window, SDL_Point screen, SDL_Rect& area) {
+    int w = 0, h = 0;
+    if (!SDL_GetWindowSize(window, &w, &h)) return false;
+    const SDL_Point size = {screen.x * 3 / 4, screen.y * 3 / 4};
+    SDL_Rect before = {-size.x, -size.y, size.x, size.y}, after = {w, h, size.x, size.y};
+    if (size.x <= 0 || size.y <= 0 || !probePopup(window, before) || !probePopup(window, after)) return false;
+    area = {before.x, before.y, after.x + after.w - before.x, after.y + after.h - before.y};
+    return area.w > 0 && area.h > 0;
+}
+
 bool isTabStop(const Widget& widget) {
     return widget.acceptsFocus() && widget.tabStop && widget.inTabOrder() && widget.bounds.w > 0 &&
            widget.bounds.h > 0 && widget.isEnabled() && widget.isVisible();
@@ -1533,6 +1569,7 @@ bool Window::openContextMenuFor(Widget& target, const SDL_Rect& anchor, bool byK
     }
     if (!owner) return false;
     ensurePopup(); // Before placing the menu: without a popup window, it stays inside this one
+    refreshPopupArea();
     hideToolTip(false);
     const bool dropdown = kind == OwnerMenu::Dropdown;
     ContextMenu* menu   = dropdown                 ? owner->dropdownMenu()
@@ -1655,6 +1692,7 @@ void Window::updateToolTip(Uint64 now) {
             return;
         }
         ensurePopup(); // Before placing the tooltip: without a popup window, it stays inside this one
+        refreshPopupArea();
         tipShownAt_    = now;
         tipShownPoint_ = tipPointer_;
         toolTip_->show(text, tipShownPoint_, popupArea_, layoutCtx_);
@@ -1755,11 +1793,18 @@ void Window::updatePopupArea() {
         const bool bounds = display && (fullscreen_ ? SDL_GetDisplayBounds(display, &usable)
                                                     : SDL_GetDisplayUsableBounds(display, &usable));
         if (!bounds || !SDL_GetWindowPosition(window_, &x, &y)) return;
-        popupArea_ = {usable.x - x, usable.y - y, usable.w, usable.h};
+        const bool shown = (SDL_GetWindowFlags(window_) & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED)) == 0;
+        if (!onWayland() || !shown || !probePopupArea(window_, {usable.w, usable.h}, popupArea_)) {
+            popupArea_ = {usable.x - x, usable.y - y, usable.w, usable.h};
+        }
         if (popup_ && doc_.menu && doc_.menu->isOpen()) doc_.menu->setDropdownArea(popupArea_);
     }
     if (focus_) focus_->setPopupArea(popupArea_);
     if (popupShown_ || openPopup()) markPopupDirty();
+}
+
+void Window::refreshPopupArea() {
+    if (!popupShown_ && !popupFailed_ && onWayland()) updatePopupArea();
 }
 
 const SDL_Rect* Window::openPopup() const {
@@ -1772,6 +1817,10 @@ const SDL_Rect* Window::openPopup() const {
 void Window::syncPopup() {
     checkMenu();        // A dropdown that code has disabled closes before it is shown again
     checkContextMenu(); // So does a context menu
+    // A context menu and the tooltip were placed in it as they opened
+    if (!popupShown_ && ((doc_.menu && doc_.menu->isOpen()) || (!openContextMenu() && focus_ && focus_->popup()))) {
+        refreshPopupArea();
+    }
     if (popup_ && doc_.menu && doc_.menu->isOpen()) doc_.menu->setDropdownArea(popupArea_);
     if (!popupShown_ && !openPopup()) return;
     if (layoutDirty_) layoutWindow(laidOutSize_.x, laidOutSize_.y); // Popup placement is part of layout
