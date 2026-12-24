@@ -183,6 +183,66 @@ change of the columns from code cancels the drag.
 - A column inserted at an index goes left of the one that had that index; one
   added at the end goes last.
 
+## A tree with columns
+
+```cpp
+// Each folder followed by what is in it while it is expanded: only those rows
+struct Row { const Folder* folder; int level; };
+std::vector<Row> rows = flatten(root, expanded);
+
+folders->rowNode = [&](size_t row) {
+    velo::ListView::RowNode node;
+    node.level      = rows[row].level; // 0 for the top level
+    node.expandable = !rows[row].folder->folders.empty();
+    node.expanded   = expanded.count(rows[row].folder) > 0;
+    return node;
+};
+folders->onExpandRequested = [&](size_t row, bool expand) {
+    const Folder* folder = rows[row].folder;
+    if (expand) expanded.insert(folder); else expanded.erase(folder);
+    rows = flatten(root, expanded);
+    folders->setItemCount(rows.size()); // Nothing is selected now, and the scroll position stays
+    folders->setSelection({{row, row}});
+    folders->setFocusedRow(row);
+};
+```
+
+A [`TreeView`](tree-view.md) has one text per item. For a hierarchy with
+more to show, such as folders with their sizes, set `rowNode`: the details
+view then indents the first shown column by each row's `level` and puts a
+chevron before the icon and text of an `expandable` row, pointing down
+while it is `expanded`. The other columns stay lined up under their
+headers. Rows without a chevron keep its room.
+
+The rows are still a flat list that the app holds, in the order they show,
+and still cost nothing out of view. The list view doesn't know which rows are
+under which beyond their levels, and expands nothing itself. It calls
+`onExpandRequested(row, expand)` when the user asks:
+
+- **Mouse**: pressing a chevron expands or collapses its row without
+  selecting it. A double-click on an expandable row does too, and then calls
+  `onItemInvoked`.
+- **Right** expands the focused row, or if it is expanded goes to the first
+  row under it. **Left** collapses it, or if it is collapsed goes to the row
+  it is under. They don't scroll sideways then.
+- **+** and **-** on the keypad expand and collapse the focused row. The
+  other + and - are for [type-ahead](#type-ahead), which finds only rows
+  that show.
+
+The app then puts the rows in or takes them out and calls `setItemCount()`,
+which [clears the selection](#selection). Set it again with
+`setSelection()` and `setFocusedRow()`, which don't scroll, rather than
+`selectRow()`, which does. When a collapse hides the selected row, select
+the collapsed one, as `TreeView` and Windows do.
+
+`chevronRect(row)` tells where a row's chevron is. A press there doesn't reach
+[`onItemPressed`](#taking-a-press-on-a-cell). A `cellRender` callback
+leaves `CellDraw::indent` pixels free at the left of its cell; the list view
+draws the chevron there. `autoSizeColumn()` and the edit box allow for the
+indent. After changing `rowNode` or what it answers without
+`setItemCount()`, call `refresh()` or `refreshRow()`. The other
+[views](#views) show the same rows without levels.
+
 ## Size and scrolling
 
 A list view scrolls by itself: it is a `ScrollViewer` that draws its rows
@@ -288,6 +348,9 @@ tighter sizes, as a compact [tree view](tree-view.md#compact) does:
 | Between the icon and the text          | 8       | 4       |
 | Selected row's accent bar              | 16      | 12      |
 | Sort arrow                             | 10      | 8       |
+| Indent per level of a [tree](#a-tree-with-columns) | 20 | 16   |
+| Room for a tree's chevron              | 24      | 16      |
+| Chevron                                | 12      | 8       |
 | Either side of the [edit box](#editing-a-cell-in-place)'s text | 6 | 3 |
 
 Icons stay 16 px in the details view, and the
@@ -526,7 +589,8 @@ the user goes:
   If the rows went down past that number meanwhile, it starts again.
 
 The second press of a double-click calls `onItemInvoked(row)` (not with Ctrl
-held), starts no drag and draws no rectangle; `ItemPress::clicks` is 2 for
+held), after expanding or collapsing an expandable row of a
+[tree](#a-tree-with-columns), starts no drag and draws no rectangle; `ItemPress::clicks` is 2 for
 it, and 1 for every other press. The same goes for every view.
 
 ### Selecting by dragging a rectangle
@@ -701,8 +765,9 @@ exactly as without one. If the callback changed the rows meanwhile
 callback that changed them: on the row that has that number now, if there is
 one, without drawing a rectangle from it.
 
-It isn't asked for a press on the background, the header, a scroll bar or
-the [edit box](#editing-a-cell-in-place), nor for the right button: those
+It isn't asked for a press on the background, the header, a scroll bar, a
+[tree's chevron](#a-tree-with-columns) or the
+[edit box](#editing-a-cell-in-place), nor for the right button: those
 go on as ever.
 
 #### Showing which cells take a press
@@ -1107,6 +1172,8 @@ the items in view only.
   scale up to 600%: 1,000,000 rows at 300% are 96,000,000 pixels tall.
 - One row height for all rows (regular or compact), and one line of text in
   one font per cell: no bold or italic rows, no wrapping.
+- A [tree](#a-tree-with-columns) has no key that expands everything under a
+  row, and a drag held over a collapsed row doesn't expand it.
 - An icon per row, before the first column; no icons in other cells, no
   check boxes, groups or custom-drawn cells.
 - The other views: no content view, no groups, and no overlays (shortcut

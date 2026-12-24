@@ -44,6 +44,9 @@ chevron but keep its room, so the texts of an item's items line up. Each row
 is 32 px tall (20 px in a [compact](#compact) tree view) and holds the
 chevron, an optional 16 px icon and the text.
 
+An item has one text. For a tree with more columns, such as folders with
+their sizes, use a [list view with levels](list-view.md#a-tree-with-columns).
+
 One item at a time is selected: its row is shaded and marked with an accent
 bar, and the row under the pointer is shaded too. While the tree view has the
 focus and focus rings show, the selected row has one.

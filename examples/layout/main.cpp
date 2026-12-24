@@ -236,6 +236,13 @@ int main(int argc, char* argv[]) try {
                             </TreeView>
                         </ScrollViewer>
                     </TabItem>
+                    <TabItem header="Folders" tooltip="A tree with columns: a list view whose rows have levels">
+                        <ListView id="lstFolders" compact="true" singleselect="true" margin="0,12,0,0">
+                            <ListViewColumn header="Folder" width="220" minwidth="80" />
+                            <ListViewColumn header="Files" width="70" align="right" />
+                            <ListViewColumn header="Size" width="80" align="right" />
+                        </ListView>
+                    </TabItem>
                     <TabItem header="Files" tooltip="A list view of 100,000 rows: Ctrl+wheel changes the view">
                         <ListView id="lstFiles" compact="true" margin="0,12,0,0" smoothscroll="true" tilecolumns="2,3"
                                   reorderablecolumns="true">
@@ -578,6 +585,61 @@ int main(int argc, char* argv[]) try {
             return image;
         }
     };
+    // A tree with columns: the app keeps the rows that show, and the list view asks for their levels
+    struct Folder {
+        const char* name;
+        int level; // Each is followed by the folders in it
+        const char* files;
+        const char* size;
+        bool expanded;
+    };
+    static std::vector<Folder> folders = {
+        {"Documents", 0, "1,204", "1.8 GB", true}, {"Letters", 1, "310", "24 MB", false},
+        {"Reports", 1, "894", "1.7 GB", false},    {"2008", 2, "402", "610 MB", false},
+        {"2009", 2, "492", "1.1 GB", false},       {"Music", 0, "5,310", "31 GB", false},
+        {"Jazz", 1, "2,100", "12 GB", false},      {"Blues", 1, "3,210", "19 GB", false},
+        {"Pictures", 0, "8,752", "14 GB", false}};
+    static std::vector<size_t> folderRows; // Indexes of the folders that show
+    auto* folderList = window.getById<velo::ListView>("lstFolders");
+    auto hasFolders  = [](size_t i) { return i + 1 < folders.size() && folders[i + 1].level > folders[i].level; };
+    auto showFolders = [folderList]() {
+        folderRows.clear();
+        for (size_t i = 0; i < folders.size();) {
+            folderRows.push_back(i);
+            const Folder& folder = folders[i++];
+            while (!folder.expanded && i < folders.size() && folders[i].level > folder.level) ++i;
+        }
+        folderList->setItemCount(folderRows.size());
+    };
+    folderList->cellText = [](size_t row, int column) -> std::string_view {
+        const Folder& folder = folders[folderRows[row]];
+        return column == 0 ? folder.name : column == 1 ? folder.files : folder.size;
+    };
+    folderList->rowNode = [hasFolders](size_t row) {
+        velo::ListView::RowNode node;
+        node.level      = folders[folderRows[row]].level;
+        node.expandable = hasFolders(folderRows[row]);
+        node.expanded   = folders[folderRows[row]].expanded;
+        return node;
+    };
+    folderList->onExpandRequested = [&, folderList, showFolders](size_t row, bool expand) {
+        // The selection stays on its folder, or goes to the one collapsed over it
+        const auto& ranges = folderList->selectedRanges();
+        size_t selected    = ranges.empty() ? folders.size() : folderRows[ranges[0].first];
+        folders[folderRows[row]].expanded = expand;
+        const size_t toggled = folderRows[row];
+        showFolders();
+        for (size_t at = folderRows.size(); selected < folders.size() && at-- > 0;) {
+            if (folderRows[at] > selected) continue; // The last row at or before it
+            const size_t to = folderRows[at] == selected ? at : row;
+            folderList->setSelection({{to, to}});
+            folderList->setFocusedRow(to);
+            break;
+        }
+        status->setText(std::string(expand ? "Expanded " : "Collapsed ") + folders[toggled].name);
+    };
+    showFolders();
+
     auto thumbnails = std::make_shared<Thumbnails>();
     auto* files     = window.getById<velo::ListView>("lstFiles");
     files->cellText = [&fileModel](size_t row, int column) { return fileModel.cell(row, column); };

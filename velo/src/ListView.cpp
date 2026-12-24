@@ -683,7 +683,8 @@ int ListView::fittingWidth(int column) {
     if (rows) {
         ensureSlots(static_cast<size_t>(viewport().h / rowHeight()) + 2);
         for (size_t row = rows->first; row <= rows->last; ++row) {
-            widest = std::max(widest, prepareCell(*slotFor(row), column, room, font_).fullWidth + before);
+            const int tree = rowNode && column == firstShownColumn() ? treeRoom(nodeOf(row)) : 0;
+            widest = std::max(widest, prepareCell(*slotFor(row), column, room, font_).fullWidth + before + tree);
         }
     }
     const int pixels = widest + 2 * px(size.cellPadding);
@@ -781,12 +782,68 @@ void ListView::askSlot(RowSlot& slot) {
 VELO_NOINLINE void ListView::fillSlot(RowSlot& slot) {
     if (!slot.asked) {
         slot.style = rowStyle ? rowStyle(slot.row) : RowStyle{};
+        slot.node  = nodeOf(slot.row);
         slot.asked = true;
     }
     if (!slot.iconAsked) {
         slot.icon      = rowIcon ? rowIcon(slot.row, iconPixels()) : nullptr;
         slot.iconAsked = true;
     }
+}
+
+// --- A tree in the first column ---
+
+ListView::RowNode ListView::nodeOf(size_t row) const {
+    if (!rowNode || flows() || row >= count_) return {};
+    RowNode node = rowNode(row);
+    node.level   = std::clamp(node.level, 0, kMaxLevel);
+    if (!node.expandable) node.expanded = false;
+    return node;
+}
+
+int ListView::treeRoom(const RowNode& node) const {
+    return rowNode && !flows() ? node.level * px(sizes().indent) + px(sizes().chevronWidth) : 0;
+}
+
+SDL_Rect ListView::chevronRect(size_t row) const {
+    const RowNode node = nodeOf(row);
+    if (!node.expandable) return {0, 0, 0, 0};
+    const SDL_Rect cell = cellRect(row, firstShownColumn());
+    const int width = px(sizes().chevronWidth), left = px(sizes().cellPadding) + treeRoom(node) - width;
+    if (left + width > cell.w) return {0, 0, 0, 0}; // Out of view, or the column is too narrow for it
+    return {cell.x + left, cell.y, width, cell.h};
+}
+
+void ListView::requestExpand(size_t row, bool expand) {
+    if (const auto callback = onExpandRequested) callback(row, expand); // A copy: it may set another
+}
+
+VELO_NOINLINE bool ListView::treeKey(const SDL_KeyboardEvent& key) {
+    if (!rowNode || flows() || (key.mod & (SDL_KMOD_CTRL | SDL_KMOD_SHIFT))) return false;
+    const bool right = key.key == SDLK_RIGHT, left = key.key == SDLK_LEFT;
+    const bool plus = key.key == SDLK_KP_PLUS, minus = key.key == SDLK_KP_MINUS;
+    if (!right && !left && !plus && !minus) return false;
+    if (plus || minus) keyTypes_ = false; // Not typed into type-ahead as well
+    if (focused_ == kNone) {
+        if (right || left) moveFocus(0, Move::Select);
+        return true;
+    }
+    const size_t row   = focused_;
+    const RowNode node = nodeOf(row);
+    if (right || plus) {
+        if (node.expandable && !node.expanded) {
+            requestExpand(row, true);
+        } else if (right && node.expanded && row + 1 < count_ && nodeOf(row + 1).level > node.level) {
+            moveFocus(row + 1, Move::Select);
+        }
+    } else if (node.expanded) {
+        requestExpand(row, false);
+    } else if (left && node.level > 0) {
+        size_t up = row; // To the item it is under
+        while (up > 0 && nodeOf(up).level >= node.level) --up;
+        if (nodeOf(up).level < node.level) moveFocus(up, Move::Select);
+    }
+    return true;
 }
 
 int ListView::nameColumn() const {
@@ -814,6 +871,7 @@ void ListView::setViewMode(ListViewMode mode) {
     listKnown_.clear();
     listShift_.clear();
     if (editor_) editor_->setWrapping(mode_ == ListViewMode::Icons && !smallIcons());
+    if (rowNode) forgetIcons(); // Only the details view has levels: ask again
 
     // An edit of a column the details view doesn't show can't go on there
     const size_t editedRow = editRow_;
@@ -1716,7 +1774,8 @@ VELO_NOINLINE void ListView::placeEditor() {
     const int padding = px(size.editPadding);
 
     // Its text where the cell's is: after the icon, and on the same line
-    const int textX = cell.x + px(size.cellPadding) + (icon ? px(kIconSize) + px(size.iconGap) : 0);
+    const int tree  = editColumn_ == firstShownColumn() ? treeRoom(nodeOf(editRow_)) : 0;
+    const int textX = cell.x + px(size.cellPadding) + tree + (icon ? px(kIconSize) + px(size.iconGap) : 0);
     const int x     = textX - padding;
     int y = cell.y + insetY, h = std::max(cell.h - 2 * insetY, 1);
     if (const int line = editor_->lineHeight(); line > 0) {
@@ -1990,6 +2049,7 @@ bool ListView::handleKey(const SDL_KeyboardEvent& key) {
         const bool toEnds = key.key == SDLK_HOME || key.key == SDLK_END;
         if (to != kNone) return go(focused_ == kNone && !toEnds ? 0 : to);
     }
+    if (treeKey(key)) return true;
     switch (key.key) {
     case SDLK_UP:       return go(focused_ == kNone ? 0 : at > 0 ? at - 1 : 0);
     case SDLK_DOWN:     return go(focused_ == kNone ? 0 : std::min(at + 1, last));
@@ -2064,7 +2124,7 @@ ListView::BoxTarget ListView::boxTarget() const {
     const Window* host = window();
     if (!host || !host->isActive() || overBar(pointer_.x, pointer_.y)) return {};
     const size_t row = rowIndexAt(pointer_.x, pointer_.y);
-    if (row == kNone) return {};
+    if (row == kNone || overChevron(row, pointer_.x, pointer_.y)) return {};
     BoxTarget target;
     target.row    = row;
     target.column = flows() ? -1 : columnAt(pointer_.x);
@@ -2282,6 +2342,13 @@ VELO_NOINLINE bool ListView::pressed(const SDL_MouseButtonEvent& button) {
         armRect(x, y, ctrl, shift); // Dragged from here, it draws a rectangle
         return true;
     }
+    if (overChevron(row, x, y)) {
+        // Expands or collapses the row, and leaves the selection as it is
+        pendingSelect_ = kNone;
+        presses_.forget();
+        requestExpand(row, !nodeOf(row).expanded);
+        return true;
+    }
     const bool again       = presses_.press(button.clicks, {row, -1}); // The second press of a double-click
     const unsigned version = dataVersion_;
     if (onItemPressed) {
@@ -2325,6 +2392,9 @@ VELO_NOINLINE bool ListView::pressed(const SDL_MouseButtonEvent& button) {
         }
     }
     // Unless a callback changed the rows meanwhile
+    if (again && !ctrl && !shift && rowNode && row < count_ && focused_ == row) {
+        if (const RowNode node = nodeOf(row); node.expandable) requestExpand(row, !node.expanded);
+    }
     if (again && !ctrl && row < count_ && focused_ == row && onItemInvoked) onItemInvoked(row);
     // A press on a row that is selected now may become a drag of the selection
     if (!again && onDragStarting && row < count_ && selection_.contains(row)) {
@@ -2844,15 +2914,22 @@ void ListView::renderRows(RenderContext& ctx, TTF_Font* font, int originX, int f
                 fillRect(renderer, cellBounds);
             }
 
+            const int tree = i == firstColumn ? treeRoom(slot.node) : 0;
             const bool customDrawn =
-                cellRender && cellRender(CellDraw{ctx, row, i, cellBounds, hovered, selected, enabled});
+                cellRender && cellRender(CellDraw{ctx, row, i, cellBounds, hovered, selected, enabled, tree});
+            if (tree > 0 && slot.node.expandable && padding + tree <= width) {
+                const int glyph = px(size.chevronSize), cx = x + padding + tree - px(size.chevronWidth) / 2;
+                drawGlyph(renderer, slot.node.expanded ? Glyph::ChevronDown : Glyph::ChevronRight,
+                          {cx - glyph / 2, cy - glyph / 2, glyph, glyph},
+                          enabled ? theme.textSecondary : theme.textDisabled);
+            }
             if (!customDrawn) {
                 const bool cellDimmed = dimmed || cStyle.dimmed;
                 const SDL_Color cellInk =
                     cellDimmed ? theme.textDisabled : (cStyle.textColor ? *cStyle.textColor : ink);
-                const int before = i == firstColumn ? iconRoom : 0;
-                if (before && slot.icon && width >= padding + iconSize) {
-                    slot.icon->draw(renderer, {x + padding, cy - iconSize / 2, iconSize, iconSize},
+                const int before = i == firstColumn ? tree + iconRoom : 0;
+                if (before && slot.icon && width >= padding + tree + iconSize) {
+                    slot.icon->draw(renderer, {x + padding + tree, cy - iconSize / 2, iconSize, iconSize},
                                     cellDimmed ? kDimmedAlpha : 255);
                 }
                 const int room = width - 2 * padding - before;

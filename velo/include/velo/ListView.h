@@ -164,7 +164,8 @@ private:
 //    row and select it; with Shift they select from the anchor to it; with
 //    Ctrl they move the focused row only, and Ctrl+Space toggles it. Space
 //    selects it. Ctrl+A selects every row. Enter calls onItemInvoked, if
-//    set. Left/Right scroll sideways. Typing selects the next row whose
+//    set. Left/Right scroll sideways, or in a tree (rowNode) collapse,
+//    expand and move between levels. Typing selects the next row whose
 //    first cell starts with what was typed (see onFindPrefix).
 //  - Header: clicking a column's header calls onHeaderClicked; dragging the
 //    border at a column's right resizes it, double-clicking that border fits
@@ -201,9 +202,12 @@ public:
         int barHeight;    // A selected row's accent bar
         int sortArrow;    // The sort arrow in a header
         int editPadding;  // Between the sides of the edit box and its text (see beginEdit())
+        int indent;       // Of each level of a tree (see rowNode)
+        int chevronWidth; // Room for a tree's chevron, before the icon
+        int chevronSize;  // The chevron itself
     };
-    static constexpr Sizes kRegular = {32, 32, 12, 8, 4, 2, 16, 10, 6};
-    static constexpr Sizes kCompact = {20, 24, 8, 4, 2, 1, 12, 8, 3};
+    static constexpr Sizes kRegular = {32, 32, 12, 8, 4, 2, 16, 10, 6, 20, 24, 12};
+    static constexpr Sizes kCompact = {20, 24, 8, 4, 2, 1, 12, 8, 3, 16, 16, 8};
     static constexpr int kIconSize  = 16; // Either way, and in the List view
 
     // The Icons view's icon size (setIconSize()), in logical pixels: below
@@ -261,6 +265,28 @@ public:
 
     std::function<RowStyle(size_t row)> rowStyle;
 
+    // Makes the details view a tree with columns: a row's place in it. The
+    // rows stay a flat list, in the order they show: each item followed by
+    // the items under it, one level deeper, while it is expanded. The first
+    // shown column indents its icon and text by the level and puts a chevron
+    // before those of an expandable row. Without it, or in the other views,
+    // the rows are a plain list. Asked for the rows drawn, and for a row the
+    // user presses or uses a key on.
+    struct RowNode {
+        int level       = 0;     // 0 for the top level
+        bool expandable = false; // Has items under it: shows a chevron
+        bool expanded   = false; // They show below it; only for an expandable row
+    };
+    static constexpr int kMaxLevel = 1000; // Deeper levels are indented as this one
+    std::function<RowNode(size_t row)> rowNode;
+
+    // The user expands or collapses an expandable row: with its chevron, a
+    // double-click, Right and Left, or + and - on the keypad. The list view
+    // changes nothing itself: put the items under it in or take them out,
+    // call setItemCount() and set the selection again (setSelection() and
+    // setFocusedRow() don't scroll). The scroll position stays.
+    std::function<void(size_t row, bool expand)> onExpandRequested;
+
     // Per-cell styling in Details view (overrides rowStyle for individual cells)
     struct CellStyle {
         std::optional<SDL_Color> textColor;
@@ -279,6 +305,8 @@ public:
         bool hovered   = false;
         bool selected  = false;
         bool enabled   = true;
+        int indent     = 0; // Window pixels at the left of rect for a tree's level and chevron (see rowNode),
+                            // which the list view draws itself; 0 in other columns
     };
     std::function<bool(const CellDraw& draw)> cellRender;
 
@@ -303,7 +331,8 @@ public:
     // from code (setSelection(), refresh()...)
     std::function<void()> onSelectionChanged;
 
-    // Enter on the focused row, or a double-click on a row
+    // Enter on the focused row, or a double-click on a row (one that is
+    // expandable is expanded or collapsed first, see onExpandRequested)
     std::function<void(size_t row)> onItemInvoked;
 
     // A cell an item is pressed at, or that the pointer is over
@@ -326,7 +355,7 @@ public:
     // nothing either, and a double-click invokes nothing. The list view still
     // takes the focus. False, or no callback, leaves the press to the list
     // view as ever. Not asked for presses on the background, the header, the
-    // bars or the edit box, nor for the right button.
+    // bars, the edit box or a tree's chevron, nor for the right button.
     std::function<bool(const ItemPress& press)> onItemPressed;
 
     // Whether a press on this cell with these modifier keys would be taken
@@ -754,6 +783,7 @@ public:
     SDL_Rect rowRect(size_t row) const;
     SDL_Rect headerRect(int column) const;
     SDL_Rect cellRect(size_t row, int column) const;
+    SDL_Rect chevronRect(size_t row) const; // Where a press expands or collapses it; empty if it has no chevron
     std::optional<size_t> rowAt(int x, int y) const;
 
     bool acceptsFocus() const override { return true; }
@@ -828,6 +858,7 @@ private:
         bool iconAsked = false; // icon is the row's, at iconPixels_
         std::shared_ptr<const Image> icon;
         RowStyle style;
+        RowNode node; // With style
         std::unique_ptr<Label> label; // Made when the Icons view first draws the name under the icon
 
         void forget(Cell* cells, int cellCount); // Holds no row: lets go of its icon, its texts are asked for again
@@ -882,6 +913,11 @@ private:
     bool inHeader(int x, int y) const;
     int dividerAt(int x, int y) const; // The resizable column whose right border is at x, y in the header; -1 if none
     int headerAt(int x, int y) const;  // The column whose header is at x, y; -1 if none
+    RowNode nodeOf(size_t row) const;  // As rowNode has it, with a level in range; a plain row without a tree
+    int treeRoom(const RowNode& node) const; // Before the first column's icon, in window pixels; 0 without a tree
+    bool overChevron(size_t row, int x, int y) const { return rowNode && contains(chevronRect(row), x, y); }
+    void requestExpand(size_t row, bool expand);
+    bool treeKey(const SDL_KeyboardEvent& key); // Right, Left, + and - in a tree; true if it took the key
     int fittingWidth(int column);      // Logical pixels, for autoSizeColumn()
     void resizeColumn(int column, int width); // Clamped; lays out again
     void updateCursor();

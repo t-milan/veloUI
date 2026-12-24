@@ -37,8 +37,8 @@ to a project, then [Concepts](concepts.md).
 - [Tree views](tree-view.md): `TreeView`, expanding, selecting, clicks,
   items loaded on demand, bold, italic and colored items
 - [List views](list-view.md): `ListView`, a details view of any number of
-  rows that the app supplies as they come into view; columns, sorting
-  arrows, multiple selection, selecting by dragging a rectangle, type-ahead,
+  rows that the app supplies as they come into view; columns, a tree in the
+  first one, sorting arrows, multiple selection, selecting by dragging a rectangle, type-ahead,
   editing a cell in place, presses on cells taken by the app with the cells
   outlined; icons, list and tiles views, with icons and thumbnails at any
   size
