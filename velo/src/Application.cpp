@@ -199,7 +199,19 @@ const char* Application::defaultFontPath() {
 #elif defined(__APPLE__)
     return "/System/Library/Fonts/Supplemental/Arial.ttf";
 #else
-    return "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf";
+    // Noto Sans is nearer to Segoe UI's widths than DejaVu Sans. Distributions
+    // keep their fonts in different folders.
+    static const char* const kFonts[] = {
+        "/usr/share/fonts/noto/NotoSans-Regular.ttf",          // Arch
+        "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", // Debian, Ubuntu
+        "/usr/share/fonts/TTF/DejaVuSans.ttf",                 // Arch
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",     // Debian, Ubuntu
+        "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",   // Fedora
+    };
+    for (const char* font : kFonts) {
+        if (SDL_GetPathInfo(font, nullptr)) return font;
+    }
+    return kFonts[0];
 #endif
 }
 

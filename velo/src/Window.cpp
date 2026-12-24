@@ -40,6 +40,11 @@ bool hasGlobalPointer() {
     return driver && std::strcmp(driver, "dummy") != 0 && std::strcmp(driver, "offscreen") != 0;
 }
 
+bool onWayland() {
+    const char* driver = SDL_GetCurrentVideoDriver();
+    return driver && std::strcmp(driver, "wayland") == 0;
+}
+
 bool isTabStop(const Widget& widget) {
     return widget.acceptsFocus() && widget.tabStop && widget.inTabOrder() && widget.bounds.w > 0 &&
            widget.bounds.h > 0 && widget.isEnabled() && widget.isVisible();
@@ -1691,17 +1696,17 @@ bool Window::createPopup() {
     return true;
 }
 
-bool Window::createPopupWindow(SDL_Window*& window, SDL_Renderer*& renderer) {
+bool Window::createPopupWindow(SDL_Window*& window, SDL_Renderer*& renderer, const SDL_Rect& rect) {
     SDL_PropertiesID props = SDL_CreateProperties();
     SDL_SetPointerProperty(props, SDL_PROP_WINDOW_CREATE_PARENT_POINTER, window_);
     SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_MENU_BOOLEAN, true);
     SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_FOCUSABLE_BOOLEAN, false);
     SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_CONSTRAIN_POPUP_BOOLEAN, false); // Its owner places it
     SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_HIDDEN_BOOLEAN, true);
-    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_X_NUMBER, 0); // Relative to the window
-    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_Y_NUMBER, 0);
-    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, 1);
-    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, 1);
+    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_X_NUMBER, rect.x); // Relative to the window
+    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_Y_NUMBER, rect.y);
+    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, rect.w);
+    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, rect.h);
     window = SDL_CreateWindowWithProperties(props);
     SDL_DestroyProperties(props);
     renderer = window ? SDL_CreateRenderer(window, SDL_SOFTWARE_RENDERER) : nullptr;
@@ -1713,6 +1718,24 @@ bool Window::createPopupWindow(SDL_Window*& window, SDL_Renderer*& renderer) {
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
     detail::styleDropdownPopup(window);
     detail::setDarkFrame(window, ctx_.theme.isDark);
+    return true;
+}
+
+bool Window::placePopupWindow(SDL_Window*& window, SDL_Renderer*& renderer, const SDL_Rect& rect) {
+    // On Wayland, SDL (3.4.22) keeps presenting a resized popup at its old
+    // size at first: a menu is black when it opens, or keeps the size of the
+    // one before it, until something repaints it. A window made at the right
+    // size has no such trouble.
+    int w = 0, h = 0;
+    if (onWayland() && !(window && SDL_GetWindowSize(window, &w, &h) && w == rect.w && h == rect.h)) {
+        if (renderer) SDL_DestroyRenderer(renderer);
+        if (window) SDL_DestroyWindow(window);
+        window   = nullptr;
+        renderer = nullptr;
+        return createPopupWindow(window, renderer, rect);
+    }
+    SDL_SetWindowPosition(window, rect.x, rect.y); // Relative to the window
+    SDL_SetWindowSize(window, rect.w, rect.h);
     return true;
 }
 
@@ -1762,8 +1785,20 @@ void Window::syncPopup() {
     }
     if (!popupShown_ || !SDL_RectsEqual(rect, &popupRect_)) {
         popupRect_ = *rect;
-        SDL_SetWindowPosition(popup_, popupRect_.x, popupRect_.y); // Relative to the window
-        SDL_SetWindowSize(popup_, popupRect_.w, popupRect_.h);
+        const bool placed = placePopupWindow(popup_, popupRenderer_, popupRect_);
+        popupRendererProps_ = placed ? SDL_GetRendererProperties(popupRenderer_) : 0;
+        if (const SDL_WindowID id = placed ? SDL_GetWindowID(popup_) : 0; id != popupID_) { // Another window, hidden
+            popupID_    = id;
+            popupShown_ = false;
+        }
+        if (!placed) { // From now on popups are drawn inside the window
+            popupFailed_ = true;
+            if (doc_.menu) doc_.menu->dropdownInWindow = true;
+            hideSubmenuPopups();
+            updatePopupArea();
+            dirty_ = true;
+            return;
+        }
         markPopupDirty();
     }
     if (!popupShown_) {
@@ -1807,8 +1842,13 @@ void Window::syncSubmenuPopups() {
         const SDL_Rect& rect = *openMenuLevel(i + 1);
         if (!popup.shown || !SDL_RectsEqual(&rect, &popup.rect)) {
             popup.rect = rect;
-            SDL_SetWindowPosition(popup.window, rect.x, rect.y); // Relative to the window
-            SDL_SetWindowSize(popup.window, rect.w, rect.h);
+            const bool placed   = placePopupWindow(popup.window, popup.renderer, rect);
+            popup.rendererProps = placed ? SDL_GetRendererProperties(popup.renderer) : 0;
+            if (const SDL_WindowID id = placed ? SDL_GetWindowID(popup.window) : 0; id != popup.id) { // Another, hidden
+                popup.id    = id;
+                popup.shown = false;
+            }
+            if (!placed) break; // The submenu works, unseen
             markPopupDirty();
         }
         if (!popup.shown) {

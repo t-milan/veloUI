@@ -239,9 +239,10 @@ handy for comparing renderers without rebuilding.
 
 The default font is Segoe UI Variable (`C:/Windows/Fonts/SegUIVar.ttf`) on
 Windows 11, Segoe UI (`C:/Windows/Fonts/segoeui.ttf`) on older Windows,
-`/System/Library/Fonts/Supplemental/Arial.ttf` on macOS and
-`/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf` elsewhere. If the font can't
-be loaded the UI still runs, without text.
+`/System/Library/Fonts/Supplemental/Arial.ttf` on macOS and Noto Sans
+elsewhere, or DejaVu Sans if that isn't found, looked for in the usual folders
+of Arch, Debian and Fedora. If the font can't be loaded the UI still runs,
+without text.
 
 ## Testing
 

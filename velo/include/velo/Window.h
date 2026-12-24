@@ -332,7 +332,10 @@ private:
     void updateSystemIcon();            // Taskbar, Alt+Tab: drawn for the display's scale
     void updateIcon();                  // Both, for a new scale or theme
     bool createPopup();                // The popup window; false if it can't be created
-    bool createPopupWindow(SDL_Window*& window, SDL_Renderer*& renderer); // One popup window; false if it fails
+    // One popup window, hidden, placed relative to the window; false if it fails
+    bool createPopupWindow(SDL_Window*& window, SDL_Renderer*& renderer, const SDL_Rect& rect = {0, 0, 1, 1});
+    // Moves and sizes one, which may replace it by another, hidden one; false if that fails, leaving none
+    bool placePopupWindow(SDL_Window*& window, SDL_Renderer*& renderer, const SDL_Rect& rect);
     bool ensurePopup();                // Creates it if need be; false if popups are drawn inside the window
     void updatePopupArea();            // Where dropdowns and popups may go, in window coordinates
     const SDL_Rect* openPopup() const; // The open menu dropdown, context menu, focused widget's popup or tooltip
