@@ -1117,7 +1117,10 @@ void Window::checkMenu() {
 void Window::checkContextMenu() {
     ContextMenu* menu = openContextMenu();
     if (!menu) return;
-    if (hiddenBy(*contextOwner_) || !contextOwner_->isVisible() || (menu->target() && !menu->target()->isVisible())) {
+    // A TabItem's menu is its tab's, which shows while another tab is selected
+    Widget* shown = contextOwner_;
+    if (shown->parent() && dynamic_cast<TabItem*>(shown)) shown = shown->parent();
+    if (hiddenBy(*shown) || !contextOwner_->isVisible() || (menu->target() && !menu->target()->isVisible())) {
         menu->close(); // On a tab page that was switched away from, or hidden
         dirty_ = true;
     } else if (menu->closeDisabled()) {

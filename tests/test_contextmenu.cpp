@@ -811,6 +811,53 @@ TEST_CASE(context_menu_text_box_standard_menu) {
     CHECK(t.open() == nullptr);
 }
 
+TEST_CASE(context_menu_opens_on_a_tab_that_is_not_selected) {
+    AppFixture f;
+    Window& window = f.app.createWindow(R"(
+        <Window title="Tabs" width="400" height="300">
+            <TabControl id="tabs">
+                <TabItem header="One">
+                    <Label id="page" text="Page"><ContextMenu id="pageMenu"><MenuItem header="_Page" /></ContextMenu></Label>
+                </TabItem>
+                <TabItem header="Two">
+                    <ContextMenu id="twoMenu"><MenuItem id="rename" header="_Rename" /></ContextMenu>
+                </TabItem>
+            </TabControl>
+        </Window>)");
+    auto* tabs    = window.getById<velo::TabControl>("tabs");
+    auto* twoMenu = window.getById<ContextMenu>("twoMenu");
+    int renames   = 0;
+    window.getById<MenuItem>("rename")->onClick = [&]() { ++renames; };
+    auto openAt = [&](const SDL_Rect& r) {
+        rightClick(window, r.x + r.w / 2, r.y + r.h / 2);
+        f.app.processEvents();
+        return window.openContextMenu();
+    };
+
+    // The menu is the tab's, which shows although its page doesn't
+    CHECK(openAt(tabs->tabRect(1)) == twoMenu);
+    CHECK(twoMenu->target() == tabs->tab(1));
+    CHECK_EQ(tabs->selectedIndex(), 0);
+    tap(window, SDLK_R); // It stays open for input, and runs its commands
+    f.app.processEvents();
+    CHECK_EQ(renames, 1);
+    CHECK(!window.openContextMenu());
+
+    // Hiding the tab itself closes it
+    CHECK(openAt(tabs->tabRect(1)) == twoMenu);
+    tabs->tab(1)->setVisible(false);
+    f.app.processEvents();
+    CHECK(!window.openContextMenu());
+    tabs->tab(1)->setVisible(true);
+    f.app.processEvents();
+
+    // And a menu on a page still closes when the page is switched away from
+    CHECK(openAt(window.getById<Widget>("page")->bounds) == window.getById<ContextMenu>("pageMenu"));
+    tabs->setSelectedIndex(1);
+    f.app.processEvents();
+    CHECK(!window.openContextMenu());
+}
+
 TEST_CASE(context_menu_tabs_have_their_own_menus) {
     AppFixture f;
     Window& window = f.app.createWindow(R"(
