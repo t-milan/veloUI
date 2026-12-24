@@ -251,3 +251,75 @@ TEST_CASE(list_view_header_drag_scrolls_past_the_edge) {
     t.up(260);
     CHECK_EQ(t.order(), std::string("120"));
 }
+
+TEST_CASE(list_view_header_drag_previews_the_drop) {
+    Fixture t;
+    std::vector<int> drawn(3); // Where row 0's cells are drawn
+    size_t asked = 0;
+    t.list.cellRender = [&](const ListView::CellDraw& draw) {
+        if (draw.row == 0) drawn[draw.column] = draw.rect.x - t.list.bounds.x;
+        return false;
+    };
+    const auto text = t.list.cellText;
+    t.list.cellText = [&](size_t row, int column) { ++asked; return text(row, column); };
+    const auto at = [&](int name, int size, int type) {
+        t.run();
+        return drawn == std::vector<int>{name, size, type};
+    };
+    t.list.refresh();
+    CHECK(at(0, 120, 210));
+    asked = 0;
+
+    // Without animations, at once; the layout stays
+    t.down(60);
+    t.move(170);
+    CHECK(at(110, 0, 210));
+    CHECK_EQ(t.left(1), 120);
+    t.move(300);
+    CHECK(at(240, 0, 90));
+    t.move(80);
+    CHECK(at(20, 120, 210));
+    tap(t.window, SDLK_ESCAPE);
+    CHECK(at(0, 120, 210));
+    t.up(80);
+    CHECK_EQ(t.list.nextTick(), Uint64(0));
+
+    // With them, on their way there, and still once there
+    t.f.app.setAnimations(true);
+    const auto settle = [&] {
+        for (int i = 0; i < 200 && t.list.nextTick(); ++i) t.list.tick(t.list.nextTick());
+        CHECK_EQ(t.list.nextTick(), Uint64(0));
+        t.list.setGridLines(!t.list.gridLines()); // Repaints
+        t.run();
+    };
+    t.down(300); // Type, to the front
+    t.move(200);
+    t.move(10);
+    CHECK(t.list.nextTick() != 0);
+    t.list.tick(t.list.nextTick());
+    t.run();
+    CHECK(drawn[0] > 0 && drawn[0] < 140);
+    settle();
+    CHECK(at(140, 260, -80));
+    t.up(10);
+    CHECK_EQ(t.order(), std::string("201"));
+    CHECK_EQ(t.left(2), 0);
+    CHECK(t.list.nextTick() != 0); // It slides into place
+    settle();
+    CHECK(at(140, 260, 0));
+
+    CHECK_EQ(asked, size_t(0)); // Sliding asks for nothing again
+
+    // Removed while they slide
+    t.down(10);
+    t.move(300);
+    t.list.removeColumn(2);
+    CHECK_EQ(t.list.nextTick(), Uint64(0));
+    t.up(300);
+    t.run();
+    CHECK_EQ(t.order(), std::string("01"));
+    t.drag(10, 180);
+    t.list.clearColumns(); // While it slides into place
+    t.run();
+    CHECK_EQ(t.list.nextTick(), Uint64(0));
+}

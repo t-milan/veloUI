@@ -156,9 +156,11 @@ files->setColumnOrder(settings.loadOrder()); // False, changing nothing, if it d
 ```
 
 With `reorderablecolumns`, the user drags a column's header sideways to move
-the column. Its header follows the pointer, and a line in the accent color
-shows where it would go; there is no line where it would stay. Held past the
-sides of the view, the columns scroll. The column moves on release, and
+the column. The column follows the pointer, header and cells, and the others
+slide aside to show where they would be; on release, or when the drag is
+cancelled, all of them slide into place. Without animations
+(`Application::setAnimations()`, or the system's setting) they jump there.
+Held past the sides of the view, the columns scroll. The column moves on release, and
 `onColumnMoved(column, position)` runs if that changed the order. A press that
 moves no further than the system's drag distance is a click on the header, as
 ever. Esc, another button, the focus leaving, a menu or dialog opening, or a
@@ -171,8 +173,12 @@ change of the columns from code cancels the drag.
 - **The name stays the name.** "The first shown column" goes by index, not by
   place: it keeps the icon, type-ahead searches it, `beginEdit()` defaults to
   it and the other views show it, wherever it was dragged.
+- **Sliding is only drawing.** Nothing is laid out for it, and `cellText`
+  isn't asked again; frames are drawn only while something moves.
+  `headerRect()`, `cellRect()` and `columnOrder()` tell the places as they
+  are, and change on release. `cellRender` is told where the cell is drawn.
 - **From code**, `setColumnOrder(order)` and `moveColumn(column, position)`
-  work whether or not the user can reorder, without callbacks.
+  work whether or not the user can reorder, without callbacks or sliding.
   `draggedColumn()` is the column being dragged, or -1.
 - A column inserted at an index goes left of the one that had that index; one
   added at the end goes last.

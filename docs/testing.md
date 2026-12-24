@@ -142,7 +142,7 @@ ctest --test-dir build --output-on-failure
     the window deactivated, drawn round the text in every theme, regular and
     compact, selected or not, and in the other views; reordering columns from
     code and by dragging headers: indexes staying, hidden columns, what
-    cancels a drag, scrolling past the edge
+    cancels a drag, scrolling past the edge, the other columns sliding aside
   - list view views: `view`, `iconsize` and `tilecolumns` in markup and
     their errors; the Icons, List and Tiles views' cells at a few widths,
     heights and scales, the background between them, the List view's

@@ -4,6 +4,7 @@
 #include "velo/ScrollViewer.h"
 #include "velo/TextBox.h"
 
+#include <cmath>
 #include <cstddef>
 #include <functional>
 #include <memory>
@@ -500,9 +501,11 @@ public:
 
     // Whether the user can reorder the columns, off by default: a left press
     // on a header that moves sideways further than the system's drag distance
-    // picks the column up. Its header follows the pointer, a line in the
-    // accent color shows where it would go, and past the sides of the view
-    // the columns scroll. The release puts it there (onColumnMoved) and
+    // picks the column up: it follows the pointer, header and cells, and the
+    // other columns slide aside to where they would be (at once while
+    // Application::animations() is off). That only shows: headerRect(),
+    // cellRect() and columnOrder() change on release. Past the sides of the
+    // view the columns scroll. The release puts it there (onColumnMoved) and
     // isn't a click on the header. Esc, another button, the focus leaving,
     // a menu or dialog opening and a change of the columns or their order
     // from code cancel it.
@@ -887,10 +890,18 @@ private:
     // Dragging a header (setReorderableColumns())
     bool headerMotion(int x, int y);      // While a header is pressed; true if a drag has the move
     void endHeaderDrag();                 // Cancels it, with its press; a press alone stays a click
-    void dropHeader();                    // Released: the column goes where the line is
-    int dropBefore(int& lineX) const;     // The column it would go left of, -1: after the last, itself: it stays; and where, in window x
+    void dropHeader();                    // Released: the column goes where the gap is
+    int dropBefore() const;               // The column it would go left of; -1: after the last, itself: it stays
+    void previewDrop();                   // The pointer or the columns moved: where the others slide to
+    void startSliding();                  // To where slides_ go, or there at once without animations
+    void stopSliding();                   // Every column is in its place now
+    bool slide(Uint64 now);               // A frame of it; true to repaint
+    int drawnLeft(int column, int left) const { // Where it shows, its place being at window x left
+        if (column == draggedHeader_) return headerPointer_.x - headerGrab_;
+        return slides_.empty() ? left : left + static_cast<int>(std::lround(slides_[column].at));
+    }
     void renderHeader(RenderContext& ctx, int column, int x, const SDL_Rect& header, TTF_Font* font);
-    void renderDraggedHeader(RenderContext& ctx, const SDL_Rect& header, TTF_Font* font);
+    void renderLiftedHeader(RenderContext& ctx, int x, const SDL_Rect& header, TTF_Font* font);
 
     // Rows
     int rowHeight() const { return px(sizes().rowHeight); }
@@ -1080,6 +1091,18 @@ private:
     int headerGrab_       = 0;     // How far into the header, from its left
     int draggedHeader_    = -1;    // pressedHeader_ once it is being dragged
     SDL_Point headerPointer_ = {0, 0}; // Where the pointer has dragged it
+
+    // Columns sliding while one is dragged, and into place after it, in
+    // window pixels right of their places. Only where they are drawn: nothing
+    // is laid out or asked of the app for it.
+    struct Slide {
+        float at = 0.0f;
+        int to   = 0;
+    };
+    std::vector<Slide> slides_;    // By column index; empty while every column is in its place
+    int lifted_           = -1;    // The column drawn over the others: dragged, or on its way into place
+    Uint64 slideDue_      = 0;     // The next frame; 0: nothing moves
+    Uint64 slideLast_     = 0;     // The last one; 0: not yet
     int resizing_         = -1;    // The column whose border is being dragged
     int resizeFrom_       = 0;     // The pointer's x when the drag began
     int resizeWidth_      = 0;     // The column's width then
