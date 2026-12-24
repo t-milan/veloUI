@@ -338,6 +338,7 @@ private:
     bool placePopupWindow(SDL_Window*& window, SDL_Renderer*& renderer, const SDL_Rect& rect);
     bool ensurePopup();                // Creates it if need be; false if popups are drawn inside the window
     void updatePopupArea();            // Where dropdowns and popups may go, in window coordinates
+    void refreshPopupArea();           // On Wayland, which doesn't tell when the window moves: before a popup opens
     const SDL_Rect* openPopup() const; // The open menu dropdown, context menu, focused widget's popup or tooltip
     void syncPopup();                  // Shows, moves or hides the popup window to match openPopup()
     void syncSubmenuPopups();          // A popup for each open submenu of the menu in the popup, none for the rest
