@@ -1,9 +1,12 @@
 #include "velo/TabControl.h"
 
+#include "Slide.h"
 #include "TabDrag.h"
+#include "velo/Application.h"
 #include "velo/Menu.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 
 namespace velo {
@@ -138,6 +141,7 @@ void TabControl::select(int index, bool byUser) {
     endRename(true);
     if (TabItem* old = tab(selected_)) old->handleEvent(pointerFarAway()); // Nothing on it stays hovered or pressed
     selected_ = index;
+    settling_ = false;
     if (laidOut_) {
         arrangePages();
         scrollToTab(index);
@@ -162,7 +166,9 @@ std::unique_ptr<TabItem> TabControl::removeTab(int index) {
     endDrag(true);
     endRename(index != renaming_); // Its own edit is dropped
     pressed_ = hot_ = closeHot_ = closePressed_ = middlePressed_ = -1; // Indices after it move
+    if (index == selected_) settling_ = false;
     std::unique_ptr<Widget> child = removeChild(*removed);
+    removed->slide_ = 0.0f;
     if (index < selected_ || selected_ >= tabCount()) --selected_; // The next tab, else the one before; -1 if none
     placeTabs();
     if (laidOut_) {
@@ -436,14 +442,15 @@ SDL_Rect TabControl::tabRect(int index) const {
     if (!tab || !isStripShown()) return {0, 0, 0, 0};
     const SDL_Rect strip = stripBox();
     if (stripWidget_ && SDL_RectEmpty(&strip)) return {0, 0, 0, 0}; // The TabStrip or the control is hidden
-    const int pos        = dragging_ && index == selected_ ? dragStart_ : tab->pos_;
+    const int pos        = dragging_ && index == selected_ ? dragStart_
+                                                             : tab->pos_ + static_cast<int>(std::lround(tab->slide_));
     const int start      = (vertical() ? strip.y : strip.x) + pos - offset_;
     return vertical() ? SDL_Rect{strip.x, start, strip.w, tab->size_} : SDL_Rect{start, strip.y, tab->size_, strip.h};
 }
 
 int TabControl::tabAt(int x, int y) const {
     if (!contains(stripBox(), x, y)) return -1;
-    if (dragging_ && contains(tabRect(selected_), x, y)) return selected_; // Drawn on top
+    if ((dragging_ || settling_) && contains(tabRect(selected_), x, y)) return selected_; // Drawn on top
     for (int i = 0; i < tabCount(); ++i) {
         if (contains(tabRect(i), x, y)) return i;
     }
@@ -499,6 +506,7 @@ bool TabControl::startRename(int index) {
     if (index == renaming_) return true;
     endRename(true);
     select(index, false);
+    stopSliding(); // The box goes where the tab stays
     pressed_      = -1;
     renaming_     = index;
     renameClicks_ = 0;
@@ -557,6 +565,7 @@ void TabControl::beginDrag() {
     dragFrom_  = selected_;
     dragStart_ = item(selected_).pos_;
     hot_       = -1;
+    settling_  = false;
 }
 
 void TabControl::dragTo(int pointer) {
@@ -567,26 +576,90 @@ void TabControl::dragTo(int pointer) {
     while (selected_ + 1 < tabCount()) {
         const TabItem& next = item(selected_ + 1);
         if (dragStart_ + tab.size_ <= next.pos_ + next.size_ / 2) break;
-        movePage(selected_, selected_ + 1);
+        slideTabs([this] { movePage(selected_, selected_ + 1); });
     }
     while (selected_ > 0) {
         const TabItem& prev = item(selected_ - 1);
         if (dragStart_ >= prev.pos_ + prev.size_ / 2) break;
-        movePage(selected_, selected_ - 1);
+        slideTabs([this] { movePage(selected_, selected_ - 1); });
     }
 }
 
 void TabControl::endDrag(bool keep) {
     if (!dragging_) return;
-    dragging_ = false;
-    pressed_  = -1;
     const int at = selected_;
+    settleDrag(keep ? at : dragFrom_);
     if (!keep) {
-        movePage(at, dragFrom_);
         scrollToTab(selected_);
     } else if (at != dragFrom_ && onTabMoved) {
         onTabMoved(dragFrom_, at);
     }
+}
+
+void TabControl::settleDrag(int to) {
+    dragging_    = false;
+    pressed_     = -1;
+    settling_    = true;
+    TabItem& tab = item(selected_);
+    tab.slide_   = static_cast<float>(dragStart_ - tab.pos_); // From where it was let go of
+    slideTabs([this, to] { movePage(selected_, to); });
+}
+
+void TabControl::startSliding() {
+    Window* host = window();
+    if (!host || !host->application().animations()) {
+        stopSliding();
+        return;
+    }
+    if (!slideDue_) {
+        slideDue_  = std::max<Uint64>(SDL_GetTicks(), 1);
+        slideLast_ = 0;
+    }
+    startTicking();
+}
+
+void TabControl::stopSliding() {
+    for (int i = 0; i < tabCount(); ++i) item(i).slide_ = 0.0f;
+    slideDue_ = 0;
+    settling_ = false;
+}
+
+bool TabControl::slide(Uint64 now) {
+    const Uint64 frameMs = detail::displayFrameMs(window());
+    const float keep     = detail::slideKeep(detail::slideElapsed(now, slideLast_, frameMs));
+    bool moving = false, moved = false;
+    for (int i = 0; i < tabCount(); ++i) {
+        TabItem& tab = item(i);
+        if (tab.slide_ == 0.0f || (dragging_ && i == selected_)) continue;
+        const long before = std::lround(tab.slide_);
+        moving |= detail::slideTowards(tab.slide_, 0.0f, keep);
+        moved |= std::lround(tab.slide_) != before;
+    }
+    slideLast_ = now;
+    slideDue_  = moving ? now + frameMs : 0; // Then the window sleeps again
+    if (!moving) {
+        moved |= settling_; // Drawn as any other tab from now on
+        settling_ = false;
+        if (!dragging_) updateHot(); // Another tab may be under the pointer now
+    }
+    if (moved && stripWidget_) stripWidget_->invalidate(false); // Maybe in another window
+    return moved || !moving;
+}
+
+void TabControl::updateHot() {
+    hot_      = usableTabAt(pointer_.x, pointer_.y);
+    closeHot_ = closeButtonIn(hot_, pointer_.x, pointer_.y);
+}
+
+Uint64 TabControl::nextTick() const {
+    const Uint64 caret = isRenaming() && !stripWidget_ && editor_ ? editor_->nextTick() : 0;
+    return !slideDue_ || (caret && caret < slideDue_) ? caret : slideDue_;
+}
+
+bool TabControl::tick(Uint64 now) {
+    bool dirty = isRenaming() && !stripWidget_ && editor_ && editor_->tick(now);
+    if (slideDue_ && now >= slideDue_) dirty |= slide(now);
+    return dirty;
 }
 
 bool TabControl::tearsOff(int x, int y) const {
@@ -620,6 +693,7 @@ bool TabControl::handleStripEvent(const SDL_Event& e, bool& dirty) {
     switch (e.type) {
     case SDL_EVENT_MOUSE_MOTION: {
         const int x = toPixel(e.motion.x), y = toPixel(e.motion.y);
+        pointer_    = {x, y};
         if (isRenaming() && editor_) dirty |= editor_->handleEvent(e);
         if (pressed_ >= 0 && allowReorder) {
             const int at = along(x, y);
@@ -819,7 +893,7 @@ bool TabControl::handleTabKey(const SDL_KeyboardEvent& key) {
         if (!allowReorder) return false;
         const int from = selected_, to = selected_ + step;
         if (to < 0 || to >= count) return true; // Already at that end
-        moveTab(from, to);
+        slideTabs([this, from, to] { moveTab(from, to); });
         if (onTabMoved) onTabMoved(from, to);
         return true;
     }
@@ -863,7 +937,7 @@ void TabControl::renderStrip(RenderContext& ctx) {
     const bool join      = folder() && (!stripWidget_ || stripWidget_->drawsOverLine());
     ClipScope clip(ctx.renderer, join ? growAcross(strip, 0, px(1)) : strip);
     if (clip.empty()) return;
-    const bool onTop = dragging_ || folder();
+    const bool onTop = dragging_ || settling_ || folder();
     const int pad    = folder() ? px(1) : 0; // Folder tabs share a 1 px border into the next slot
     for (int i = 0; i < tabCount(); ++i) {
         if (onTop && i == selected_) continue;
@@ -910,7 +984,7 @@ void TabControl::renderTab(RenderContext& ctx, int index) {
 
     // Like the items of a combo box list: the selected tab is shaded and marked
     // with an accent bar, the hovered one shaded. A dragged tab is lifted.
-    if (dragging_ && selected) {
+    if ((dragging_ || settling_) && selected) {
         fillRoundedRectWithBorder(renderer, shade, radius, theme.menuBg, theme.menuBorder, px(1));
     }
     if (selected) fillRoundedRect(renderer, shade, radius, theme.menuHighlight);

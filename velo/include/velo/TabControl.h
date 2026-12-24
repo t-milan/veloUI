@@ -72,6 +72,7 @@ private:
     int textRoom_         = kUnbounded; // The most the header may take, from the max tab width
     int pos_              = 0;          // The tab's start along the strip, in strip coordinates
     int size_             = 0;          // The tab's length along the strip
+    float slide_          = 0.0f;       // How far past pos_ it is drawn while it slides there
 };
 
 // ============================================================================
@@ -92,7 +93,8 @@ private:
 // The other pages are laid out with no size, so their widgets take no clicks
 // and are no tab stops, and are not drawn.
 //  - Mouse: pressing a tab selects it. With allowReorder, dragging a tab along
-//    the strip moves it, Esc cancels the drag. With allowRename, double-clicking
+//    the strip moves it, the others sliding aside to make room; Esc cancels
+//    the drag. With allowRename, double-clicking
 //    the selected tab edits its header in place. The wheel scrolls a strip whose
 //    tabs don't fit.
 //  - Keys while focused: Left/Right (Up/Down for vertical tabs) select the
@@ -309,7 +311,8 @@ public:
 
     // The tab strip, the page area and a tab's rect, in window coordinates, from
     // the last layout. A tab can be partly or wholly outside the strip while the
-    // strip scrolls; a dragged tab's rect is where it is drawn, following the pointer.
+    // strip scrolls; a dragged tab's rect is where it is drawn, following the pointer,
+    // and so is that of a tab sliding into its place.
     // While the strip is hidden, its rect and the tabs' and close buttons' are empty.
     // With a TabStrip, the strip is the TabStrip's bounds (empty while it or
     // the tab control is hidden).
@@ -339,8 +342,8 @@ public:
     bool wantsTextInput() const override { return isRenaming() && !stripWidget_; }
     bool handleTextInput(std::string_view input) override;
     SDL_Rect textInputArea() const override { return isRenaming() && editor_ ? editor_->bounds : bounds; }
-    Uint64 nextTick() const override { return isRenaming() && !stripWidget_ && editor_ ? editor_->nextTick() : 0; }
-    bool tick(Uint64 now) override { return isRenaming() && !stripWidget_ && editor_ && editor_->tick(now); }
+    Uint64 nextTick() const override;
+    bool tick(Uint64 now) override;
     void layout(const SDL_Rect& rect) override;
     void offsetBounds(int dx, int dy) override;
     void render(RenderContext& ctx) override;
@@ -417,8 +420,22 @@ private:
     void beginDrag();
     void dragTo(int pointer);
     void endDrag(bool keep);
+    void settleDrag(int to); // The dragged tab is let go of and slides into place at index to; no callbacks
     bool tearsOff(int x, int y) const; // A drag to x, y is far enough across the strip to tear off
     void movePage(int from, int to); // Reorders the children; no callbacks
+
+    // Tabs sliding along the strip to their new places after a reorder by the
+    // user: only where they are drawn (and hit), their pos_ is there already
+    template <typename Change> void slideTabs(Change change) { // change moves or removes tabs
+        for (int i = 0; i < tabCount(); ++i) item(i).slide_ += static_cast<float>(item(i).pos_);
+        change();
+        for (int i = 0; i < tabCount(); ++i) item(i).slide_ -= static_cast<float>(item(i).pos_);
+        startSliding();
+    }
+    void startSliding(); // Or there at once without animations
+    void stopSliding();
+    bool slide(Uint64 now); // A frame of it; true to repaint
+    void updateHot();       // From pointer_
 
     Placement placement_ = Placement::Top;
     TabStyle tabStyle_   = TabStyle::Folder;
@@ -445,6 +462,12 @@ private:
     int dragFrom_  = 0;  // The dragged tab's index when the drag started
     int dragStart_ = 0;  // Where the dragged tab is drawn, in strip coordinates
     bool tearOffRefused_ = false; // onTabTearOff refused during this press
+
+    // Sliding (see slideTabs())
+    bool settling_    = false; // The selected tab was dragged and is on its way into place: drawn as while dragged
+    Uint64 slideDue_  = 0;     // The next frame; 0: nothing moves
+    Uint64 slideLast_ = 0;     // The last one; 0: not yet
+    SDL_Point pointer_ = {-1000000, -1000000};
 
     // Close buttons: the tab whose button is under the pointer, the one whose
     // button is pressed, and a middle-pressed tab, until release

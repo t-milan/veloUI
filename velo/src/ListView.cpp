@@ -4,6 +4,7 @@
 #include "DragSession.h"
 #include "NoInline.h"
 #include "OleDragDrop.h"
+#include "Slide.h"
 #include "velo/Menu.h"
 #include "velo/Window.h"
 
@@ -107,17 +108,6 @@ SDL_Event pointerFarAway() {
 constexpr float kRectScrollSlowest = 120.0f;
 constexpr float kRectScrollFastest = 1800.0f;
 constexpr int kRectScrollReach     = 64;
-
-// A column slides a share of what is left each frame, and is as good as there
-// after about four times this, in milliseconds
-constexpr float kSlideTime = 40.0f;
-
-Uint64 displayFrameMs(const Window* host) {
-    SDL_Window* win             = host ? host->sdlWindow() : nullptr;
-    const SDL_DisplayMode* mode = win ? SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(win)) : nullptr;
-    const float hz              = mode && mode->refresh_rate > 0.0f ? mode->refresh_rate : 60.0f;
-    return static_cast<Uint64>(std::clamp(1000.0f / hz, 4.0f, 33.0f));
-}
 
 // The rows of a that aren't in b, into out: none, one range or two. Null is
 // no rows.
@@ -480,9 +470,11 @@ VELO_NOINLINE void ListView::startSliding() {
         }
         for (Slide& slide : slides_) slide.at = static_cast<float>(slide.to);
         slideDue_ = 0;
-    } else if (!slideDue_) {
-        slideDue_  = std::max<Uint64>(SDL_GetTicks(), 1);
-        slideLast_ = 0;
+    } else {
+        if (!slideDue_) {
+            slideDue_  = std::max<Uint64>(SDL_GetTicks(), 1);
+            slideLast_ = 0;
+        }
         startTicking();
     }
     invalidate(false);
@@ -497,20 +489,14 @@ void ListView::stopSliding() {
 }
 
 VELO_NOINLINE bool ListView::slide(Uint64 now) {
-    const Uint64 stepMs  = displayFrameMs(window());
-    const Uint64 elapsed = slideLast_ && now > slideLast_ ? std::min<Uint64>(now - slideLast_, 100) : stepMs;
-    const float keep     = std::exp(-static_cast<float>(elapsed) / kSlideTime);
+    const Uint64 stepMs  = detail::displayFrameMs(window());
+    const float keep     = detail::slideKeep(detail::slideElapsed(now, slideLast_, stepMs));
     bool moving = false, moved = false;
     for (Slide& slide : slides_) {
         const float to = static_cast<float>(slide.to);
         if (slide.at == to) continue;
         const long before = std::lround(slide.at);
-        slide.at          = to + (slide.at - to) * keep;
-        if (std::fabs(slide.at - to) < 0.5f) {
-            slide.at = to;
-        } else {
-            moving = true;
-        }
+        moving |= detail::slideTowards(slide.at, to, keep);
         moved |= std::lround(slide.at) != before;
     }
     slideLast_ = now;
@@ -1854,7 +1840,7 @@ bool ListView::tick(Uint64 now) {
         if (speed.x == 0.0f && speed.y == 0.0f) {
             edgeScrollDue_ = 0; // As far as it goes; a move starts it again
         } else {
-            const Uint64 stepMs  = displayFrameMs(window());
+            const Uint64 stepMs  = detail::displayFrameMs(window());
             const Uint64 elapsed = edgeScrollLast_ ? std::min<Uint64>(now - edgeScrollLast_, 100) : stepMs;
             edgeCarry_.x += speed.x * static_cast<float>(elapsed) / 1000.0f;
             edgeCarry_.y += speed.y * static_cast<float>(elapsed) / 1000.0f;

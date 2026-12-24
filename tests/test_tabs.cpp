@@ -800,6 +800,79 @@ TEST_CASE(escape_cancels_a_drag) {
     CHECK_EQ(moves, 0);
 }
 
+TEST_CASE(tabs_slide_aside_while_one_is_dragged) {
+    AppFixture f;
+    f.app.setAnimations(true);
+    for (const char* attributes : {R"(allowreorder="true")", R"(allowreorder="true" tabstyle="selector")"}) {
+        Window& window   = f.app.createWindow(windowWith(attributes));
+        TabControl& tabs = tabsOf(window);
+        f.app.processEvents();
+        const SDL_Rect first = tabs.tabRect(0), second = tabs.tabRect(1);
+        const int y = first.y + first.h / 2, grabX = first.x + 10;
+        const auto settle = [&] {
+            for (int i = 0; i < 200 && tabs.nextTick(); ++i) tabs.tick(tabs.nextTick());
+            CHECK_EQ(tabs.nextTick(), Uint64(0)); // Still once there
+        };
+
+        mouseAt(window, SDL_EVENT_MOUSE_BUTTON_DOWN, grabX, y);
+        mouseAt(window, SDL_EVENT_MOUSE_MOTION, grabX + second.w, y);
+        f.app.processEvents();
+        CHECK_EQ(headers(tabs), std::string("Advanced|General|About")); // At once
+        CHECK(tabs.nextTick() != 0);
+        tabs.tick(tabs.nextTick());
+        CHECK(tabs.tabRect(0).x > first.x); // On its way
+        CHECK(tabs.tabRect(0).x < second.x);
+        settle();
+        CHECK_EQ(tabs.tabRect(0).x, first.x);
+        CHECK_EQ(tabs.tabRect(1).x, first.x + second.w); // The dragged one, under the pointer
+
+        // Let go of a little further, it slides into its place
+        mouseAt(window, SDL_EVENT_MOUSE_MOTION, grabX + second.w + 12, y);
+        f.app.processEvents();
+        CHECK_EQ(tabs.tabRect(1).x, first.x + second.w + 12);
+        mouseAt(window, SDL_EVENT_MOUSE_BUTTON_UP, grabX + second.w + 12, y);
+        f.app.processEvents();
+        CHECK(!tabs.isDragging());
+        CHECK(tabs.nextTick() != 0);
+        settle();
+        CHECK_EQ(tabs.tabRect(1).x, first.x + second.w);
+
+        // Esc: all slide back
+        const SDL_Point at = centerOf(tabs.tabRect(1));
+        mouseAt(window, SDL_EVENT_MOUSE_BUTTON_DOWN, at.x, at.y);
+        mouseAt(window, SDL_EVENT_MOUSE_MOTION, -500, at.y);
+        f.app.processEvents();
+        settle();
+        CHECK_EQ(headers(tabs), std::string("General|Advanced|About"));
+        tapKey(f, window, SDLK_ESCAPE);
+        CHECK_EQ(headers(tabs), std::string("Advanced|General|About"));
+        CHECK(tabs.tabRect(1).x < first.x + second.w);
+        settle();
+        CHECK_EQ(tabs.tabRect(0).x, first.x);
+        CHECK_EQ(tabs.tabRect(1).x, first.x + second.w);
+        mouseAt(window, SDL_EVENT_MOUSE_BUTTON_UP, at.x, at.y);
+        f.app.processEvents();
+
+        // By the keys too; from code they jump
+        tapKey(f, window, SDLK_PAGEUP, SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT);
+        CHECK_EQ(headers(tabs), std::string("General|Advanced|About"));
+        CHECK(tabs.nextTick() != 0);
+        settle();
+        CHECK_EQ(tabs.tabRect(0).x, first.x);
+        tabs.moveTab(0, 2);
+        CHECK_EQ(tabs.nextTick(), Uint64(0));
+        CHECK_EQ(tabs.tabRect(0).x, first.x);
+
+        // Removed while they slide
+        tabs.moveTab(2, 0);
+        tapKey(f, window, SDLK_PAGEDOWN, SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT);
+        tabs.removeTab(1);
+        settle();
+        CHECK_EQ(tabs.tabRect(0).x, first.x);
+        CHECK_EQ(tabs.tabRect(1).x, first.x + tabs.tabRect(0).w);
+    }
+}
+
 TEST_CASE(ctrl_shift_page_keys_move_the_selected_tab) {
     AppFixture f;
     Window& window = f.app.createWindow(windowWith(R"(allowreorder="true")"));

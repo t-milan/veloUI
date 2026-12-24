@@ -123,8 +123,12 @@ bool TabDrag::begin(TabControl& control, SDL_Point pointer) {
         }
         control.dragging_ = false;
         control.pressed_  = -1;
-        control.movePage(control.selected_, drag->originIndex_); // Leaves from its place
-        tabs->insertTab(control.removeTab(drag->originIndex_));
+        std::unique_ptr<TabItem> torn;
+        control.slideTabs([&] { // The others close up
+            control.movePage(control.selected_, drag->originIndex_); // Leaves from its place
+            torn = control.removeTab(drag->originIndex_);
+        });
+        tabs->insertTab(std::move(torn));
         tabs->setSelectedIndex(tabs->indexOf(*item));
         drag->floating_     = made;
         drag->floatingTabs_ = tabs;
@@ -228,7 +232,9 @@ void TabDrag::attach(TabControl& target, SDL_Point screen) {
 void TabDrag::detach(SDL_Point screen) {
     holder_->dragging_ = false;
     holder_->pressed_  = -1;
-    floatingTabs_->insertTab(holder_->removeTab(holder_->indexOf(*item_)));
+    std::unique_ptr<TabItem> tab;
+    holder_->slideTabs([&] { tab = holder_->removeTab(holder_->indexOf(*item_)); }); // The others close up
+    floatingTabs_->insertTab(std::move(tab));
     floatingTabs_->setSelectedIndex(floatingTabs_->indexOf(*item_));
     holder_       = floatingTabs_;
     holderWindow_ = floating_;
@@ -249,8 +255,7 @@ void TabDrag::finish(SDL_Point screen) {
     Window* window     = holderWindow_;
     const int at       = holder->indexOf(*item_);
     if (attached_) {
-        holder->dragging_ = false;
-        holder->pressed_  = -1;
+        holder->settleDrag(at);
         holder->scrollToTab(at);
         holder->invalidate(false);
     }
@@ -276,13 +281,16 @@ void TabDrag::finish(SDL_Point screen) {
 
 void TabDrag::cancel() {
     TabControl& holder = *holder_;
-    holder.dragging_   = false;
-    holder.pressed_    = -1;
     if (&holder == origin_) {
-        holder.movePage(holder.indexOf(*item_), originIndex_);
+        if (holder.dragging_) holder.settleDrag(originIndex_);
         holder.invalidate(false);
     } else {
-        origin_->insertTab(holder.removeTab(holder.indexOf(*item_)), originIndex_);
+        holder.dragging_ = false;
+        holder.pressed_  = -1;
+        std::unique_ptr<TabItem> tab;
+        holder.slideTabs([&] { tab = holder.removeTab(holder.indexOf(*item_)); });
+        origin_->slideTabs([&] { origin_->insertTab(std::move(tab), originIndex_); }); // The others make room
+        item_->slide_ = 0.0f; // Itself, it is there at once
     }
     origin_->setSelectedIndex(originIndex_);
     origin_->scrollToTab(originIndex_);

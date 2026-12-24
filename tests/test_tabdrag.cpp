@@ -282,6 +282,50 @@ TEST_CASE(escape_puts_a_torn_off_tab_back) {
     CHECK_EQ(headers(tabsOf(source)), std::string("One|Two|Three"));
 }
 
+TEST_CASE(tabs_slide_as_one_leaves_and_joins_a_strip) {
+    AppFixture f;
+    f.app.setAnimations(true);
+    Window& source = f.app.createWindow(tabWindow("Source", {"One", "Two", "Three"}), at(100, 100));
+    Window& target = f.app.createWindow(tabWindow("Target", {"X", "Y"}), at(700, 100));
+    f.app.processEvents();
+    Maker maker{f};
+    maker.serve(tabsOf(source));
+    Pointer pointer{f, source};
+    const auto settle = [](TabControl& tabs) {
+        for (int i = 0; i < 200 && tabs.nextTick(); ++i) tabs.tick(tabs.nextTick());
+        CHECK_EQ(tabs.nextTick(), Uint64(0));
+    };
+    const int start = tabsOf(source).tabRect(0).x;
+
+    // Out of its strip: the others close up
+    const SDL_Point one = tabOnScreen(source, 0);
+    pointer.press(one);
+    pointer.moveTo(offset(one, 6, 0));
+    pointer.moveTo(offset(one, 6, 100));
+    CHECK_EQ(headers(tabsOf(source)), std::string("Two|Three"));
+    CHECK(tabsOf(source).tabRect(0).x > start);
+    settle(tabsOf(source));
+    CHECK_EQ(tabsOf(source).tabRect(0).x, start);
+
+    // Into another: they make room
+    pointer.moveTo(offset(tabOnScreen(target, 0), -10, 0));
+    CHECK_EQ(headers(tabsOf(target)), std::string("One|X|Y"));
+    CHECK(tabsOf(target).nextTick() != 0);
+    settle(tabsOf(target));
+    CHECK_EQ(tabsOf(target).tabRect(1).x, start + tabsOf(target).tabRect(0).w);
+
+    // Esc: out again, and back in its place
+    tap(source, SDLK_ESCAPE);
+    f.app.processEvents();
+    settle(tabsOf(source));
+    settle(tabsOf(target));
+    CHECK_EQ(headers(tabsOf(source)), std::string("One|Two|Three"));
+    CHECK_EQ(tabsOf(source).tabRect(0).x, start);
+    CHECK_EQ(tabsOf(source).tabRect(1).x, start + tabsOf(source).tabRect(0).w);
+    CHECK_EQ(tabsOf(target).tabRect(0).x, start);
+    pointer.release(one);
+}
+
 TEST_CASE(dropping_a_torn_off_tab_back_on_its_strip_is_a_reorder) {
     AppFixture f;
     Window& source = f.app.createWindow(tabWindow("Source", {"One", "Two", "Three"}), at(100, 100));

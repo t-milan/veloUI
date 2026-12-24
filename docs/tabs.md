@@ -95,9 +95,11 @@ window out again, so the strip comes and goes with them. While it is hidden:
   Anywhere inside it, also on a widget in a page: Ctrl+Tab and Ctrl+PgDn select
   the next tab, Ctrl+Shift+Tab and Ctrl+PgUp the previous one, wrapping around.
 - **Reordering** (`allowreorder="true"`, `allowReorder`): dragging a tab along
-  the strip moves it; the other tabs make room as it passes the middle of each.
+  the strip moves it; the other tabs slide aside to make room as it passes the
+  middle of each, and let go of, it slides into its place. Without animations
+  (`Application::setAnimations()`, or the system's setting) they jump there.
   Esc cancels the drag, as does the focus moving away. Ctrl+Shift+PgUp/PgDn
-  move the selected tab back or forward.
+  move the selected tab back or forward, sliding too; `moveTab()` doesn't.
 - **Renaming** (`allowrename="true"`, `allowRename`): double-clicking the
   selected tab, or F2 while the tab control is focused, edits its header in a
   text box over the tab, with all the text selected. A click in the box right
