@@ -167,8 +167,10 @@ private:
 //    first cell starts with what was typed (see onFindPrefix).
 //  - Header: clicking a column's header calls onHeaderClicked; dragging the
 //    border at a column's right resizes it, double-clicking that border fits
-//    it to the rows in view (see autoSizeColumn()). A right-click on it opens
-//    the header's own menu, if it has one (see setHeaderContextMenu()).
+//    it to the rows in view (see autoSizeColumn()). With
+//    setReorderableColumns(), dragging a header moves its column. A
+//    right-click on it opens the header's own menu, if it has one (see
+//    setHeaderContextMenu()).
 // A cell whose text is cut short shows the whole text as its tooltip, unless
 // rowToolTip gives the row one.
 //
@@ -351,6 +353,12 @@ public:
     // and after a double-click on it. width is the new ListViewColumn::width().
     std::function<void(int column, int width)> onColumnResized;
 
+    // After the user dragged a column to another place
+    // (setReorderableColumns()): once, on release, and only if the order
+    // changed. column is its index, which stays as it was; position is its
+    // new place in columnOrder(), where the whole order is, to be saved.
+    std::function<void(int column, int position)> onColumnMoved;
+
     // An edit (beginEdit()) ended with Enter, the focus leaving the box or
     // commitEdit(), and text isn't what the box started with; an empty text
     // is passed on like any other. The edit is over when it runs: the box is
@@ -472,6 +480,35 @@ public:
     void clearColumns();
     int columnCount() const { return static_cast<int>(columns_.size()); }
     ListViewColumn* column(int index) const; // Null if index is out of range
+
+    // --- The columns' order ---
+    // The details view shows the columns in columnOrder(): their indexes from
+    // left to right, hidden ones included; 0, 1, 2... at first. Moving a
+    // column changes only that: every index, as in cellText, column(), the
+    // sort indicator and the callbacks, stays with its column. So does being
+    // the first shown column, which has the icon and is an item's name: that
+    // goes by index, and the icon moves with it. A column inserted at an
+    // index goes left of the one that had that index, or last.
+    //
+    // setColumnOrder() takes an order as columnOrder() gives it, such as a
+    // saved one; false, changing nothing, unless it has every column exactly
+    // once. moveColumn() puts a column at a position in it, clamped to
+    // 0..columnCount() - 1. No callbacks run.
+    const std::vector<int>& columnOrder() const { return order_; }
+    bool setColumnOrder(std::vector<int> order);
+    void moveColumn(int column, int position);
+
+    // Whether the user can reorder the columns, off by default: a left press
+    // on a header that moves sideways further than the system's drag distance
+    // picks the column up. Its header follows the pointer, a line in the
+    // accent color shows where it would go, and past the sides of the view
+    // the columns scroll. The release puts it there (onColumnMoved) and
+    // isn't a click on the header. Esc, another button, the focus leaving,
+    // a menu or dialog opening and a change of the columns or their order
+    // from code cancel it.
+    bool reorderableColumns() const { return reorderable_; }
+    void setReorderableColumns(bool on);
+    int draggedColumn() const { return draggedHeader_; } // Being dragged now; -1 for none
 
     // Which column's header shows the sort arrow: up for ascending, down for
     // descending. -1 while none does.
@@ -833,6 +870,7 @@ private:
     void columnsChanged(bool widths); // A column was added, removed, hidden or resized
     int firstShownColumn() const; // -1 if none
     int columnLeft(int column) const; // From the rows' left edge, in window pixels
+    int leftmostColumn() const; // The shown column furthest left; -1 if none
     int columnWidth(int column) const; // In window pixels; 0 while hidden
     int columnsWidth() const;
     int insetPixels() const { return flows() ? 0 : px(detailsInset_); } // The strip before the columns
@@ -844,6 +882,15 @@ private:
     int fittingWidth(int column);      // Logical pixels, for autoSizeColumn()
     void resizeColumn(int column, int width); // Clamped; lays out again
     void updateCursor();
+    void orderChanged();
+
+    // Dragging a header (setReorderableColumns())
+    bool headerMotion(int x, int y);      // While a header is pressed; true if a drag has the move
+    void endHeaderDrag();                 // Cancels it, with its press; a press alone stays a click
+    void dropHeader();                    // Released: the column goes where the line is
+    int dropBefore(int& lineX) const;     // The column it would go left of, -1: after the last, itself: it stays; and where, in window x
+    void renderHeader(RenderContext& ctx, int column, int x, const SDL_Rect& header, TTF_Font* font);
+    void renderDraggedHeader(RenderContext& ctx, const SDL_Rect& header, TTF_Font* font);
 
     // Rows
     int rowHeight() const { return px(sizes().rowHeight); }
@@ -949,7 +996,9 @@ private:
     void rectEnded(Tell when);
     bool rectKey(const SDL_KeyboardEvent& key);
     SDL_Rect rectInWindow() const;         // Reaching at most a little past the viewport
-    SDL_FPoint rectScrollSpeed() const;    // Window pixels a second, for where the pointer is past the rows' edges
+    SDL_FPoint edgeScrollSpeed() const;    // Window pixels a second, for where the pointer is past the rows' edges; also while a header is dragged
+    void updateEdgeScroll();               // The pointer moved: starts or stops that
+    bool edgeScrolls() const { return rectActive_ || draggedHeader_ >= 0; }
 
     // Selection, by the user: with callbacks
     void selectionChanged();              // Repaints and calls onSelectionChanged
@@ -991,6 +1040,8 @@ private:
     void drawBox(RenderContext& ctx, SDL_Rect text, const SDL_Rect& cell) const; // Round text, within cell
 
     std::vector<std::unique_ptr<ListViewColumn>> columns_;
+    std::vector<int> order_; // Their indexes, from left to right
+    bool reorderable_   = false; // setReorderableColumns()
     size_t count_       = 0;
     ListViewMode mode_  = ListViewMode::Details;
     int iconSize_       = kDefaultIconSize;
@@ -1024,6 +1075,11 @@ private:
     int hotHeader_        = -1;
     int hotDivider_       = -1;
     int pressedHeader_    = -1;    // The header a left press is held on
+    bool headerArmed_     = false; // That press may still become a drag
+    SDL_Point headerFrom_ = {0, 0}; // Where that press went down
+    int headerGrab_       = 0;     // How far into the header, from its left
+    int draggedHeader_    = -1;    // pressedHeader_ once it is being dragged
+    SDL_Point headerPointer_ = {0, 0}; // Where the pointer has dragged it
     int resizing_         = -1;    // The column whose border is being dragged
     int resizeFrom_       = 0;     // The pointer's x when the drag began
     int resizeWidth_      = 0;     // The column's width then
@@ -1101,9 +1157,11 @@ private:
     size_t rectFirst_      = kNone;  // The rows it touches, as applied to the selection; kNone for none
     size_t rectLast_       = kNone;
     Block rectBlock_;                // In the other views: the cells it touches, as applied
-    Uint64 rectScrollDue_  = 0;      // When it next scrolls, the pointer being past an edge; 0: it isn't
-    Uint64 rectScrollLast_ = 0;      // When it last did; 0: not yet
-    SDL_FPoint rectCarry_  = {0, 0}; // Fractions of a pixel left over
+
+    // Scrolling on while the pointer is held past an edge, by a rectangle or a dragged header
+    Uint64 edgeScrollDue_  = 0;      // When it next scrolls, the pointer being past an edge; 0: it isn't
+    Uint64 edgeScrollLast_ = 0;      // When it last did; 0: not yet
+    SDL_FPoint edgeCarry_  = {0, 0}; // Fractions of a pixel left over
 
     std::string tip_;    // The tooltip toolTipAt() last found, for part tipPart_ (0: none)
     Uint64 tipPart_ = 0;

@@ -314,6 +314,11 @@ ListViewColumn& ListView::insertColumn(int index, std::string header, int width)
     ListViewColumn& added = *column;
     const int before      = columnCount();
     columns_.insert(columns_.begin() + index, std::move(column));
+    const auto place   = index < before ? std::find(order_.begin(), order_.end(), index) : order_.end();
+    const auto inOrder = order_.insert(place, index);
+    for (auto it = order_.begin(); it != order_.end(); ++it) {
+        if (it != inOrder && *it >= index) ++*it;
+    }
     if (sortColumn_ >= index) ++sortColumn_;
     if (editColumn_ >= index) ++editColumn_;
     if (contextColumn_ && *contextColumn_ >= index) ++*contextColumn_;
@@ -333,6 +338,10 @@ void ListView::removeColumn(int index) {
     const bool edited      = index == editColumn_;
     if (edited) closeEdit(); // Its cell goes
     columns_.erase(columns_.begin() + index);
+    order_.erase(std::find(order_.begin(), order_.end(), index));
+    for (int& other : order_) {
+        if (other > index) --other;
+    }
     if (sortColumn_ == index) {
         sortColumn_ = -1;
     } else if (sortColumn_ > index) {
@@ -361,6 +370,7 @@ void ListView::clearColumns() {
     const int editedColumn = editColumn_;
     if (editedRow != kNone) closeEdit();
     columns_.clear();
+    order_.clear();
     sortColumn_ = -1;
     contextColumn_.reset();
     tileColumns_.clear();
@@ -383,7 +393,106 @@ void ListView::setSortIndicator(int column, bool ascending) {
     invalidate(false);
 }
 
+// --- ListView: the columns' order ---
+
+bool ListView::setColumnOrder(std::vector<int> order) {
+    if (order.size() != order_.size()) return false;
+    std::vector<bool> seen(order.size());
+    for (const int column : order) {
+        if (column < 0 || column >= columnCount() || seen[column]) return false;
+        seen[column] = true;
+    }
+    if (order != order_) {
+        order_ = std::move(order);
+        orderChanged();
+    }
+    return true;
+}
+
+void ListView::moveColumn(int column, int position) {
+    if (column < 0 || column >= columnCount()) return;
+    const int to   = std::clamp(position, 0, columnCount() - 1);
+    const auto was = std::find(order_.begin(), order_.end(), column);
+    if (was - order_.begin() == to) return;
+    order_.erase(was);
+    order_.insert(order_.begin() + to, column);
+    orderChanged();
+}
+
+void ListView::orderChanged() {
+    endHeaderDrag();
+    if (flows()) return; // Nothing of it shows
+    tipPart_ = tipMiss_ = 0;
+    placeEditor(); // Its cell moved
+    updateHot();
+    invalidate(false);
+}
+
+void ListView::setReorderableColumns(bool on) {
+    reorderable_ = on;
+    if (!on) endHeaderDrag();
+}
+
+int ListView::dropBefore(int& lineX) const {
+    const int x  = headerPointer_.x;
+    int left     = rowsLeft();
+    int previous = -1;
+    for (const int i : order_) {
+        const int width = columnWidth(i);
+        if (width <= 0) continue;
+        if (x < left + width / 2) {
+            lineX = left;
+            return previous == draggedHeader_ ? previous : i; // Either side of itself it stays
+        }
+        left += width;
+        previous = i;
+    }
+    lineX = left;
+    return previous == draggedHeader_ ? previous : -1;
+}
+
+VELO_NOINLINE bool ListView::headerMotion(int x, int y) {
+    if (x < kGone || y < kGone) return draggedHeader_ >= 0; // Told the pointer is nowhere
+    if (draggedHeader_ < 0) { // Where a menu opened or the focus left since, it stays a press
+        if (!headerArmed_ || !reorderable_ || std::abs(x - headerFrom_.x) <= detail::dragDistance().x) return false;
+        draggedHeader_ = pressedHeader_;
+        edgeScrollDue_ = 0;
+    }
+    pointer_ = headerPointer_ = {x, y};
+    updateHot(); // Nothing is under the pointer meanwhile
+    updateEdgeScroll();
+    invalidate(false);
+    return true;
+}
+
+VELO_NOINLINE void ListView::endHeaderDrag() {
+    headerArmed_ = false;
+    if (draggedHeader_ < 0) return;
+    draggedHeader_ = pressedHeader_ = -1; // The release does nothing
+    edgeScrollDue_ = 0;
+    updateHot();
+    invalidate(false);
+}
+
+VELO_NOINLINE void ListView::dropHeader() {
+    int lineX        = 0;
+    const int column = draggedHeader_, before = dropBefore(lineX);
+    endHeaderDrag();
+    if (before == column) return;
+    // Left of that column, or right of the last one shown: hidden ones after it stay last
+    std::vector<int> order = order_;
+    order.erase(std::find(order.begin(), order.end(), column));
+    auto place = std::find(order.begin(), order.end(), before);
+    if (before < 0) {
+        while (place != order.begin() && !columns_[*(place - 1)]->visible_) --place;
+    }
+    const int position = static_cast<int>(place - order.begin());
+    moveColumn(column, position);
+    if (const auto callback = onColumnMoved) callback(column, position); // A copy: it may set another
+}
+
 void ListView::columnsChanged(bool widths) {
+    endHeaderDrag();
     if (!widths) {
         // Another set of columns: nothing held on to by index stays
         hotHeader_ = hotDivider_ = pressedHeader_ = resizing_ = -1;
@@ -412,6 +521,13 @@ int ListView::firstShownColumn() const {
     return -1;
 }
 
+int ListView::leftmostColumn() const {
+    for (const int i : order_) {
+        if (columns_[i]->visible_) return i;
+    }
+    return -1;
+}
+
 int ListView::columnWidth(int column) const {
     const ListViewColumn& c = *columns_[column];
     return c.visible_ ? px(c.width_) : 0;
@@ -419,15 +535,22 @@ int ListView::columnWidth(int column) const {
 
 int ListView::columnLeft(int column) const {
     int left = 0;
-    for (int i = 0; i < column; ++i) left += columnWidth(i);
+    for (const int i : order_) {
+        if (i == column) break;
+        left += columnWidth(i);
+    }
     return left;
 }
 
-int ListView::columnsWidth() const { return columnLeft(columnCount()); }
+int ListView::columnsWidth() const {
+    int width = 0;
+    for (int i = 0; i < columnCount(); ++i) width += columnWidth(i);
+    return width;
+}
 
 int ListView::columnAt(int x) const {
     int left = rowsLeft();
-    for (int i = 0; i < columnCount(); ++i) {
+    for (const int i : order_) {
         const int width = columnWidth(i);
         if (width > 0 && x >= left && x < left + width) return i;
         left += width;
@@ -445,7 +568,7 @@ int ListView::dividerAt(int x, int y) const {
     const int grip = px(kDividerGrip);
     int found = -1, nearest = grip + 1;
     int right = rowsLeft();
-    for (int i = 0; i < columnCount(); ++i) {
+    for (const int i : order_) {
         const ListViewColumn& c = *columns_[i];
         if (!c.visible_) continue;
         right += px(c.width_);
@@ -602,6 +725,7 @@ void ListView::setTileColumns(std::vector<int> columns) {
 void ListView::setViewMode(ListViewMode mode) {
     if (mode == mode_) return;
     endRect(false, Tell::Now); // Its cells are elsewhere now
+    endHeaderDrag();
     const std::optional<RowRange> before = visibleRows();
     mode_ = mode;
     hotHeader_ = hotDivider_ = pressedHeader_ = resizing_ = -1; // No header but in details
@@ -1127,8 +1251,8 @@ VELO_NOINLINE void ListView::startRect() {
     rectAnchorRow_ = anchor_;
     rectFirst_ = rectLast_ = kNone;
     rectBlock_     = Block();
-    rectScrollDue_ = rectScrollLast_ = 0;
-    rectCarry_     = {0, 0};
+    edgeScrollDue_ = edgeScrollLast_ = 0;
+    edgeCarry_     = {0, 0};
     pendingSelect_ = kNone;
     dragArmed_     = false;
     updateHot(); // No row is under the pointer while it is drawn
@@ -1233,17 +1357,7 @@ VELO_NOINLINE void ListView::updateRect() {
     focused_ = under != kNone ? under : rectFocused_;
     anchor_  = under != kNone ? under : rectAnchorRow_;
 
-    const SDL_FPoint speed = rectScrollSpeed();
-    if (speed.x == 0.0f && speed.y == 0.0f) {
-        rectScrollDue_ = 0;
-    } else {
-        if (!rectScrollDue_) {
-            rectScrollDue_  = std::max<Uint64>(SDL_GetTicks(), 1); // At once: it is past the edge to scroll
-            rectScrollLast_ = 0;
-            rectCarry_      = {0, 0};
-        }
-        startTicking();
-    }
+    updateEdgeScroll();
     invalidate(false);
     if (changed) {
         // Last: it may end the rectangle. After a layout, if this is one.
@@ -1253,7 +1367,23 @@ VELO_NOINLINE void ListView::updateRect() {
     }
 }
 
-SDL_FPoint ListView::rectScrollSpeed() const {
+void ListView::updateEdgeScroll() {
+    const SDL_FPoint speed = edgeScrollSpeed();
+    if (speed.x == 0.0f && speed.y == 0.0f) {
+        edgeScrollDue_ = 0;
+    } else {
+        if (!edgeScrollDue_) {
+            edgeScrollDue_  = std::max<Uint64>(SDL_GetTicks(), 1); // At once: it is past the edge to scroll
+            edgeScrollLast_ = 0;
+            edgeCarry_      = {0, 0};
+        }
+        startTicking();
+    }
+}
+
+SDL_FPoint ListView::edgeScrollSpeed() const {
+    // A dragged header scrolls sideways only
+    const SDL_Point pointer = draggedHeader_ >= 0 ? SDL_Point{headerPointer_.x, viewport().y} : rectPointer_;
     const SDL_Rect& view = viewport();
     const SDL_Point most = maxOffset(), at = offset();
     const float reach    = static_cast<float>(px(kRectScrollReach));
@@ -1267,7 +1397,7 @@ SDL_FPoint ListView::rectScrollSpeed() const {
         return past < 0 ? -fast : fast;
     };
     if (view.w <= 0 || view.h <= 0) return {0.0f, 0.0f};
-    return {speed(rectPointer_.x, view.x, view.w, at.x, most.x), speed(rectPointer_.y, view.y, view.h, at.y, most.y)};
+    return {speed(pointer.x, view.x, view.w, at.x, most.x), speed(pointer.y, view.y, view.h, at.y, most.y)};
 }
 
 void ListView::rebaseRect() {
@@ -1332,7 +1462,7 @@ bool ListView::closeRect() {
     rectArmed_ = rectFromRow_ = false;
     if (!rectActive_) return false;
     rectActive_    = false;
-    rectScrollDue_ = 0;
+    edgeScrollDue_ = 0;
     rectBase_.clear();
     updateHot(); // The pointer is over a row again
     invalidate(false);
@@ -1406,6 +1536,7 @@ bool ListView::beginEdit(size_t row, int column, const EditOptions& options) {
     if (hadChanged) oldText = editor_->getText();
     closeEdit();
     const bool rect = closeRect(); // A rectangle being drawn goes: the mouse is the box's now
+    endHeaderDrag();
 
     TextBox& editor = ensureEditor();
     editRow_        = row;
@@ -1536,9 +1667,9 @@ VELO_NOINLINE void ListView::revealEditor() {
         return;
     }
     // Sideways, as little as it takes to show its cell, from the left if it
-    // is wider than the view; the first column's with the strip before it
+    // is wider than the view; the leftmost column's with the strip before it
     SDL_Rect cell = headerRect(editColumn_);
-    if (editColumn_ == firstShownColumn()) {
+    if (editColumn_ == leftmostColumn()) {
         cell.x -= insetPixels();
         cell.w += insetPixels();
     }
@@ -1610,28 +1741,28 @@ SDL_Rect ListView::textInputArea() const {
 
 Uint64 ListView::nextTick() const {
     const Uint64 glide = ScrollViewer::nextTick();
-    // The edit box's caret, or a rectangle held past an edge; 0 is never
-    const Uint64 other = isEditing() && editor_ ? editor_->nextTick() : rectActive_ ? rectScrollDue_ : 0;
+    // The edit box's caret, or a rectangle or header held past an edge; 0 is never
+    const Uint64 other = isEditing() && editor_ ? editor_->nextTick() : edgeScrolls() ? edgeScrollDue_ : 0;
     return !glide || (other && other < glide) ? other : glide;
 }
 
 bool ListView::tick(Uint64 now) {
     bool dirty = ScrollViewer::tick(now);
     if (isEditing() && editor_) dirty |= editor_->tick(now);
-    if (rectActive_ && rectScrollDue_ && now >= rectScrollDue_) {
-        const SDL_FPoint speed = rectScrollSpeed();
+    if (edgeScrolls() && edgeScrollDue_ && now >= edgeScrollDue_) {
+        const SDL_FPoint speed = edgeScrollSpeed();
         if (speed.x == 0.0f && speed.y == 0.0f) {
-            rectScrollDue_ = 0; // As far as it goes; a move starts it again
+            edgeScrollDue_ = 0; // As far as it goes; a move starts it again
         } else {
             const Uint64 stepMs  = displayFrameMs(window());
-            const Uint64 elapsed = rectScrollLast_ ? std::min<Uint64>(now - rectScrollLast_, 100) : stepMs;
-            rectCarry_.x += speed.x * static_cast<float>(elapsed) / 1000.0f;
-            rectCarry_.y += speed.y * static_cast<float>(elapsed) / 1000.0f;
-            const int dx = static_cast<int>(rectCarry_.x), dy = static_cast<int>(rectCarry_.y);
-            rectCarry_.x -= static_cast<float>(dx);
-            rectCarry_.y -= static_cast<float>(dy);
-            rectScrollLast_ = now;
-            rectScrollDue_  = now + stepMs;
+            const Uint64 elapsed = edgeScrollLast_ ? std::min<Uint64>(now - edgeScrollLast_, 100) : stepMs;
+            edgeCarry_.x += speed.x * static_cast<float>(elapsed) / 1000.0f;
+            edgeCarry_.y += speed.y * static_cast<float>(elapsed) / 1000.0f;
+            const int dx = static_cast<int>(edgeCarry_.x), dy = static_cast<int>(edgeCarry_.y);
+            edgeCarry_.x -= static_cast<float>(dx);
+            edgeCarry_.y -= static_cast<float>(dy);
+            edgeScrollLast_ = now;
+            edgeScrollDue_  = now + stepMs;
             // Last: the rows that scroll in are selected (offsetChanged()), and
             // onSelectionChanged may end the rectangle
             if (dx || dy) dirty |= scrollBy(dx, dy);
@@ -1649,6 +1780,7 @@ void ListView::focusChanged(bool focused) {
     }
     // The window is deactivated or the focus moved on: the release may never come
     if (!focused && (rectArmed_ || rectActive_)) endRect(false, Tell::Later);
+    if (!focused) endHeaderDrag();
     if (!isEditing()) return;
     if (focused) {
         if (editor_) setFocusOf(*editor_, true); // The window is active again, with an edit begun meanwhile
@@ -1661,6 +1793,7 @@ void ListView::closePopup() {
     // A menu or a dialog opens, unless it is the box's own menu
     if (isEditing() && (!editor_ || !editor_->isMenuOpen())) endEdit(true, Tell::Later);
     if (rectArmed_ || rectActive_) endRect(false, Tell::Later);
+    endHeaderDrag();
 }
 
 Widget* ListView::contextTargetAt(int x, int y) {
@@ -1744,6 +1877,10 @@ bool ListView::handleKey(const SDL_KeyboardEvent& key) {
         keyTypes_ = keyTypes(key);
     }
     if (rectActive_) return rectKey(key); // Esc gives up the rectangle
+    if (draggedHeader_ >= 0 && key.down && key.key == SDLK_ESCAPE) {
+        endHeaderDrag();
+        return true;
+    }
     if (isEditing()) {
         if (key.down) contextRow_ = focusedRow();
         return editKey(key);
@@ -1816,7 +1953,7 @@ bool ListView::handleKey(const SDL_KeyboardEvent& key) {
 // --- Mouse ---
 
 bool ListView::updateHot() {
-    const bool free    = resizing_ < 0 && !rectActive_ && !overBar(pointer_.x, pointer_.y) && !draggingBar();
+    const bool free    = resizing_ < 0 && !edgeScrolls() && !overBar(pointer_.x, pointer_.y) && !draggingBar();
     const int divider  = free ? dividerAt(pointer_.x, pointer_.y) : -1;
     const int header   = free && divider < 0 ? headerAt(pointer_.x, pointer_.y) : -1;
     const size_t row   = free ? rowIndexAt(pointer_.x, pointer_.y) : kNone;
@@ -1906,6 +2043,7 @@ bool ListView::handleEvent(const SDL_Event& e) {
             }
         }
         if ((rectArmed_ || rectActive_) && rectMotion(x, y)) return true; // The rectangle has it
+        if (pressedHeader_ >= 0 && headerMotion(x, y)) return true;
         pointer_ = {x, y};
         if (isEditing() && editor_) {
             // The I-beam over the box, and a selection being dragged
@@ -1925,6 +2063,7 @@ bool ListView::handleEvent(const SDL_Event& e) {
         if (rectActive_ && (e.button.button == SDL_BUTTON_LEFT || e.button.button == SDL_BUTTON_RIGHT)) {
             endRect(false, Tell::Now);
         }
+        endHeaderDrag();
         if (contains(bounds, toPixel(e.button.x), toPixel(e.button.y))) held_ |= SDL_BUTTON_MASK(e.button.button);
         const bool dirty = isEditing() ? pressedEditing(e.button) : pressed(e.button);
         return (cellPressable && trackBox()) || dirty;
@@ -2011,6 +2150,9 @@ VELO_NOINLINE bool ListView::pressed(const SDL_MouseButtonEvent& button) {
         }
         presses_.forget();
         pressedHeader_ = headerAt(x, y);
+        headerArmed_   = pressedHeader_ >= 0;
+        headerFrom_    = {x, y};
+        headerGrab_    = pressedHeader_ >= 0 ? x - headerRect(pressedHeader_).x : 0;
         return pressedHeader_ >= 0;
     }
     if (!contains(viewport(), x, y)) { // The corner between the bars
@@ -2185,6 +2327,15 @@ VELO_NOINLINE bool ListView::released(int x, int y) {
         if (width != resizeWidth_ && onColumnResized) onColumnResized(column, width);
         return true;
     }
+    if (draggedHeader_ >= 0) {
+        if (x < kGone || y < kGone) { // Let go of (Widget::letGo()), not dropped
+            endHeaderDrag();
+        } else {
+            headerPointer_ = {x, y};
+            dropHeader();
+        }
+        return true;
+    }
     if (pressedHeader_ >= 0) {
         const int column = std::exchange(pressedHeader_, -1);
         if (headerAt(x, y) == column && dividerAt(x, y) < 0 && onHeaderClicked) onHeaderClicked(column);
@@ -2216,8 +2367,8 @@ const std::string& ListView::toolTipAt(int x, int y, Uint64& part) {
     // Parts: 1 + column for a header, and from 1024 on a row, plus 1 + column
     // for one of its cells
     part = 0;
-    if (rectActive_) {
-        static const std::string none; // Nothing shows while a rectangle is drawn
+    if (edgeScrolls()) {
+        static const std::string none; // Nothing shows while a rectangle is drawn or a header dragged
         return none;
     }
     if (overEditor(x, y)) return toolTip(); // Not the cell's under it
@@ -2384,7 +2535,7 @@ void ListView::render(RenderContext& ctx) {
     const Sizes& size   = sizes();
     const bool enabled  = isEnabled();
     const SDL_Rect view = viewport();
-    const int padding = px(size.cellPadding), iconSize = px(kIconSize), iconGap = px(size.iconGap);
+    const int iconSize = px(kIconSize), iconGap = px(size.iconGap);
     const int originX     = rowsLeft(); // After the strip left of the columns
     const int firstColumn = firstShownColumn();
     const int iconRoom    = rowIcon ? iconSize + iconGap : 0; // Kept for every row, so the texts line up
@@ -2429,64 +2580,94 @@ void ListView::render(RenderContext& ctx) {
     if (header.h > 0) {
         ClipScope clip(renderer, header);
         if (!clip.empty()) {
-            const int arrow = px(size.sortArrow), radius = px(theme.cornerRadius);
-            const int insetX = px(size.shadeInsetX), insetY = px(size.shadeInsetY), lineInset = px(kDividerInset);
             int left = originX;
-            for (int i = 0; i < columnCount(); ++i) {
-                ListViewColumn& column = *columns_[i];
-                const int width        = columnWidth(i);
+            for (const int i : order_) {
+                const int width = columnWidth(i);
                 if (width <= 0) continue;
                 const int x = left;
                 left += width;
                 if (x + width <= header.x || x >= header.x + header.w) continue;
-
-                if (enabled && (i == hotHeader_ || i == pressedHeader_)) {
-                    fillRoundedRect(renderer, {x + insetX, header.y + insetY, width - 2 * insetX, header.h - 2 * insetY - px(1)},
-                                    radius, theme.menuHighlight);
-                }
-                const bool sorted = i == sortColumn_;
-                const int room    = width - 2 * padding - (sorted ? arrow + px(kArrowGap) : 0);
-                if (column.fittedRoom_ != room || column.fittedFont_ != font) {
-                    column.headerWidth_ = textWidth(column.header_, font);
-                    column.headerCut_   = column.headerWidth_ > room;
-                    if (column.headerCut_) {
-                        fitText(column.fitted_, column.header_, room, font);
-                    } else {
-                        column.fitted_ = column.header_;
-                    }
-                    column.fittedRoom_ = room;
-                    column.fittedFont_ = font;
-                }
-                const bool right = column.alignment_ == ListViewColumn::Alignment::Right;
-                const int cy     = header.y + header.h / 2;
-                int textX        = x + padding;
-                if (room > 0) {
-                    column.text_.update(ctx, column.fitted_, enabled ? theme.textSecondary : theme.textDisabled, font);
-                    const int textWidth = column.text_.texture ? column.text_.width : 0;
-                    if (right) {
-                        textX = x + width - padding - textWidth;
-                    } else if (column.alignment_ == ListViewColumn::Alignment::Center) {
-                        textX = x + padding + (sorted ? arrow + px(kArrowGap) : 0) / 2 + (room - textWidth) / 2;
-                    }
-                    if (column.text_.texture) {
-                        drawTexture(renderer, column.text_.texture,
-                                    {textX, cy - column.text_.height / 2, column.text_.width, column.text_.height});
-                    }
-                    if (sorted) {
-                        // After the text, or before the text of a right-aligned column
-                        const int arrowX = right ? textX - px(kArrowGap) - arrow : textX + textWidth + px(kArrowGap);
-                        drawGlyph(renderer, sortAscending_ ? Glyph::ChevronUp : Glyph::ChevronDown,
-                                  {arrowX, cy - arrow / 2, arrow, arrow}, enabled ? theme.textSecondary : theme.textDisabled);
-                    }
-                }
-                setColor(renderer, theme.divider);
-                fillRect(renderer, {x + width - px(1), header.y + lineInset, px(1), header.h - 2 * lineInset});
+                renderHeader(ctx, i, x, header, font);
             }
             setColor(renderer, theme.divider);
             fillRect(renderer, {header.x, header.y + header.h - px(1), header.w, px(1)});
+            if (draggedHeader_ >= 0) renderDraggedHeader(ctx, header, font);
         }
     }
     renderBars(ctx);
+}
+
+// One column's header, with its left edge at window x
+void ListView::renderHeader(RenderContext& ctx, int i, int x, const SDL_Rect& header, TTF_Font* font) {
+    SDL_Renderer* renderer = ctx.renderer;
+    const Theme& theme     = ctx.theme;
+    const Sizes& size      = sizes();
+    ListViewColumn& column = *columns_[i];
+    const bool enabled = isEnabled();
+    const int width    = columnWidth(i);
+    const int padding = px(size.cellPadding), arrow = px(size.sortArrow), radius = px(theme.cornerRadius);
+    const int insetX = px(size.shadeInsetX), insetY = px(size.shadeInsetY), lineInset = px(kDividerInset);
+    if (enabled && (i == hotHeader_ || i == pressedHeader_)) {
+        fillRoundedRect(renderer, {x + insetX, header.y + insetY, width - 2 * insetX, header.h - 2 * insetY - px(1)},
+                        radius, theme.menuHighlight);
+    }
+    const bool sorted = i == sortColumn_;
+    const int room    = width - 2 * padding - (sorted ? arrow + px(kArrowGap) : 0);
+    if (column.fittedRoom_ != room || column.fittedFont_ != font) {
+        column.headerWidth_ = textWidth(column.header_, font);
+        column.headerCut_   = column.headerWidth_ > room;
+        if (column.headerCut_) {
+            fitText(column.fitted_, column.header_, room, font);
+        } else {
+            column.fitted_ = column.header_;
+        }
+        column.fittedRoom_ = room;
+        column.fittedFont_ = font;
+    }
+    const bool right = column.alignment_ == ListViewColumn::Alignment::Right;
+    const int cy     = header.y + header.h / 2;
+    int textX        = x + padding;
+    if (room > 0) {
+        column.text_.update(ctx, column.fitted_, enabled ? theme.textSecondary : theme.textDisabled, font);
+        const int textWidth = column.text_.texture ? column.text_.width : 0;
+        if (right) {
+            textX = x + width - padding - textWidth;
+        } else if (column.alignment_ == ListViewColumn::Alignment::Center) {
+            textX = x + padding + (sorted ? arrow + px(kArrowGap) : 0) / 2 + (room - textWidth) / 2;
+        }
+        if (column.text_.texture) {
+            drawTexture(renderer, column.text_.texture,
+                        {textX, cy - column.text_.height / 2, column.text_.width, column.text_.height});
+        }
+        if (sorted) {
+            // After the text, or before the text of a right-aligned column
+            const int arrowX = right ? textX - px(kArrowGap) - arrow : textX + textWidth + px(kArrowGap);
+            drawGlyph(renderer, sortAscending_ ? Glyph::ChevronUp : Glyph::ChevronDown,
+                      {arrowX, cy - arrow / 2, arrow, arrow}, enabled ? theme.textSecondary : theme.textDisabled);
+        }
+    }
+    setColor(renderer, theme.divider);
+    fillRect(renderer, {x + width - px(1), header.y + lineInset, px(1), header.h - 2 * lineInset});
+}
+
+// The header being dragged, lifted, and the line where its column would go
+VELO_NOINLINE void ListView::renderDraggedHeader(RenderContext& ctx, const SDL_Rect& header, TTF_Font* font) {
+    SDL_Renderer* renderer = ctx.renderer;
+    const Theme& theme     = ctx.theme;
+    const int x            = headerPointer_.x - headerGrab_;
+    const SDL_Rect lifted  = {x, header.y, columnWidth(draggedHeader_), header.h};
+    const int radius       = px(theme.cornerRadius);
+    fillRoundedRect(renderer, lifted, radius, theme.menuBg);
+    renderHeader(ctx, draggedHeader_, x, header, font);
+    strokeRoundedRect(renderer, lifted, radius, theme.menuBorder, px(1));
+
+    int lineX = 0;
+    if (dropBefore(lineX) == draggedHeader_) return; // It would stay
+    const int line = px(2);
+    const int at   = std::clamp(lineX - line / 2, header.x, std::max(header.x, header.x + header.w - line));
+    if (lineX < header.x || lineX > header.x + header.w) return; // Scrolled out
+    setColor(renderer, theme.accentNormal);
+    fillRect(renderer, {at, header.y, line, header.h});
 }
 
 void ListView::renderRows(RenderContext& ctx, TTF_Font* font, int originX, int firstColumn, int iconRoom) {
@@ -2514,7 +2695,6 @@ void ListView::renderRows(RenderContext& ctx, TTF_Font* font, int originX, int f
     const int radius = px(theme.cornerRadius), barHeight = px(size.barHeight);
     const int insetX = px(size.shadeInsetX), insetY = px(size.shadeInsetY);
     const int rowsWidth = columnsWidth(); // A row ends with its last column, as in Explorer
-    const int columns   = columnCount();
     const bool shaded   = rowsWidth > 2 * insetX; // There is a row to shade
     SDL_Color doubleHighlight = theme.menuHighlight;
     doubleHighlight.a = static_cast<Uint8>(255 - (255 - theme.menuHighlight.a) * (255 - theme.menuHighlight.a) / 255);
@@ -2547,7 +2727,7 @@ void ListView::renderRows(RenderContext& ctx, TTF_Font* font, int originX, int f
         const bool dimmed   = !enabled || slot.style.dimmed;
         const SDL_Color ink = dimmed ? theme.textDisabled : slot.style.color ? *slot.style.color : theme.textPrimary;
         int left            = originX;
-        for (int i = 0; i < columns; ++i) {
+        for (const int i : order_) {
             const int width = columnWidth(i);
             if (width <= 0) continue;
             const int x = left;

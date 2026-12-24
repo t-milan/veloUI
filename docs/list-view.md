@@ -129,6 +129,8 @@ Columns come from markup or from `addColumn(header, width)` and
   width)` runs once when a drag ends and after a double-click, with the new
   width in logical pixels, so the app can save it. `setWidth()` runs no
   callback.
+- **Reordering** by dragging headers is an option, off by default: see
+  [Reordering columns](#reordering-columns).
 - **Clicking a header** calls `onHeaderClicked(column)`. The list view
   doesn't sort: sort the data, then say which header shows the arrow with
   `setSortIndicator(column, ascending)` (up for ascending, down for
@@ -139,7 +141,41 @@ Columns come from markup or from `addColumn(header, width)` and
   its index, so `cellText` still gets the same column numbers.
   `removeColumn(index)` and `clearColumns()` take columns out for good; the
   indexes of the columns after a removed one move down. The icon goes before
-  the first column that shows.
+  the text of the shown column with the lowest index.
+
+### Reordering columns
+
+```xml
+<ListView id="files" reorderablecolumns="true">
+```
+
+```cpp
+files->setReorderableColumns(true); // The same from code
+files->onColumnMoved = [&](int, int) { settings.saveOrder(files->columnOrder()); };
+files->setColumnOrder(settings.loadOrder()); // False, changing nothing, if it doesn't fit the columns
+```
+
+With `reorderablecolumns`, the user drags a column's header sideways to move
+the column. Its header follows the pointer, and a line in the accent color
+shows where it would go; there is no line where it would stay. Held past the
+sides of the view, the columns scroll. The column moves on release, and
+`onColumnMoved(column, position)` runs if that changed the order. A press that
+moves no further than the system's drag distance is a click on the header, as
+ever. Esc, another button, the focus leaving, a menu or dialog opening, or a
+change of the columns from code cancels the drag.
+
+- **Indexes stay.** Moving a column changes only `columnOrder()`, the indexes
+  from left to right, hidden columns included. `cellText`, `onHeaderClicked`,
+  the sort indicator and everything else keep using the same column numbers,
+  so the app needs no changes to allow it.
+- **The name stays the name.** "The first shown column" goes by index, not by
+  place: it keeps the icon, type-ahead searches it, `beginEdit()` defaults to
+  it and the other views show it, wherever it was dragged.
+- **From code**, `setColumnOrder(order)` and `moveColumn(column, position)`
+  work whether or not the user can reorder, without callbacks.
+  `draggedColumn()` is the column being dragged, or -1.
+- A column inserted at an index goes left of the one that had that index; one
+  added at the end goes last.
 
 ## Size and scrolling
 
@@ -1088,9 +1124,8 @@ the items in view only.
   with `rectfromunselected` from rows that aren't selected, never from
   selected ones), and not in a single-select list view. Rows always end at their last
   column: there is no option for rows across the whole view.
-- Columns can't be reordered by dragging their headers. The header's menu
-  opens with the mouse only, not from the keyboard, as the header doesn't
-  take the focus.
+- Columns are resized and reordered, and the header's menu opened, with the
+  mouse only, not from the keyboard, as the header doesn't take the focus.
 - A double-click on a column's border fits it to the rows in view, not to
   all rows.
 - Type-ahead matches at the start of the first shown column (the name) only,

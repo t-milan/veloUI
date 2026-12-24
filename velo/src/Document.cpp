@@ -982,11 +982,13 @@ std::unique_ptr<Widget> buildTreeView(const MarkupNode& node, BuildContext& buil
 std::unique_ptr<Widget> buildListView(const MarkupNode& node, BuildContext& build) {
     // Its children are its columns, not widgets
     checkAttributes(node, {"compact", "gridlines", "singleselect", "vscroll", "hscroll", "scrollstep", "smoothscroll",
-                           "smoothscrolltime", "view", "iconsize", "tilecolumns", "rectfromunselected", "detailsinset"});
+                           "smoothscrolltime", "view", "iconsize", "tilecolumns", "rectfromunselected", "detailsinset",
+                           "reorderablecolumns"});
     const Attributes attrs(node);
     auto list = std::make_unique<ListView>();
     list->setCompact(attrs.flag("compact", false));
     list->setGridLines(attrs.flag("gridlines", false));
+    list->setReorderableColumns(attrs.flag("reorderablecolumns", false));
     list->setDetailsInset(attrs.number("detailsinset", 0, 0, ListView::kMaxDetailsInset));
     list->setViewMode(attrs.keyword("view", ListViewMode::Details,
                                     {{"details", ListViewMode::Details}, {"icons", ListViewMode::Icons},

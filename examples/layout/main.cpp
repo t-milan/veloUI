@@ -237,7 +237,8 @@ int main(int argc, char* argv[]) try {
                         </ScrollViewer>
                     </TabItem>
                     <TabItem header="Files" tooltip="A list view of 100,000 rows: Ctrl+wheel changes the view">
-                        <ListView id="lstFiles" compact="true" margin="0,12,0,0" smoothscroll="true" tilecolumns="2,3">
+                        <ListView id="lstFiles" compact="true" margin="0,12,0,0" smoothscroll="true" tilecolumns="2,3"
+                                  reorderablecolumns="true">
                             <ListViewColumn header="Name" width="190" minwidth="80" />
                             <ListViewColumn header="Date modified" width="120" />
                             <ListViewColumn header="Type" width="110" />
