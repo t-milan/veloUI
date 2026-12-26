@@ -942,6 +942,13 @@ void Window::dispatchKey(const SDL_Event& event) {
         return;
     }
 
+    if (key.down && onPreviewKeyDown && onPreviewKeyDown(key)) {
+        if (menu) menu->cancelAltTap();
+        dirty_    = true;
+        dropText_ = true;
+        return;
+    }
+
     // The focused widget comes first, even before menu shortcuts, so that e.g. an
     // Edit menu's Del shortcut can't take the key from a widget that uses it.
     // Left Alt always goes to the menu bar.

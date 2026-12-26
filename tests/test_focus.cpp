@@ -3,6 +3,7 @@
 // focused widget, the menu bar and Window::onKeyDown. Uses real windows on
 // SDL's offscreen video driver.
 #include <velo/Application.h>
+#include <velo/ListView.h>
 #include <velo/MessageBox.h>
 #include <velo/Widgets.h>
 
@@ -108,6 +109,33 @@ TEST_CASE(focus_ctrl_tab_is_not_navigation) {
     f.app.processEvents();
     CHECK(window.focusedWidget() == nullptr);
     CHECK_EQ(keys, 1);
+}
+
+TEST_CASE(focus_preview_key_comes_before_the_focused_widget) {
+    AppFixture f;
+    Window& window = f.app.createWindow(R"(<Window title="T"><ListView id="list"><ListViewColumn header="A" /></ListView></Window>)");
+    auto* list     = window.getById<velo::ListView>("list");
+    list->setItemCount(100);
+    list->selectRow(0);
+    window.setFocus(list);
+    int previewed           = 0;
+    window.onPreviewKeyDown = [&](const SDL_KeyboardEvent& key) {
+        ++previewed;
+        return key.key == SDLK_PAGEDOWN && (key.mod & SDL_KMOD_CTRL);
+    };
+    int keys = 0;
+    countKeys(window, keys);
+
+    tap(window, SDLK_PAGEDOWN, SDL_KMOD_LCTRL); // Taken: neither the list nor onKeyDown gets it
+    f.app.processEvents();
+    CHECK_EQ(previewed, 1); // The press alone
+    CHECK_EQ(keys, 0);
+    CHECK(list->focusedRow() == size_t(0));
+
+    tap(window, SDLK_PAGEDOWN); // Not taken: the list's, as ever
+    f.app.processEvents();
+    CHECK_EQ(previewed, 2);
+    CHECK(list->focusedRow() > size_t(0));
 }
 
 TEST_CASE(focus_tab_without_tab_stops_reaches_on_key_down) {

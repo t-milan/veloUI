@@ -92,6 +92,12 @@ public:
     // Called once the window has closed, by the user or by close()
     std::function<void()> onClosed;
 
+    // Key presses before the focused widget and the shortcuts get them, for keys
+    // that work the same wherever the focus is. Not while a menu is open or has
+    // the keyboard. Return true if the key was handled: nothing else gets it,
+    // and it types nothing.
+    std::function<bool(const SDL_KeyboardEvent&)> onPreviewKeyDown;
+
     // Key presses that neither the focused widget, the menu bar, focus
     // navigation (Tab) nor a scroll viewer used. Return true if the key was handled.
     std::function<bool(const SDL_KeyboardEvent&)> onKeyDown;
