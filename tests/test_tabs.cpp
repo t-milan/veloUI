@@ -117,13 +117,14 @@ void tapKey(AppFixture& f, Window& window, SDL_Keycode code, SDL_Keymod mod = SD
     f.app.processEvents();
 }
 
-void wheel(Window& window, int x, int y, float notchesUp) {
+void wheel(Window& window, int x, int y, float notchesUp,
+           SDL_MouseWheelDirection direction = SDL_MOUSEWHEEL_NORMAL) {
     SDL_Event e{};
     e.type            = SDL_EVENT_MOUSE_WHEEL;
     e.wheel.windowID  = idOf(window);
     e.wheel.y         = notchesUp;
     e.wheel.integer_y = static_cast<Sint32>(notchesUp);
-    e.wheel.direction = SDL_MOUSEWHEEL_NORMAL;
+    e.wheel.direction = direction;
     e.wheel.mouse_x   = static_cast<float>(x);
     e.wheel.mouse_y   = static_cast<float>(y);
     push(e);
@@ -1128,6 +1129,14 @@ TEST_CASE(wheel_scrolls_an_overflowing_strip) {
     f.app.processEvents();
     CHECK(tabs.stripOffset() > 0);
     wheel(window, strip.x + 20, strip.y + 10, 10.0f);
+    f.app.processEvents();
+    CHECK_EQ(tabs.stripOffset(), 0);
+
+    // Natural scrolling: the system has turned the amount around already
+    wheel(window, strip.x + 20, strip.y + 10, -1.0f, SDL_MOUSEWHEEL_FLIPPED);
+    f.app.processEvents();
+    CHECK(tabs.stripOffset() > 0);
+    wheel(window, strip.x + 20, strip.y + 10, 10.0f, SDL_MOUSEWHEEL_FLIPPED);
     f.app.processEvents();
     CHECK_EQ(tabs.stripOffset(), 0);
 

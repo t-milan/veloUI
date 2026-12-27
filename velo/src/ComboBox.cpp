@@ -237,7 +237,7 @@ bool ComboBox::handleEvent(const SDL_Event& e) {
     }
     case SDL_EVENT_MOUSE_WHEEL: {
         if (!open_) return false;
-        const int notches = e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -e.wheel.integer_y : e.wheel.integer_y;
+        const int notches = e.wheel.integer_y;
         const int before  = top_;
         scrollTo(top_ - notches * kWheelItems);
         return top_ != before;

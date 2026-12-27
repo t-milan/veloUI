@@ -97,13 +97,14 @@ constexpr const char* kWindow = R"(
 
 ScrollViewer& viewer(Window& window, const char* id = "sv") { return *window.getById<ScrollViewer>(id); }
 
-void wheel(Window& window, int x, int y, float notchesUp) {
+void wheel(Window& window, int x, int y, float notchesUp,
+           SDL_MouseWheelDirection direction = SDL_MOUSEWHEEL_NORMAL) {
     SDL_Event e{};
     e.type            = SDL_EVENT_MOUSE_WHEEL;
     e.wheel.windowID  = idOf(window);
     e.wheel.y         = notchesUp;
     e.wheel.integer_y = static_cast<Sint32>(notchesUp);
-    e.wheel.direction = SDL_MOUSEWHEEL_NORMAL;
+    e.wheel.direction = direction;
     e.wheel.mouse_x   = static_cast<float>(x);
     e.wheel.mouse_y   = static_cast<float>(y);
     push(e);
@@ -325,6 +326,27 @@ TEST_CASE(scroll_wheel_scrolls_the_viewer_under_the_pointer) {
     wheel(window, 150, 100, -0.25f);
     f.app.processEvents();
     CHECK_EQ(str(sv.offset()), std::string("0,24"));
+}
+
+// The system has turned the amounts around already: "flipped" only says so
+TEST_CASE(scroll_wheel_follows_the_systems_natural_scrolling) {
+    AppFixture f;
+    Window& window   = f.app.createWindow(kWindow);
+    ScrollViewer& sv = viewer(window);
+    wheel(window, 150, 100, -1.0f, SDL_MOUSEWHEEL_FLIPPED);
+    f.app.processEvents();
+    CHECK_EQ(str(sv.offset()), std::string("0,48"));
+    wheel(window, 150, 100, 0.5f, SDL_MOUSEWHEEL_FLIPPED); // A touchpad's
+    f.app.processEvents();
+    CHECK_EQ(str(sv.offset()), std::string("0,24"));
+
+    float zoomed = 0;
+    sv.onZoom    = [&](float notches, SDL_Point) { zoomed += notches; };
+    SDL_SetModState(SDL_KMOD_LCTRL);
+    wheel(window, 150, 100, 1.0f, SDL_MOUSEWHEEL_FLIPPED);
+    f.app.processEvents();
+    SDL_SetModState(SDL_KMOD_NONE);
+    CHECK_EQ(zoomed, 1.0f);
 }
 
 TEST_CASE(scroll_shift_wheel_scrolls_sideways) {

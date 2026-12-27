@@ -800,8 +800,7 @@ bool TabControl::handleStripEvent(const SDL_Event& e, bool& dirty) {
         const int x = toPixel(e.wheel.mouse_x), y = toPixel(e.wheel.mouse_y);
         if (!contains(stripBox(), x, y)) break;
         // Down or right scrolls towards the last tab
-        const float flip = e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.0f : 1.0f;
-        wheelRest_ += (e.wheel.y != 0.0f ? -e.wheel.y : e.wheel.x) * flip * px(kWheelStep);
+        wheelRest_ += (e.wheel.y != 0.0f ? -e.wheel.y : e.wheel.x) * px(kWheelStep);
         const int by = static_cast<int>(wheelRest_);
         wheelRest_ -= static_cast<float>(by);
         if (!scrollStrip(offset_ + by)) {

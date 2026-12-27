@@ -64,11 +64,12 @@ struct ComboFixture {
         return combo.handleEvent(e);
     }
 
-    bool wheel(int notches) {
+    bool wheel(int notches, SDL_MouseWheelDirection direction = SDL_MOUSEWHEEL_NORMAL) {
         SDL_Event e{};
         e.type            = SDL_EVENT_MOUSE_WHEEL;
         e.wheel.integer_y = notches;
         e.wheel.y         = static_cast<float>(notches);
+        e.wheel.direction = direction;
         return combo.handleEvent(e);
     }
 
@@ -345,6 +346,11 @@ TEST_CASE(combo_long_list_scrolls_with_the_highlight_and_the_wheel) {
     CHECK(f.wheel(-10)); // Down, stopping at the end
     CHECK_EQ(f.combo.firstVisibleIndex(), 20);
     CHECK(!f.wheel(-1));
+    // Natural scrolling: the system has turned the amount around already
+    CHECK(f.wheel(1, SDL_MOUSEWHEEL_FLIPPED));
+    CHECK_EQ(f.combo.firstVisibleIndex(), 17);
+    CHECK(f.wheel(-1, SDL_MOUSEWHEEL_FLIPPED));
+    CHECK_EQ(f.combo.firstVisibleIndex(), 20);
 
     // Picking with the mouse after scrolling
     const SDL_Point last = f.centerOf(29);

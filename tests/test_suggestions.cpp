@@ -319,6 +319,10 @@ TEST_CASE(suggestions_page_keys_move_a_page_and_the_list_scrolls_to_the_highligh
     wheelAt(t.window, -10, at.x, at.y);
     t.run();
     CHECK_EQ(t.box->firstVisibleSuggestion(), size_t{15});
+    // Natural scrolling: the system has turned the amount around already
+    wheelAt(t.window, 2, at.x, at.y, SDL_MOUSEWHEEL_FLIPPED);
+    t.run();
+    CHECK_EQ(t.box->firstVisibleSuggestion(), size_t{9});
 }
 
 TEST_CASE(suggestions_replaced_while_open_keep_the_highlight_on_the_same_text) {

@@ -436,18 +436,18 @@ bool ScrollViewer::wheel(const SDL_Event& event) {
     const int x = toPixel(e.mouse_x), y = toPixel(e.mouse_y);
     if (!contains(bounds, x, y)) return false;
 
-    // Wheel up (positive y) scrolls up; Shift+wheel scrolls sideways
-    const float flip = e.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.0f : 1.0f;
-
     // Ctrl+wheel zooms the innermost scroll viewer that zooms
     if ((SDL_GetModState() & SDL_KMOD_CTRL) && e.y != 0.0f) {
         if (contains(viewport_, x, y) && innerZooms(*this, x, y)) return Widget::handleEvent(event);
         if (onZoom) {
-            onZoom(e.y * flip, {x, y});
+            onZoom(e.y, {x, y});
             return true;
         }
     }
-    float dx = e.x * flip, dy = -e.y * flip;
+    // Wheel up (positive y) scrolls up; Shift+wheel scrolls sideways. With the
+    // system's natural scrolling the amounts are turned around already, which
+    // SDL_MOUSEWHEEL_FLIPPED only tells of: turning them back would undo it.
+    float dx = e.x, dy = -e.y;
     if ((SDL_GetModState() & SDL_KMOD_SHIFT) && dx == 0.0f) std::swap(dx, dy);
 
     // The innermost scroll viewer that can still move that way takes the wheel

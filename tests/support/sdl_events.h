@@ -56,12 +56,14 @@ inline void mouseMove(velo::Window& window, int x, int y) {
 }
 
 // The wheel turned notches away from the user, with the pointer at x, y
-inline void wheelAt(velo::Window& window, int notches, int x, int y) {
+inline void wheelAt(velo::Window& window, int notches, int x, int y,
+                    SDL_MouseWheelDirection direction = SDL_MOUSEWHEEL_NORMAL) {
     SDL_Event e{};
     e.type            = SDL_EVENT_MOUSE_WHEEL;
     e.wheel.windowID  = idOf(window);
     e.wheel.y         = static_cast<float>(notches);
     e.wheel.integer_y = notches;
+    e.wheel.direction = direction;
     e.wheel.mouse_x   = static_cast<float>(x);
     e.wheel.mouse_y   = static_cast<float>(y);
     push(e);

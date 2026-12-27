@@ -55,11 +55,12 @@ SDL_Event button(Uint32 type, int x, int y) {
 }
 
 // The wheel turned notches away from the user (negative: towards), with the pointer at x, y
-SDL_Event wheelAt(int notches, int x = -1, int y = -1) {
+SDL_Event wheelAt(int notches, int x = -1, int y = -1, SDL_MouseWheelDirection direction = SDL_MOUSEWHEEL_NORMAL) {
     SDL_Event e{};
     e.type            = SDL_EVENT_MOUSE_WHEEL;
     e.wheel.y         = static_cast<float>(notches);
     e.wheel.integer_y = notches;
+    e.wheel.direction = direction;
     e.wheel.mouse_x   = static_cast<float>(x);
     e.wheel.mouse_y   = static_cast<float>(y);
     return e;
@@ -154,6 +155,11 @@ TEST_CASE(menu_taller_than_its_area_is_cut_and_scrolls_with_the_wheel) {
     CHECK(t.menu.handleEvent(wheelAt(5)));
     CHECK_EQ(t.menu.scrollOffset(), 0); // No further than its top
     CHECK(!t.menu.handleEvent(wheelAt(1)));
+    // Natural scrolling: the system has turned the amount around already
+    CHECK(t.menu.handleEvent(wheelAt(-1, 50, 150, SDL_MOUSEWHEEL_FLIPPED)));
+    CHECK_EQ(t.menu.scrollOffset(), 3 * kItem);
+    CHECK(t.menu.handleEvent(wheelAt(1, 50, 150, SDL_MOUSEWHEEL_FLIPPED)));
+    CHECK_EQ(t.menu.scrollOffset(), 0);
     CHECK(t.menu.handleEvent(wheelAt(-1000)));
     CHECK_EQ(t.menu.scrollOffset(), t.menu.maxScrollOffset()); // Nor than its end
     CHECK_EQ(t.item(99).y + kItem, kArea.h - kBorder - kPad);

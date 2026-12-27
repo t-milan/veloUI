@@ -37,7 +37,8 @@ towards the pointer.
 
 - **Wheel**: 48 px per notch (see [Step](#step)), gliding there if turned on (see
   [Smooth scrolling](#smooth-scrolling)), and smooth scrolling from touchpads.
-  Shift+wheel scrolls sideways. The wheel scrolls the innermost scroll viewer
+  Shift+wheel scrolls sideways. The direction is the system's, natural
+  scrolling included. The wheel scrolls the innermost scroll viewer
   under the pointer that can still move that way, so a list inside a
   scrolling page scrolls first and the page takes over at its end. A widget
   drawn over a scroll viewer, such as a search bar in the same grid cell,

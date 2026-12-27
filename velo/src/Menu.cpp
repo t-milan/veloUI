@@ -114,11 +114,6 @@ char accessKeyOf(SDL_Keycode key) {
     return 0;
 }
 
-// Notches the wheel turned away from the user
-int wheelNotches(const SDL_MouseWheelEvent& wheel) {
-    return wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -wheel.integer_y : wheel.integer_y;
-}
-
 void fillRect(SDL_Renderer* renderer, const SDL_Rect& rect, SDL_Color color) {
     SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a);
     velo::fillRect(renderer, rect);
@@ -1433,7 +1428,7 @@ bool MenuBar::handleEvent(const SDL_Event& e) {
         changed = handleMouseUp(toPixel(e.button.x), toPixel(e.button.y), e.button.button);
         break;
     case SDL_EVENT_MOUSE_WHEEL:
-        changed = isOpen() && levels_.wheel(toPixel(e.wheel.mouse_x), toPixel(e.wheel.mouse_y), wheelNotches(e.wheel));
+        changed = isOpen() && levels_.wheel(toPixel(e.wheel.mouse_x), toPixel(e.wheel.mouse_y), e.wheel.integer_y);
         break;
     default: break;
     }
@@ -1934,7 +1929,7 @@ bool ContextMenu::handleEvent(const SDL_Event& e) {
         return levels_.hover(x, y); // Leaving the menu clears the highlight
     }
     case SDL_EVENT_MOUSE_WHEEL:
-        return levels_.wheel(toPixel(e.wheel.mouse_x), toPixel(e.wheel.mouse_y), wheelNotches(e.wheel));
+        return levels_.wheel(toPixel(e.wheel.mouse_x), toPixel(e.wheel.mouse_y), e.wheel.integer_y);
     case SDL_EVENT_MOUSE_BUTTON_DOWN: {
         const int x = toPixel(e.button.x), y = toPixel(e.button.y);
         if (levels_.contains(x, y)) {

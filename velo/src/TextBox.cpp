@@ -1189,7 +1189,7 @@ bool TextBox::suggestionMouse(const SDL_Event& e, bool& dirty) {
         return true;
     }
     case SDL_EVENT_MOUSE_WHEEL: {
-        const int notches   = e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -e.wheel.integer_y : e.wheel.integer_y;
+        const int notches   = e.wheel.integer_y;
         const size_t before = list.top;
         const long long top = static_cast<long long>(list.top) - static_cast<long long>(notches) * kSuggestionWheel;
         scrollSuggestionsTo(static_cast<size_t>(std::max(top, 0LL)));
