@@ -940,7 +940,7 @@ void TreeView::render(RenderContext& ctx) {
         }
         if (selected) {
             fillRoundedRect(renderer, {face.x, cy - barHeight / 2, px(3), barHeight}, px(1),
-                            treeEnabled ? theme.accentNormal : theme.accentDisabled);
+                            !treeEnabled ? theme.accentDisabled : ctx.windowActive ? theme.accentNormal : theme.accentInactive);
         }
         if (row == caret) strokeRoundedRect(renderer, face, radius, theme.focusRing, px(1));
         if (&item == dropItem_ && dropPlace_ == DropPlace::On) {

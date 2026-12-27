@@ -38,8 +38,9 @@ a cell under each column's header, a 16 px icon before the first cell's text,
 and a header that stays in place while the rows scroll. Rows are 32 px tall,
 or 20 px in a [compact](#compact) list view. Any number of rows can be
 selected, also by [dragging a rectangle](#selecting-by-dragging-a-rectangle)
-over them; a selected row is shaded and marked with an accent bar, and the
-row under the pointer is shaded too. The app can also
+over them; a selected row is shaded in the theme's selection color and marked
+with an accent bar (both grey while the window isn't active), and the row
+under the pointer is shaded too. The app can also
 [take a press on a cell](#taking-a-press-on-a-cell) for a command of its
 own, and the list view then outlines the cell's text under the pointer.
 
@@ -409,7 +410,7 @@ details).
 The views other than details draw **cells** where details draws rows:
 
 - **Selection and hover** shade the whole cell, the selected ones in the
-  theme's selection color; the focus ring and the drop highlight go round
+  theme's selection color, or in grey while the window isn't active; the focus ring and the drop highlight go round
   it. The outline of [`cellPressable`](#showing-which-cells-take-a-press)
   goes round the name. Pictures (`RowStyle::thumbnail`) are centered in the icon's square at
   their aspect ratio, framed thinly in the theme's `divider` color; icons

@@ -2150,6 +2150,7 @@ void Window::renderFrame(bool main, bool popups) {
         SDL_SetRenderDrawColor(renderer_, bg.r, bg.g, bg.b, 255);
         SDL_RenderClear(renderer_);
         ctx_.focusVisible = focusVisible_;
+        ctx_.windowActive = active_;
         if (doc_.root && doc_.root->isVisible()) {
             doc_.root->render(ctx_);
         }

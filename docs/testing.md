@@ -151,7 +151,9 @@ ctest --test-dir build --output-on-failure
     cancels a drag, scrolling past the edge, the other columns sliding aside;
     the slow second click that asks for an edit (`onEditRequested`): on the
     text only, in every view, what isn't one and what calls it off; Tab in
-    the edit box (`onEditTabbed`), and edits that end unchanged
+    the edit box (`onEditTabbed`), and edits that end unchanged; the
+    selection of list and tree views going grey with the window, in every
+    theme and view
   - list view views: `view`, `iconsize` and `tilecolumns` in markup and
     their errors; the Icons, List and Tiles views' cells at a few widths,
     heights and scales, the background between them, the List view's

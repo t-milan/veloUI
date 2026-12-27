@@ -1016,6 +1016,7 @@ private:
     size_t flowMove(SDL_Keycode key, size_t at) const; // Where a navigation key goes; kNone: not one of them
     void scrollToItem(size_t item, Scroll how);
     void renderFlow(RenderContext& ctx, TTF_Font* font);
+    SDL_Color selectedShade(const RenderContext& ctx) const; // Behind a selected row or cell, translucent
     void drawItem(RenderContext& ctx, RowSlot& slot, const SDL_Rect& cell, TTF_Font* font, bool whole);
     void drawIcon(RenderContext& ctx, const RowSlot& slot, const SDL_Rect& square, bool dimmed) const;
     bool linesTouching(long long a, long long b, size_t& first, size_t& last) const; // Lines overlapping a to b, along them

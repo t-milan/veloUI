@@ -48,7 +48,7 @@ An item has one text. For a tree with more columns, such as folders with
 their sizes, use a [list view with levels](list-view.md#a-tree-with-columns).
 
 One item at a time is selected: its row is shaded and marked with an accent
-bar, and the row under the pointer is shaded too. While the tree view has the
+bar (grey while the window isn't active), and the row under the pointer is shaded too. While the tree view has the
 focus and focus rings show, the selected row has one.
 
 ## Compact

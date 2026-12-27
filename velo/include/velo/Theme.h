@@ -75,6 +75,12 @@ struct Theme {
     SDL_Color accentDisabled     = {190, 190, 190, 255}; // #BEBEBE
     SDL_Color accentTextDisabled = {255, 255, 255, 255}; // #FFFFFF
 
+    // What is selected in a list or tree view while its window isn't active:
+    // the accent bar, and the shade of a list view's rows and cells, which are
+    // shaded in selectionBg otherwise, translucent over the background
+    SDL_Color accentInactive    = {138, 138, 138, 255}; // #8A8A8A
+    SDL_Color selectionInactive = {0, 0, 0, 28};
+
     // Custom window chrome (title bar)
     SDL_Color titleBarBg        = {0, 0, 0, 0};         // Transparent: inherits the window background
     SDL_Color titleText         = {26, 26, 26, 255};    // #1A1A1A

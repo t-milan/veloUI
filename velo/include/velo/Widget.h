@@ -86,6 +86,7 @@ struct RenderContext {
     Theme theme;
     TTF_Font* captionFont                  = nullptr; // Smaller font for window chrome; falls back to font
     bool focusVisible                      = false;   // Draw focus rings: the keyboard was used to move focus
+    bool windowActive                      = true;    // Its window is the active one (Window::isActive())
     float scale                            = 1.0f;    // Window pixels per logical pixel; the fonts are sized for it
     StyleFonts styleFonts;
     StyleFonts italicFonts; // The italics of the text styles, Body's included

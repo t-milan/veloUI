@@ -63,6 +63,9 @@ Theme Theme::dark() {
     t.accentDisabled     = rgb(0x434343);
     t.accentTextDisabled = rgb(0xA7A7A7);
 
+    t.accentInactive    = rgb(0x8A8A8A);
+    t.selectionInactive = rgb(0xFFFFFF, 36);
+
     t.titleText         = rgb(0xFFFFFF);
     t.titleTextInactive = rgb(0x8A8A8A);
     t.captionHover      = rgb(0xFFFFFF, 15);
@@ -138,6 +141,9 @@ Theme Theme::classic() {
     t.accentDisabled     = rgb(0x3F3F46);
     t.accentTextDisabled = rgb(0xA1A1AA); // Zinc 400
 
+    t.accentInactive    = rgb(0x71717A); // Zinc 500
+    t.selectionInactive = rgb(0xFFFFFF, 44);
+
     t.titleText         = rgb(0xE4E4E7); // Zinc 200
     t.titleTextInactive = rgb(0x71717A);
     t.captionHover      = rgb(0xFFFFFF, 24);
@@ -211,6 +217,9 @@ Theme Theme::nord() {
     t.borderDisabled     = rgb(0x434C5E);
     t.accentDisabled     = rgb(0x434C5E);
     t.accentTextDisabled = rgb(0x8F9AAE);
+
+    t.accentInactive    = rgb(0x7B88A1);
+    t.selectionInactive = rgb(0xFFFFFF, 40);
 
     t.titleText         = rgb(0xD8DEE9);
     t.titleTextInactive = rgb(0x616E88);

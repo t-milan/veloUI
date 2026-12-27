@@ -2977,26 +2977,22 @@ void ListView::renderRows(RenderContext& ctx, TTF_Font* font, int originX, int f
     const int insetX = px(size.shadeInsetX), insetY = px(size.shadeInsetY);
     const int rowsWidth = columnsWidth(); // A row ends with its last column, as in Explorer
     const bool shaded   = rowsWidth > 2 * insetX; // There is a row to shade
-    SDL_Color doubleHighlight = theme.menuHighlight;
-    doubleHighlight.a = static_cast<Uint8>(255 - (255 - theme.menuHighlight.a) * (255 - theme.menuHighlight.a) / 255);
+    const SDL_Color shade = selectedShade(ctx);
     for (size_t row = first; row <= last; ++row) {
         RowSlot& slot = *slotFor(row);
         askSlot(slot);
         const int top = static_cast<int>(static_cast<long long>(row) * rowH - scroll), cy = top + rowH / 2;
         const SDL_Rect face = {originX + insetX, top + insetY, rowsWidth - 2 * insetX, rowH - 2 * insetY};
 
-        // As in the tree view: a selected row is shaded and marked with an
-        // accent bar, the hovered one shaded on top
+        // A selected row is shaded, as the other views' cells are, and marked
+        // with an accent bar, the hovered one shaded on top
         const bool selected = shaded && selection_.contains(row);
         const bool hovered  = row == hotRow_ && enabled && shaded;
-        if (selected && hovered) {
-            fillRoundedRect(renderer, face, radius, doubleHighlight);
-        } else if (selected || hovered) {
-            fillRoundedRect(renderer, face, radius, theme.menuHighlight);
-        }
+        if (selected) fillRoundedRect(renderer, face, radius, shade);
+        if (hovered) fillRoundedRect(renderer, face, radius, theme.menuHighlight);
         if (selected) {
             fillRoundedRect(renderer, {face.x, cy - barHeight / 2, px(3), barHeight}, px(1),
-                            enabled ? theme.accentNormal : theme.accentDisabled);
+                            !enabled ? theme.accentDisabled : ctx.windowActive ? theme.accentNormal : theme.accentInactive);
         }
         if (row == ring && shaded) strokeRoundedRect(renderer, face, radius, theme.focusRing, px(1));
         if (row == dropRow_ && shaded) {
@@ -3027,9 +3023,14 @@ void ListView::renderRows(RenderContext& ctx, TTF_Font* font, int originX, int f
             if (lifted) {
                 setColor(renderer, theme.menuBg);
                 fillRect(renderer, cellBounds);
-                if (selected || hovered) {
+                const SDL_Rect inRow = {x, top + insetY, width, rowH - 2 * insetY};
+                if (selected) {
+                    setColor(renderer, shade);
+                    fillRect(renderer, inRow);
+                }
+                if (hovered) {
                     setColor(renderer, theme.menuHighlight);
-                    fillRect(renderer, {x, top + insetY, width, rowH - 2 * insetY});
+                    fillRect(renderer, inRow);
                 }
             }
             const CellStyle cStyle    = cellStyle ? cellStyle(row, i) : CellStyle{};

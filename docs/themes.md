@@ -39,7 +39,10 @@ themes so it shows over any background.
 Disabled widgets draw their text in `textDisabled`, and buttons, text boxes,
 combo boxes and unchecked marks in `controlDisabled` with a `borderDisabled`;
 the default button and checked marks are filled with `accentDisabled` and
-marked in `accentTextDisabled`. `isDark` asks Windows for a matching window frame: the
+marked in `accentTextDisabled`. While a window isn't active, what is
+selected in its list and tree views is grey, as in Explorer: the accent bar
+in `accentInactive`, and a list view's rows and cells, shaded in
+`selectionBg` otherwise, in `selectionInactive`. `isDark` asks Windows for a matching window frame: the
 border of custom-chrome windows and the title bar with `chrome="system"`.
 The built-in window icon is drawn in `accentNormal`.
 

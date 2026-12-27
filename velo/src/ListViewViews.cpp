@@ -395,6 +395,14 @@ void ListView::drawIcon(RenderContext& ctx, const RowSlot& slot, const SDL_Rect&
     fillRect(ctx.renderer, {picture.x + w, picture.y, line, h});
 }
 
+SDL_Color ListView::selectedShade(const RenderContext& ctx) const {
+    if (!isEnabled()) return ctx.theme.menuHighlight;
+    if (!ctx.windowActive) return ctx.theme.selectionInactive;
+    SDL_Color shade = ctx.theme.selectionBg; // Opaque in some themes, where it is drawn behind text
+    shade.a         = std::min(shade.a, kSelectAlpha);
+    return shade;
+}
+
 void ListView::drawItem(RenderContext& ctx, RowSlot& slot, const SDL_Rect& cell, TTF_Font* font, bool whole) {
     SDL_Renderer* renderer = ctx.renderer;
     const Theme& theme     = ctx.theme;
@@ -411,9 +419,7 @@ void ListView::drawItem(RenderContext& ctx, RowSlot& slot, const SDL_Rect& cell,
     }
     if (whole) fillRoundedRect(renderer, face, radius, theme.windowBg); // Over the items below
     if (selection_.contains(row)) {
-        SDL_Color shade = enabled ? theme.selectionBg : theme.menuHighlight;
-        shade.a         = std::min(shade.a, kSelectAlpha);
-        fillRoundedRect(renderer, face, radius, shade);
+        fillRoundedRect(renderer, face, radius, selectedShade(ctx));
     }
     if (row == hotRow_ && enabled) fillRoundedRect(renderer, face, radius, theme.menuHighlight);
     if (row == caret() && isFocused() && ctx.focusVisible) strokeRoundedRect(renderer, face, radius, theme.focusRing, px(1));
