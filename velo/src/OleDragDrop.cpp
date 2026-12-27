@@ -853,6 +853,11 @@ SDL_Point dragDistance() {
     return {std::max(GetSystemMetrics(SM_CXDRAG), 1), std::max(GetSystemMetrics(SM_CYDRAG), 1)};
 }
 
+Uint64 doubleClickTime() {
+    const char* hint = SDL_GetHint(SDL_HINT_MOUSE_DOUBLE_CLICK_TIME);
+    return hint && *hint ? static_cast<Uint64>(std::max(SDL_atoi(hint), 0)) : GetDoubleClickTime();
+}
+
 } // namespace velo::detail
 
 #else
@@ -866,6 +871,10 @@ void* oleRegisterDropTarget(Window&, SDL_Window*, DragSession&) { return nullptr
 void oleRevokeDropTarget(void*) {}
 DropResult oleDoDragDrop(DragSession&, const DragData&, bool, SDL_Surface*, SDL_Point) { return {}; }
 SDL_Point dragDistance() { return {4, 4}; }
+Uint64 doubleClickTime() {
+    const char* hint = SDL_GetHint(SDL_HINT_MOUSE_DOUBLE_CLICK_TIME);
+    return hint && *hint ? static_cast<Uint64>(SDL_max(SDL_atoi(hint), 0)) : 500;
+}
 
 } // namespace velo::detail
 

@@ -895,9 +895,9 @@ files->onEditCommitted = [&](size_t row, int column, std::string_view text) {
 
 Only the app starts an edit, with `beginEdit(row, column)`: for F2 (which
 reaches `Window::onKeyDown`, or is the shortcut of a Rename item in the list
-view's menu), from a menu item, or right after adding a row. A double-click
-or a second click on a name doesn't. The column defaults to the first shown
-one (`ListView::kFirstColumn`).
+view's menu), from a menu item, right after adding a row, or when the user
+asks with a [slow second click](#a-slow-second-click). The column defaults to
+the first shown one (`ListView::kFirstColumn`).
 
 `beginEdit()` scrolls the row into view, takes the focus for the list view if
 it didn't have it, and returns `true`. It returns `false`, and does nothing,
@@ -916,10 +916,42 @@ an edit of another cell is committed first.
 The list view doesn't know where a file's extension starts; the app does,
 and selects the name up to it.
 
+### A slow second click
+
+A click on the name of a file that is selected already renames it in
+Explorer. The list view tells the app of such a click, on any cell's text,
+and the app starts the edit, or not:
+
+```cpp
+files->onEditRequested = [&](size_t row, int column) {
+    if (column == 0) beginRename(row);                 // As for F2
+};
+```
+
+It is a click, with the left button and without Ctrl, Shift, Alt or the
+Windows key, on the text of the only selected item, which is the focused one
+too. In the details view the text counts with the whole height of its row,
+and `column` is its cell's; in the other views only the name counts, and
+`column` is the one it comes from.
+
+`onEditRequested` runs the system's double-click time after the release
+(500 ms by default), as the click may still be the first of a double-click. Until
+then anything else the user does calls it off: another press, a key, the
+wheel, a drag, a menu or dialog opening, the focus leaving. So do the rows
+or columns changing and another view, and it isn't told if the app selected
+something else meanwhile. Not a slow second click either:
+
+- the click that gives the list view the focus, or activates its window;
+- the third click of a fast run, after a double-click;
+- a press the app took with [`onItemPressed`](#taking-a-press-on-a-cell).
+
+Without the callback nothing waits.
+
 ### The box
 
 The box is a [`TextBox`](text-boxes.md), with its caret, selection, mouse,
-clipboard, undo and standard context menu. `editBox()` returns it: its
+clipboard, undo and standard context menu, and the I-beam pointer over it,
+also where it opens under a pointer that stays still. `editBox()` returns it: its
 `getText()`, `select()` and `bounds` are there to read and to set.
 
 - It covers the cell's text, not the row's icon, and its text starts exactly
@@ -944,12 +976,35 @@ Enter don't select or invoke, and Up/Down and PgUp/PgDn do nothing. Keys the
 box uses (Del, Ctrl+C, Ctrl+V...) don't reach menu shortcuts, as for any text
 box; keys it doesn't use (F5, Ctrl+S) work as usual and leave the edit open.
 
+### Going on with Tab
+
+Tab moves the focus out of the list view, which commits the edit. With
+`onEditTabbed(row, column, step)`, Tab (`step` 1) and Shift+Tab (-1) are the
+app's instead, to go on to another cell, as Explorer goes on to the next
+file's name:
+
+```cpp
+files->onEditTabbed = [&](size_t row, int column, int step) {
+    const std::optional<Key> next = model.keyAt(row, step); // The row after it, or before; none past the ends
+    files->commitEdit();                               // onEditCommitted renames, and may sort the rows
+    if (files->isEditing() || !next) return;           // Refused: onEditCommitted began it again
+    const size_t to = model.rowOf(*next);
+    files->selectRow(to);
+    beginRename(to);
+};
+```
+
+The edit still goes on when it runs, so find the next row first, by
+something that stays its own when the rows are sorted by the new name, then
+commit. If the app ends nothing, the edit stays open. A Tab held down is told
+once.
+
 ### Ending
 
 | What happens                                   | The edit       |
 | ---------------------------------------------- | -------------- |
 | **Enter**, `commitEdit()`                      | Is committed   |
-| The focus leaves the list view: a click on another widget, Tab, `setFocus()` | Is committed |
+| The focus leaves the list view: a click on another widget, Tab (without [`onEditTabbed`](#going-on-with-tab)), `setFocus()` | Is committed |
 | A press outside the box: on another row, a header, the background, elsewhere in the window | Is committed, and the press does what it does anyway (selects that row, or may draw a rectangle) |
 | A menu or a dialog opens (not the box's own menu); the window is deactivated | Is committed |
 | **Esc**, `cancelEdit()`                        | Is cancelled   |
@@ -958,13 +1013,16 @@ box; keys it doesn't use (F5, Ctrl+S) work as usual and leave the edit open.
 | `refreshRows()`, also over the edited row; the wheel, a scroll bar; a press in the box | Goes on |
 
 - **`onEditCommitted(row, column, text)`** runs for a committed edit whose
-  text isn't what the box started with. An unchanged text tells nobody; an
-  empty one is passed on like any other, for the app to judge. `text` is
-  valid during the call.
-- **`onEditCancelled(row, column)`** runs for a cancelled edit; it is
-  optional.
+  text isn't what the box started with. An empty one is passed on like any
+  other, for the app to judge. `text` is valid during the call.
+- **`onEditUnchanged(row, column)`** runs instead for a committed edit whose
+  text is what the box started with. There is nothing to store; it is for
+  what waited until the edit was over, as reading the rows again.
+- **`onEditCancelled(row, column)`** runs for a cancelled edit.
 
-The edit is over before either runs: the box is gone, `isEditing()` is false,
+Each is optional, and every edit ends with one of them.
+
+The edit is over before they run: the box is gone, `isEditing()` is false,
 and after Enter or Esc the list view has the focus. So `onEditCommitted` may
 open a message box, change the rows, or call `beginEdit()` again for the same
 cell with the text it refused, as above. After Enter and `commitEdit()` it
@@ -1189,10 +1247,10 @@ the items in view only.
 - Icons over the whole height of the grid views fit 32-bit pixel
   coordinates: 10,000,000 items of 256 px icons in a narrow view at a high
   scale don't all show (as in details, the 1,000,000 of a large folder do).
-- An edit starts from code only (`beginEdit()`): not by a double-click or a
-  slow second click on a name. Tab doesn't move on to the next row's edit,
-  the text isn't checked while it is typed, and the box edits one line of
-  plain text from the left, also in a right-aligned column.
+- An edit starts from code only (`beginEdit()`), and the list view doesn't
+  go on to the next row's by itself: it tells the app of a slow second click
+  and of Tab. The text isn't checked while it is typed, and the box edits
+  one line of plain text from the left, also in a right-aligned column.
 - A rectangle is drawn with the left button only, from the background (and
   with `rectfromunselected` from rows that aren't selected, never from
   selected ones), and not in a single-select list view. Rows always end at their last

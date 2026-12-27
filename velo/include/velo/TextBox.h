@@ -117,6 +117,7 @@ public:
 
     // Whether its context menu is open: the standard one, or the one it was given
     bool isMenuOpen() const;
+    bool isHovered() const { return hovered_; } // The pointer is over it, and an I-beam
     void closeMenu();
 
     std::function<void()> onTextChanged; // After the user changed the text (not after setText)

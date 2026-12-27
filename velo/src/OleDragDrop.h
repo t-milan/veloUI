@@ -40,5 +40,10 @@ DropResult oleDoDragDrop(DragSession& session, const DragData& data, bool rightB
 // pixels each way: the system's, SM_CXDRAG and SM_CYDRAG on Windows
 SDL_Point dragDistance();
 
+// How soon after a press the next one makes a double-click, in milliseconds:
+// SDL_HINT_MOUSE_DOUBLE_CLICK_TIME if it is set, as SDL counts clicks by it,
+// or else the system's on Windows, and SDL's own 500 elsewhere
+Uint64 doubleClickTime();
+
 } // namespace detail
 } // namespace velo

@@ -182,8 +182,9 @@ private:
 //
 // A cell is edited in place, as Explorer renames a file, when the app asks
 // for it: beginEdit() puts a text box over the cell's text, Enter or the
-// focus leaving commits (onEditCommitted), Esc cancels. See "Editing a cell
-// in place" below.
+// focus leaving commits (onEditCommitted), Esc cancels. The app is told when
+// the user asks for one with a slow second click (onEditRequested) or for the
+// next with Tab (onEditTabbed). See "Editing a cell in place" below.
 //
 // The same items show in other views too (see "Views" below): icons of any
 // size with their names, a list of small icons, or tiles. Everything but the
@@ -389,6 +390,27 @@ public:
     // new place in columnOrder(), where the whole order is, to be saved.
     std::function<void(int column, int position)> onColumnMoved;
 
+    // A slow second click on a cell's text, as renames a file in Explorer: a
+    // click on the text of the one selected and focused item, with no Ctrl,
+    // Shift, Alt or Windows key, that no second press made a double-click of.
+    // Call beginEdit(row, column) for a cell the user may edit, or do
+    // nothing. column is the cell's in the details view, and the name's in
+    // the others. It runs the system's double-click time after the release;
+    // until then another press, a key, the wheel, a drag, a menu, the focus
+    // leaving, and the rows or the selection changing call it off. A click
+    // that gives the list view the focus, or activates its window, only does
+    // that. Nor does a press the app took (onItemPressed) ask for one.
+    std::function<void(size_t row, int column)> onEditRequested;
+
+    // Tab (step 1) or Shift+Tab (-1) in the edit box: the user wants to go on
+    // to another cell, as Explorer goes on to the next file's name. The edit
+    // still goes on. To move on, find where to first, as committing may
+    // change the rows (sort them by the new name, say), then commitEdit(),
+    // see whether the text was taken, and beginEdit() there. An edit neither
+    // ended nor moved goes on. Without it, Tab moves the focus as ever, which
+    // commits.
+    std::function<void(size_t row, int column, int step)> onEditTabbed;
+
     // An edit (beginEdit()) ended with Enter, the focus leaving the box or
     // commitEdit(), and text isn't what the box started with; an empty text
     // is passed on like any other. The edit is over when it runs: the box is
@@ -447,6 +469,11 @@ public:
     // data changed under it (setItemCount(), refresh(), its column removed or
     // hidden). Not after a commit of an unchanged text.
     std::function<void(size_t row, int column)> onEditCancelled;
+
+    // An edit was committed with the text it started with: nothing to store,
+    // but what waited for the edit to end can go on. It runs when
+    // onEditCommitted would have. Each edit ends with one of the three.
+    std::function<void(size_t row, int column)> onEditUnchanged;
 
     ListView();
     ~ListView() override;
@@ -719,8 +746,9 @@ public:
     // then does what it does anyway, such as selecting a row), a menu or
     // dialog opening and the window being deactivated commit; pressing a
     // scroll bar and the wheel scroll without ending it. See onEditCommitted
-    // and onEditCancelled. Only the app starts an edit: call it for F2
-    // (Window::onKeyDown), from a menu item, or after adding a row.
+    // and onEditCancelled, and onEditTabbed for Tab. Only the app starts an
+    // edit: call it for F2 (Window::onKeyDown), from a menu item, after adding
+    // a row, or when the user asks with a slow second click (onEditRequested).
     bool beginEdit(size_t row, int column, const EditOptions& options);
     bool beginEdit(size_t row, int column = kFirstColumn);
 
@@ -1001,6 +1029,7 @@ private:
     bool showsWholeName() const;            // Whether the focused item's name shows whole, over the items below
     int textSkip() const { return lineSkip_ > 0 ? lineSkip_ : 16; }
     void placeFlowEditor();
+    SDL_Rect flowTextRect(size_t row, const SDL_Rect& cell) const; // textRect() in the other views: the name's
     void keepInView(size_t item, size_t top); // After the items flowed anew
     void shownRowsChanged(std::optional<RowRange> rows); // Other rows in view without scrolling: onScrolled
 
@@ -1022,12 +1051,21 @@ private:
     void endEdit(bool commit, Tell when);       // With callbacks; does nothing unless editing
     void editCommitted(size_t row, int column, std::string text, Tell when);
     void editCancelled(size_t row, int column);
+    void editUnchanged(size_t row, int column, Tell when);
     void placeEditor();                         // Over its cell, as it is laid out and scrolled now
+    void arrangeEditor();                       // Its part that doesn't tell the box where the pointer is
     void revealEditor();                        // Scrolls its row, and where its text starts, into view
     SDL_Rect editorRect() const;                // The part of the box in view; empty for none
     bool overEditor(int x, int y) const { return isEditing() && contains(editorRect(), x, y); }
     bool editKey(const SDL_KeyboardEvent& key);
     bool pressedEditing(const SDL_MouseButtonEvent& button);
+
+    // The slow second click that asks for an edit (onEditRequested)
+    bool asksForEdit(const SDL_MouseButtonEvent& button, size_t row, SDL_Keymod mods) const; // This press may
+    bool onlySelected(size_t row) const { return focused_ == row && selection_.count() == 1 && selection_.contains(row); }
+    SDL_Rect textRect(size_t row, int column) const; // Where the cell's text shows, as it was last drawn; empty for none
+    void forgetSlowClick() { slowRow_ = kNone; slowDue_ = 0; }
+    void requestEdit(); // It is due
 
     // Selecting by a rectangle
     enum class RectMode { Replace, Toggle, Add }; // What its rows do to the selection it started with
@@ -1194,7 +1232,14 @@ private:
     size_t editRow_     = kNone;      // kNone unless editing
     int editColumn_     = -1;
     bool editPressed_   = false; // A left press in the box is held: it gets the mouse until release
-    std::string editInitial_;    // What the box started with: committing that tells nobody
+    std::string editInitial_;    // What the box started with: committing that is onEditUnchanged
+
+    // The slow second click
+    size_t slowRow_      = kNone;  // The row pressed; kNone: there is none
+    int slowColumn_      = -1;
+    SDL_Point slowFrom_  = {0, 0}; // Where
+    Uint64 slowDue_      = 0;      // When it asks for the edit, in milliseconds; 0 while the button is held
+    Uint64 focusedAt_    = 0;      // When the list view last got the focus, in nanoseconds
     unsigned dataVersion_ = 0;   // Counts setItemCount() and refresh(): row numbers mean something else since
 
     // Selecting by a rectangle

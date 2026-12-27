@@ -24,6 +24,8 @@ constexpr int kDividerInset   = 6;   // Above and below the line between two hea
 constexpr int kArrowGap       = 6;   // Between a header's text and its sort arrow
 constexpr int kEditSlack      = 8;   // Room in the edit box after its text, for what is typed next
 constexpr int kEditMinWidth   = 32;  // Of the edit box, where its cell leaves it less
+constexpr int kTextGrip       = 4;   // Either side of a cell's text, where a click is still on it
+constexpr Uint64 kFocusingNs  = 250000000; // A press this soon after the focus came is what brought it
 constexpr float kFarAway      = -1.0e9f; // Where the edit box is told the pointer is while it isn't over it
 constexpr Uint8 kRectAlpha    = 70;  // The most a selection rectangle's fill covers the rows under it
 constexpr int kGone           = -100000000; // A pointer further left or up than this is nowhere (Widget::letGo())
@@ -563,6 +565,7 @@ VELO_NOINLINE void ListView::dropHeader() {
 }
 
 void ListView::columnsChanged(bool widths) {
+    if (!widths) forgetSlowClick(); // Its column's index may be another's
     // A header drag ends where it is, without sliding back: its column may be
     // gone, and the indexes and widths others
     if (draggedHeader_ >= 0) {
@@ -859,6 +862,7 @@ void ListView::setTileColumns(std::vector<int> columns) {
 
 void ListView::setViewMode(ListViewMode mode) {
     if (mode == mode_) return;
+    forgetSlowClick();
     endRect(false, Tell::Now); // Its cells are elsewhere now
     endHeaderDrag();
     stopSliding();
@@ -1006,6 +1010,7 @@ void ListView::refreshRows(size_t first, size_t last) {
 
 void ListView::dataChanged() {
     ++dataVersion_;
+    forgetSlowClick();
     selection_.clear();
     anchor_ = pendingSelect_ = kNone;
     // A press on a row may still pair with the next one on the same row
@@ -1672,7 +1677,9 @@ bool ListView::beginEdit(size_t row, int column, const EditOptions& options) {
     const bool hadChanged = isEditing() && editor_ && editor_->getText() != editInitial_;
     std::string oldText;
     if (hadChanged) oldText = editor_->getText();
+    const bool wasEditing = isEditing();
     closeEdit();
+    forgetSlowClick();
     const bool rect = closeRect(); // A rectangle being drawn goes: the mouse is the box's now
     endHeaderDrag();
     stopSliding();
@@ -1695,7 +1702,11 @@ bool ListView::beginEdit(size_t row, int column, const EditOptions& options) {
     revealEditor();
     invalidate(false);
 
-    if (hadChanged) editCommitted(oldRow, oldColumn, std::move(oldText), Tell::Now);
+    if (hadChanged) {
+        editCommitted(oldRow, oldColumn, std::move(oldText), Tell::Now);
+    } else if (wasEditing) {
+        editUnchanged(oldRow, oldColumn, Tell::Now);
+    }
     if (rect) rectEnded(Tell::Now);
     return true;
 }
@@ -1727,6 +1738,8 @@ VELO_NOINLINE void ListView::endEdit(bool commit, Tell when) {
         editCancelled(row, column);
     } else if (editor_ && editor_->getText() != editInitial_) {
         editCommitted(row, column, editor_->getText(), when);
+    } else {
+        editUnchanged(row, column, when);
     }
 }
 
@@ -1750,6 +1763,73 @@ VELO_NOINLINE void ListView::editCancelled(size_t row, int column) {
     if (const auto callback = onEditCancelled) callback(row, column);
 }
 
+VELO_NOINLINE void ListView::editUnchanged(size_t row, int column, Tell when) {
+    if (!onEditUnchanged) return;
+    if (when == Tell::Now) {
+        if (const auto callback = onEditUnchanged) callback(row, column);
+        return;
+    }
+    notifyLater([this, row, column, version = dataVersion_] {
+        if (version != dataVersion_) {
+            editCancelled(row, column); // As a text would be
+        } else if (const auto callback = onEditUnchanged) {
+            callback(row, column);
+        }
+    });
+}
+
+// --- The slow second click that asks for an edit ---
+
+VELO_NOINLINE bool ListView::asksForEdit(const SDL_MouseButtonEvent& button, size_t row, SDL_Keymod mods) const {
+    // clicks goes on counting through a fast run, wherever it was: only a
+    // press that starts one is slow
+    if (!onEditRequested || button.clicks > 1 || isEditing() || !onlySelected(row) ||
+        (mods & (SDL_KMOD_CTRL | SDL_KMOD_SHIFT | SDL_KMOD_ALT | SDL_KMOD_GUI))) {
+        return false;
+    }
+    // The click that brought the focus, or activated the window, did just
+    // that. The window hands both on one after the other; what runs between
+    // them (Window::onActivated) may take long, but the press came before it.
+    const Uint64 pressed = button.timestamp ? button.timestamp : SDL_GetTicksNS();
+    if (!isFocused() || pressed < focusedAt_ + kFocusingNs) return false;
+    const int x = toPixel(button.x), y = toPixel(button.y);
+    return contains(textRect(row, flows() ? nameColumn() : columnAt(x)), x, y);
+}
+
+VELO_NOINLINE SDL_Rect ListView::textRect(size_t row, int column) const {
+    const SDL_Rect cell = cellRect(row, column);
+    if (cell.w <= 0 || column < 0 || !cellText) return {0, 0, 0, 0};
+    if (flows()) return flowTextRect(row, cell);
+    const std::string_view text = cellText(row, column);
+    if (text.empty()) return {0, 0, 0, 0};
+    // As renderRows() lays it out; the whole height of the row counts
+    const Sizes& size = sizes();
+    const int padding = px(size.cellPadding);
+    int before        = 0;
+    if (column == firstShownColumn()) {
+        before = treeRoom(nodeOf(row)) + (rowIcon ? px(kIconSize) + px(size.iconGap) : 0);
+    }
+    const int room = cell.w - 2 * padding - before;
+    if (room <= 0) return {0, 0, 0, 0};
+    const int width = std::min(textWidth(text, font_), room);
+    int x           = cell.x + padding + before;
+    switch (columns_[column]->alignment_) {
+    case ListViewColumn::Alignment::Right:  x += room - width; break;
+    case ListViewColumn::Alignment::Center: x += (room - width) / 2; break;
+    default: break;
+    }
+    return {x - px(kTextGrip), cell.y, width + 2 * px(kTextGrip), cell.h};
+}
+
+VELO_NOINLINE void ListView::requestEdit() {
+    const size_t row = slowRow_;
+    const int column = slowColumn_;
+    forgetSlowClick();
+    // The app may have selected something else meanwhile
+    if (row >= count_ || !onlySelected(row) || !isFocused() || !isEnabled() || isEditing() || held_) return;
+    if (const auto callback = onEditRequested) callback(row, column); // A copy: it may set another
+}
+
 SDL_Rect ListView::editorRect() const {
     SDL_Rect shown;
     if (!isEditing() || !editor_ || !SDL_GetRectIntersection(&editor_->bounds, &viewport(), &shown)) return {0, 0, 0, 0};
@@ -1758,6 +1838,19 @@ SDL_Rect ListView::editorRect() const {
 
 VELO_NOINLINE void ListView::placeEditor() {
     if (!isEditing() || !editor_) return;
+    arrangeEditor();
+    // It may have come under the pointer, or left it, without the pointer
+    // moving: the I-beam shows, or goes, at once
+    if (editPressed_) return; // Its own until the release
+    SDL_Event motion = pointerFarAway();
+    if (overEditor(pointer_.x, pointer_.y)) {
+        motion.motion.x = static_cast<float>(pointer_.x);
+        motion.motion.y = static_cast<float>(pointer_.y);
+    }
+    editor_->handleEvent(motion);
+}
+
+void ListView::arrangeEditor() {
     if (flows()) {
         placeFlowEditor();
         return;
@@ -1835,6 +1928,12 @@ VELO_NOINLINE bool ListView::editKey(const SDL_KeyboardEvent& key) {
         case SDLK_ESCAPE:
             endEdit(false, Tell::Now);
             return true;
+        case SDLK_TAB:
+            if (!onEditTabbed) break; // The window's, which moves the focus
+            if (const auto callback = onEditTabbed; !key.repeat) {
+                callback(editRow_, editColumn_, key.mod & SDL_KMOD_SHIFT ? -1 : 1);
+            }
+            return true;
         default:
             break;
         }
@@ -1884,7 +1983,7 @@ Uint64 ListView::nextTick() const {
     // The edit box's caret, or a rectangle or header held past an edge; 0 is never
     const Uint64 other = isEditing() && editor_ ? editor_->nextTick() : edgeScrolls() ? edgeScrollDue_ : 0;
     Uint64 next = 0; // The soonest
-    for (const Uint64 due : {glide, other, slideDue_}) {
+    for (const Uint64 due : {glide, other, slideDue_, slowDue_}) {
         if (due && (!next || due < next)) next = due;
     }
     return next;
@@ -1913,11 +2012,14 @@ bool ListView::tick(Uint64 now) {
             if (dx || dy) dirty |= scrollBy(dx, dy);
         }
     }
+    if (slowDue_ && now >= slowDue_) requestEdit(); // Last: the app may do anything
     return dirty;
 }
 
 void ListView::focusChanged(bool focused) {
     invalidate(false);
+    if (focused) focusedAt_ = SDL_GetTicksNS();
+    forgetSlowClick();
     if (!focused && held_) {
         const Window* host = window();
         if (!host || !host->isActive()) held_ = 0; // Deactivated: the release may go elsewhere
@@ -1935,6 +2037,7 @@ void ListView::focusChanged(bool focused) {
 }
 
 void ListView::closePopup() {
+    forgetSlowClick();
     // A menu or a dialog opens, unless it is the box's own menu
     if (isEditing() && (!editor_ || !editor_->isMenuOpen())) endEdit(true, Tell::Later);
     if (rectArmed_ || rectActive_) endRect(false, Tell::Later);
@@ -2017,6 +2120,7 @@ VELO_NOINLINE bool ListView::typeAhead(std::string_view input, Uint64 now) {
 // --- Keys ---
 
 bool ListView::handleKey(const SDL_KeyboardEvent& key) {
+    if (key.down) forgetSlowClick();
     if (key.down) { // For the text input that follows
         keyAt_    = key.timestamp ? key.timestamp : SDL_GetTicksNS();
         keyTypes_ = keyTypes(key);
@@ -2181,7 +2285,10 @@ bool ListView::handleEvent(const SDL_Event& e) {
     switch (e.type) {
     case SDL_EVENT_MOUSE_MOTION: {
         const int x = toPixel(e.motion.x), y = toPixel(e.motion.y);
-        if (x < kGone || y < kGone) held_ = 0; // Let go of (Widget::letGo()): no release comes
+        if (x < kGone || y < kGone) { // Let go of (Widget::letGo()): no release comes
+            held_ = 0;
+            if (!slowDue_) forgetSlowClick();
+        }
         if (dragArmed_) {
             const SDL_Point distance = detail::dragDistance();
             if ((std::abs(x - dragFrom_.x) > distance.x || std::abs(y - dragFrom_.y) > distance.y) && startDrag()) {
@@ -2210,6 +2317,7 @@ bool ListView::handleEvent(const SDL_Event& e) {
             endRect(false, Tell::Now);
         }
         endHeaderDrag();
+        forgetSlowClick(); // It was the first of a double-click, or the user does something else
         if (contains(bounds, toPixel(e.button.x), toPixel(e.button.y))) held_ |= SDL_BUTTON_MASK(e.button.button);
         const bool dirty = isEditing() ? pressedEditing(e.button) : pressed(e.button);
         return (cellPressable && trackBox()) || dirty;
@@ -2221,6 +2329,16 @@ bool ListView::handleEvent(const SDL_Event& e) {
             if (cellPressable) trackBox(); // Once the release is dealt with, at the next repaint
         }
         if (e.button.button != SDL_BUTTON_LEFT) return false;
+        if (slowRow_ != kNone && !slowDue_) {
+            // Released where it was pressed: it waits for the press that would make it a double-click
+            const SDL_Point reach = detail::dragDistance();
+            if (std::abs(toPixel(e.button.x) - slowFrom_.x) <= reach.x &&
+                std::abs(toPixel(e.button.y) - slowFrom_.y) <= reach.y) {
+                slowDue_ = std::max<Uint64>(SDL_GetTicks() + detail::doubleClickTime(), 1);
+            } else {
+                forgetSlowClick();
+            }
+        }
         rectArmed_ = false;
         if (rectActive_) {
             endRect(false, Tell::Now); // Wherever it is released: the selection stays as drawn
@@ -2238,6 +2356,7 @@ bool ListView::handleEvent(const SDL_Event& e) {
         return released(toPixel(e.button.x), toPixel(e.button.y));
     }
     case SDL_EVENT_MOUSE_WHEEL:
+        forgetSlowClick();
         if (mode_ == ListViewMode::List && e.wheel.x == 0.0f && !(SDL_GetModState() & SDL_KMOD_CTRL)) {
             // The List view scrolls sideways only: the wheel turned down goes right
             SDL_Event sideways = e;
@@ -2351,6 +2470,7 @@ VELO_NOINLINE bool ListView::pressed(const SDL_MouseButtonEvent& button) {
     }
     const bool again       = presses_.press(button.clicks, {row, -1}); // The second press of a double-click
     const unsigned version = dataVersion_;
+    const bool slow        = asksForEdit(button, row, mods); // Before the press selects the row
     if (onItemPressed) {
         // The app may take it: then nothing more happens until the release,
         // which does nothing either
@@ -2403,6 +2523,11 @@ VELO_NOINLINE bool ListView::pressed(const SDL_MouseButtonEvent& button) {
         dragFrom_  = {x, y};
         dragRow_   = row;
     }
+    if (slow && version == dataVersion_) { // The release starts its wait
+        slowRow_    = row;
+        slowColumn_ = flows() ? nameColumn() : columnAt(x);
+        slowFrom_   = {x, y};
+    }
     return true;
 }
 
@@ -2433,6 +2558,7 @@ VELO_NOINLINE bool ListView::startDrag() {
     image.count = std::max<size_t>(selection_.count(), 1);
     image.font  = font_;
     if (!detail::DragSession::begin(*this, std::move(*data), right, dragFrom_, image)) return false;
+    forgetSlowClick();
     pendingSelect_ = kNone; // The release belongs to the drag: the selection stays
     return true;
 }

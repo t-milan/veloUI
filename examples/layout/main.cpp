@@ -703,6 +703,20 @@ int main(int argc, char* argv[]) try {
     renameFile->onClick = [files, beginRename]() {
         if (files->contextRow()) beginRename(*files->contextRow());
     };
+    // So does a slow second click on the name; Tab and Shift+Tab go on to the
+    // next one's and the one before. The rows stay where they are here: an
+    // app that sorts them finds the next one again after commitEdit().
+    files->onEditRequested = [beginRename](size_t row, int column) {
+        if (column == 0) beginRename(row);
+    };
+    files->onEditTabbed = [files, beginRename](size_t row, int, int step) {
+        files->commitEdit();
+        if (files->isEditing()) return; // Refused: see onEditCommitted
+        if (step > 0 ? row + 1 >= files->itemCount() : row == 0) return;
+        const size_t next = step > 0 ? row + 1 : row - 1;
+        files->selectRow(next);
+        beginRename(next);
+    };
     files->onEditCommitted = [&, files, beginRename](size_t row, int, std::string_view text) {
         if (text.empty() || text.find_first_of("\\/:*?\"<>|") != std::string_view::npos) {
             // Refused: the user goes on from what they typed

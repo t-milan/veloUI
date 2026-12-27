@@ -148,7 +148,10 @@ ctest --test-dir build --output-on-failure
     the window deactivated, drawn round the text in every theme, regular and
     compact, selected or not, and in the other views; reordering columns from
     code and by dragging headers: indexes staying, hidden columns, what
-    cancels a drag, scrolling past the edge, the other columns sliding aside
+    cancels a drag, scrolling past the edge, the other columns sliding aside;
+    the slow second click that asks for an edit (`onEditRequested`): on the
+    text only, in every view, what isn't one and what calls it off; Tab in
+    the edit box (`onEditTabbed`), and edits that end unchanged
   - list view views: `view`, `iconsize` and `tilecolumns` in markup and
     their errors; the Icons, List and Tiles views' cells at a few widths,
     heights and scales, the background between them, the List view's
@@ -327,6 +330,20 @@ by queued events too:
   `SDL_EVENT_WINDOW_FOCUS_GAINED` brings it back where the pointer is.
 - Reset the state with `SDL_SetModState(SDL_KMOD_NONE)` at the end of a
   test: it outlives the window.
+
+### Slow second clicks in tests
+
+A list view's [`onEditRequested`](list-view.md#a-slow-second-click) runs the
+double-click time after a click. Rather than wait for it:
+
+- Select the row and click its text. Give the press a `button.timestamp`
+  (nanoseconds, as `SDL_GetTicksNS()`) a second from now: a press within
+  250 ms of the list view getting the focus counts as the click that brought
+  it.
+- `list.nextTick()` is then when it is due, in milliseconds, and 0 if the
+  click asked for nothing; `list.tick(list.nextTick())` is that moment.
+- `button.clicks` is 0 or 1 for it, and 2 for the second press of a
+  double-click.
 
 ### Selection rectangles in tests
 

@@ -559,6 +559,36 @@ void ListView::renderFlow(RenderContext& ctx, TTF_Font* font) {
 
 // --- Editing ---
 
+// The name as drawItem() lays it out
+VELO_NOINLINE SDL_Rect ListView::flowTextRect(size_t row, const SDL_Rect& cell) const {
+    const std::string_view name = cellText(row, nameColumn());
+    if (name.empty()) return {0, 0, 0, 0};
+    const int skip = textSkip(), grip = px(4);
+    if (flow_.under) {
+        const int room = cell.w - 2 * px(kUnderPad);
+        if (room <= 0) return {0, 0, 0, 0};
+        const bool whole = row == focused_ && showsWholeName();
+        std::vector<std::string_view> lines;
+        wrapName(name, room, font_, lines, whole ? 0 : 3);
+        int width = 0;
+        for (const std::string_view line : lines) width = std::max(width, textWidth(line, font_));
+        width           = std::min(width, room);
+        const int count = static_cast<int>(whole ? lines.size() : std::min<size_t>(lines.size(), 2));
+        return {cell.x + (cell.w - width) / 2 - grip, cell.y + px(kUnderPad) + flow_.icon + px(kUnderGap),
+                width + 2 * grip, count * skip};
+    }
+    const bool tile = mode_ == ListViewMode::Tiles;
+    const int pad   = tile ? px(kTilePad) : px(sizes().cellPadding);
+    const int x     = cell.x + pad + flow_.icon + (tile ? px(kTileGap) : px(sizes().iconGap));
+    const int room  = cell.x + cell.w - pad - x;
+    if (room <= 0) return {0, 0, 0, 0};
+    const int width = std::min(textWidth(name, font_), room);
+    if (!tile) return {x - grip, cell.y, width + 2 * grip, cell.h};
+    int lines = 1; // The name is the first of the tile's
+    for (const int column : tileColumns_) lines += lines < kTileLines && column >= 0 && column < std::max(columnCount(), 1);
+    return {x - grip, cell.y + (cell.h - lines * skip) / 2, width + 2 * grip, skip};
+}
+
 VELO_NOINLINE void ListView::placeFlowEditor() {
     if (!editor_) return;
     const SDL_Rect cell = toWindow(itemBox(editRow_)), view = viewport();
