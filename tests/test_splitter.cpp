@@ -294,6 +294,111 @@ TEST_CASE(hiding_a_grid_splitter_ends_its_drag) {
     CHECK(!t.splitter->isHovered());
 }
 
+// --- Folding the pane away ---
+
+TEST_CASE(dragging_a_collapsible_grid_splitter_past_its_minimum_folds_the_pane) {
+    SplitFixture t("200,auto,*", R"(minsize="120" collapsible="true")");
+    CHECK(t.splitter->isCollapsible());
+    Widget* pane = t.doc.getById<Widget>("pane");
+    std::vector<bool> folds;
+    t.splitter->onCollapsed = [&](bool collapsed) { folds.push_back(collapsed); };
+    const SDL_Point at      = t.center();
+    const auto moveBy       = [&](int dx) {
+        t.mouse(SDL_EVENT_MOUSE_MOTION, at.x + dx, at.y);
+        t.layOut();
+    };
+
+    // It sticks at the minimum until the pointer is past half of that
+    t.drag(-80, 0, false);
+    CHECK_EQ(t.first(), 120);
+    moveBy(-140);
+    CHECK_EQ(t.first(), 120);
+    CHECK(pane->isVisible() && !t.splitter->isCollapsed() && folds.empty());
+    moveBy(-141);
+    CHECK(!pane->isVisible() && t.splitter->isCollapsed());
+    CHECK(t.splitter->isVisible() && t.splitter->isDragging()); // Still held
+    CHECK_EQ(sizes(t.grid->columnSizes()), std::string("0,5,795"));
+    moveBy(-300); // Outside the window
+    CHECK_EQ(folds.size(), size_t{1});
+
+    // Back in the same drag, at the minimum and then wider
+    moveBy(-130);
+    CHECK(pane->isVisible() && !t.splitter->isCollapsed());
+    CHECK_EQ(t.first(), 120);
+    moveBy(30);
+    CHECK_EQ(t.first(), 230);
+    CHECK_EQ(folds.size(), size_t{2});
+
+    // Released while folded: the splitter goes too, and the pane comes back as it was before the drag
+    moveBy(-190);
+    t.mouse(SDL_EVENT_MOUSE_BUTTON_UP, at.x - 190, at.y);
+    t.layOut();
+    CHECK(!t.splitter->isDragging() && !t.splitter->isVisible() && !t.splitter->isHovered());
+    CHECK_EQ(sizes(t.grid->columnSizes()), std::string("0,0,800"));
+    CHECK(folds == (std::vector<bool>{true, false, true}));
+    t.splitter->setCollapsed(false);
+    t.layOut();
+    CHECK(pane->isVisible() && t.splitter->isVisible());
+    CHECK_EQ(sizes(t.grid->columnSizes()), std::string("200,5,595"));
+    CHECK_EQ(folds.size(), size_t{3}); // Not for changes from code
+    t.drag(20);
+    CHECK_EQ(t.first(), 220);
+}
+
+TEST_CASE(esc_unfolds_the_pane_a_grid_splitter_is_folding) {
+    SplitFixture t("200,auto,*", R"(minsize="120" collapsible="true")");
+    std::vector<bool> folds;
+    t.splitter->onCollapsed = [&](bool collapsed) { folds.push_back(collapsed); };
+    t.drag(-190, 0, false);
+    CHECK(t.splitter->isCollapsed());
+    CHECK(t.key(SDLK_ESCAPE));
+    CHECK(!t.splitter->isCollapsed() && !t.splitter->isDragging() && t.splitter->isVisible());
+    CHECK(t.doc.getById<Widget>("pane")->isVisible());
+    CHECK_EQ(t.first(), 200);
+    CHECK(folds == (std::vector<bool>{true, false}));
+}
+
+TEST_CASE(a_grid_splitter_folds_a_pane_after_it_and_rows) {
+    SplitFixture after("*,auto,200", R"(minsize="100" collapsible="true")");
+    after.drag(140);
+    CHECK_EQ(static_cast<int>(after.grid->columns()[2].value), 100);
+    after.layOut();
+    after.drag(60); // From 100 to 40
+    CHECK(after.splitter->isCollapsed() && !after.doc.getById<Widget>("pages")->isVisible());
+    CHECK(after.doc.getById<Widget>("pane")->isVisible());
+
+    // Not without collapsible
+    SplitFixture fixed("200,auto,*", R"(minsize="120")");
+    fixed.drag(-195);
+    CHECK(!fixed.splitter->isCollapsed() && fixed.doc.getById<Widget>("pane")->isVisible());
+    CHECK_EQ(fixed.first(), 120);
+}
+
+TEST_CASE(collapsing_a_grid_splitter_from_code) {
+    UIDocument doc = velo::UIFactory::loadFromMarkup(R"(
+        <Window>
+            <Grid id="grid" rows="auto,*" columns="200,auto,*">
+                <Label id="across" columnspan="3" text="Across" />
+                <Label id="pane" row="1" column="0" text="Pane" />
+                <Label id="off" row="1" column="0" text="Off" visible="false" />
+                <GridSplitter id="split" row="1" column="1" />
+                <Label id="pages" row="1" column="2" text="Pages" />
+            </Grid>
+        </Window>)");
+    auto* splitter    = doc.getById<GridSplitter>("split");
+    const auto shown  = [&](const char* id) { return doc.getById<Widget>(id)->isVisible(); };
+    int raised        = 0;
+    splitter->onCollapsed = [&](bool) { ++raised; };
+    splitter->setCollapsed(true);
+    splitter->setCollapsed(true);
+    CHECK(splitter->isCollapsed() && !splitter->isVisible() && !shown("pane"));
+    CHECK(shown("across") && shown("pages")); // One in other columns too, and one in another
+    splitter->setCollapsed(false);
+    CHECK(!splitter->isCollapsed() && splitter->isVisible() && shown("pane"));
+    CHECK(!shown("off")); // Hidden before
+    CHECK_EQ(raised, 0);
+}
+
 // --- In a window ---
 
 TEST_CASE(dragging_a_grid_splitter_in_a_window) {

@@ -189,7 +189,8 @@ ctest --test-dir build --output-on-failure
     widget that is hidden, Enter skipping a hidden default button
   - grid splitters: markup and its errors, which track they resize, dragging
     within limits and the star columns' room, Esc, scale, the arrow keys,
-    rows, collapsing with their pane; in a window, a drag and a key
+    rows, collapsing with their pane, folding it away by dragging past the
+    minimum and from code; in a window, a drag and a key
   - themes: the presets, theme colors from markup, switching themes
   - text styles: Segoe UI Variable's variants, Segoe UI's semibold file and
     SDL_ttf's bold (each skipped where the font isn't installed), fonts kept

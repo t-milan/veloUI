@@ -72,6 +72,51 @@ bool GridSplitter::resizeTo(int track, int size, int room) {
     return true;
 }
 
+void GridSplitter::foldPane(int track, bool fold) {
+    collapsed_        = fold;
+    const Grid* owner = grid();
+    if (!owner) return;
+    std::vector<Widget*> folded;
+    for (const auto& child : owner->getChildren()) {
+        Widget* widget = child.get();
+        if (widget == this) continue;
+        if (!fold) {
+            if (std::find(folded_.begin(), folded_.end(), widget) != folded_.end()) widget->setVisible(true);
+            continue;
+        }
+        const int start = columns() ? widget->cell().column : widget->cell().row;
+        const int span  = columns() ? widget->cell().columnSpan : widget->cell().rowSpan;
+        if (start != track || span > 1 || hiddenItself(*widget)) continue;
+        widget->setVisible(false);
+        folded.push_back(widget);
+    }
+    folded_ = std::move(folded);
+}
+
+void GridSplitter::setCollapsed(bool collapsed) {
+    dragging_ = false;
+    if (collapsed != collapsed_) foldPane(resizedTrack(), collapsed);
+    setVisible(!collapsed_);
+    updateCursor();
+}
+
+bool GridSplitter::dragTo(int size) {
+    const bool fold = collapsible_ && size < minSize_ / 2;
+    if (fold == collapsed_) return !fold && resizeTo(dragTrack_, size, dragRoom_);
+    foldPane(dragTrack_, fold);
+    // Folded, it is as wide as before for when it comes back
+    if (fold) resizeTo(dragTrack_, startSize_, -1);
+    else resizeTo(dragTrack_, size, dragRoom_);
+    if (onCollapsed) onCollapsed(fold);
+    return true;
+}
+
+void GridSplitter::endDrag() {
+    dragging_ = false;
+    updateCursor();
+    if (collapsed_) setVisible(false); // Not before: hidden, it would get no more of the drag
+}
+
 void GridSplitter::updateCursor() {
     if (hovered_ || dragging_) {
         Window* host = window();
@@ -99,7 +144,7 @@ bool GridSplitter::handleEvent(const SDL_Event& e) {
         if (!dragging_) return dirty;
         const int moved = ((columns() ? x : y) - dragFrom_) * sign(dragTrack_);
         const int delta = static_cast<int>(std::lround(moved / scale()));
-        return resizeTo(dragTrack_, startSize_ + delta, dragRoom_) || dirty;
+        return dragTo(startSize_ + delta) || dirty;
     }
     case SDL_EVENT_MOUSE_BUTTON_DOWN: {
         if (e.button.button != SDL_BUTTON_LEFT) return false;
@@ -118,8 +163,7 @@ bool GridSplitter::handleEvent(const SDL_Event& e) {
     }
     case SDL_EVENT_MOUSE_BUTTON_UP:
         if (e.button.button != SDL_BUTTON_LEFT || !dragging_) return false;
-        dragging_ = false;
-        updateCursor();
+        endDrag();
         return true;
     default:
         return false;
@@ -129,9 +173,11 @@ bool GridSplitter::handleEvent(const SDL_Event& e) {
 bool GridSplitter::handleKey(const SDL_KeyboardEvent& key) {
     if (!key.down || (key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI))) return false;
     if (key.key == SDLK_ESCAPE && dragging_) {
-        dragging_ = false;
+        const bool unfold = collapsed_;
+        if (unfold) foldPane(dragTrack_, false);
         resizeTo(dragTrack_, startSize_, -1); // Back to where it was
-        updateCursor();
+        endDrag();
+        if (unfold && onCollapsed) onCollapsed(false);
         return true;
     }
     const SDL_Keycode back = columns() ? SDLK_LEFT : SDLK_UP, forward = columns() ? SDLK_RIGHT : SDLK_DOWN;

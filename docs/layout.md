@@ -195,6 +195,30 @@ own, and it resizes the pixel row above or below it, with the up-down cursor
 and Up/Down. Hiding a pane with its splitter collapses both their columns
 (see [Hidden widgets](hidden-widgets.md)).
 
+### Folding a pane away
+
+With `collapsible="true"`, dragging does that too: the column stops at
+`minsize`, and once the pointer is past half of that the pane folds away.
+Dragged back before the button is released, it unfolds, and Esc puts
+everything back. The splitter hides with the pane as the drag ends, so give
+the user a way to bring them back, such as a button:
+
+```xml
+<GridSplitter id="outlineSplitter" column="1" minsize="120" collapsible="true" />
+```
+
+```cpp
+toggle->onClick       = [=] { splitter->setCollapsed(!splitter->isCollapsed()); };
+splitter->onCollapsed = [&](bool collapsed) { settings.outlineOpen = !collapsed; };
+```
+
+- The pane is every widget in the column being resized and in no other;
+  those the app had hidden stay hidden as it unfolds.
+- The column keeps its size, so the pane comes back as wide as it was, or
+  as it was before the drag that folded it.
+- `onCollapsed` is for the user's dragging, not for `setCollapsed()`, which
+  also works on a splitter that isn't `collapsible`.
+
 ## Margins
 
 A `margin` is space around a widget, kept free inside the slot its parent

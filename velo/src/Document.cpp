@@ -689,7 +689,7 @@ std::unique_ptr<Widget> buildBorder(const MarkupNode& node, BuildContext& build)
 }
 
 std::unique_ptr<Widget> buildGridSplitter(const MarkupNode& node, BuildContext& build) {
-    checkAttributes(node, {"resizedirection", "minsize", "maxsize"});
+    checkAttributes(node, {"resizedirection", "minsize", "maxsize", "collapsible"});
     checkNoContent(node);
     const Attributes attrs(node);
     using Direction = GridSplitter::ResizeDirection;
@@ -704,6 +704,7 @@ std::unique_ptr<Widget> buildGridSplitter(const MarkupNode& node, BuildContext& 
         attrs.invalid("maxsize", attrs.text("maxsize"),
                       "0 (no limit) or at least minsize (" + std::to_string(minSize) + ")");
     }
+    splitter->setCollapsible(attrs.flag("collapsible", false));
     return finishWidget(std::move(splitter), node, build, false);
 }
 

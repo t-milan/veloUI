@@ -3,6 +3,7 @@
 #include "velo/Widget.h"
 
 #include <functional>
+#include <vector>
 
 namespace velo {
 
@@ -35,6 +36,11 @@ class Grid;
 // It draws a 1 px line down its middle in the theme's divider color, an edge
 // between the panes, and a grip while hovered or dragged. Hiding it with the
 // pane it resizes (Widget::setVisible()) collapses both their columns.
+//
+// With setCollapsible(true), dragging does that too: the column stops at
+// minSize(), and once the pointer is past half of that the pane folds away.
+// Dragged back before the button is released, it unfolds. setCollapsed() does
+// the same from code, e.g. for a button that brings the pane back.
 class GridSplitter : public Widget {
 public:
     enum class ResizeDirection { Columns, Rows };
@@ -46,6 +52,11 @@ public:
     // pixels, as in GridLength::pixels(): e.g. to give the same pane in every
     // tab that size. Not for changes from code.
     std::function<void(int size)> onResized;
+
+    // After the user's dragging folded the pane away (true) or unfolded it
+    // again (false), which can happen several times in one drag. Not for
+    // setCollapsed().
+    std::function<void(bool collapsed)> onCollapsed;
 
     GridSplitter() = default;
     ~GridSplitter() override;
@@ -63,6 +74,19 @@ public:
     // The index of the column (or row) it resizes, from its cell and the
     // grid's tracks; -1 if it isn't in a grid or has no pixel track next to it
     int resizedTrack() const;
+
+    // Whether dragging well past minSize() folds the pane away
+    bool isCollapsible() const { return collapsible_; }
+    void setCollapsible(bool collapsible) { collapsible_ = collapsible; }
+
+    // Folds away the pane, which is the widgets in the column it resizes and
+    // in no other, along with the splitter, or brings them back; the column
+    // keeps its size meanwhile. Widgets that were hidden already stay so.
+    // Works without setCollapsible() too, and ends a drag. Folded by a drag,
+    // the splitter itself hides as the drag ends, and the column gets the size
+    // back that it had as the drag began.
+    bool isCollapsed() const { return collapsed_; }
+    void setCollapsed(bool collapsed);
 
     bool isDragging() const { return dragging_; }
     bool isHovered() const { return hovered_; }
@@ -92,11 +116,22 @@ private:
     // onResized; false if that changed nothing
     bool resizeTo(int track, int size, int room);
 
+    // Hides the widgets in the track, or shows again those it hid
+    void foldPane(int track, bool fold);
+
+    // The drag to size: folds or unfolds the pane, or resizes the track
+    bool dragTo(int size);
+    void endDrag();
+
     void updateCursor();
 
     ResizeDirection direction_ = ResizeDirection::Columns;
     int minSize_               = 0;
     int maxSize_               = 0;
+
+    bool collapsible_ = false;
+    bool collapsed_   = false;
+    std::vector<Widget*> folded_; // What it hid; only those still in the grid are used
 
     bool hovered_    = false;
     bool dragging_   = false;
