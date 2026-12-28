@@ -5,6 +5,7 @@
 #include "NoInline.h"
 #include "OleDragDrop.h"
 #include "Slide.h"
+#include "ZoomFonts.h"
 #include "velo/Menu.h"
 #include "velo/Window.h"
 
@@ -285,13 +286,14 @@ VELO_NOINLINE TextBox& ListView::ensureEditor() {
         editor_->setPaddingX(sizes().editPadding);
         editor_->setWrapping(mode_ == ListViewMode::Icons && !smallIcons());
         editor_->onTextChanged = [this] { placeEditor(); }; // It grows with its text
-        if (hasMeasured_) editor_->measure(editorLayoutCtx_);
+        if (hasMeasured_) editor_->measure(zoom_ == 1.0 ? layoutCtx_ : zoomedContext(layoutCtx_, font_));
     }
     return *editor_;
 }
 
 ListView::~ListView() {
     if (cursor_ && SDL_GetCursor() == cursor_) SDL_SetCursor(SDL_GetDefaultCursor());
+    giveBackZoomFont();
 }
 
 void ListView::setHeaderContextMenu(std::unique_ptr<ContextMenu> menu) {
@@ -691,7 +693,7 @@ int ListView::fittingWidth(int column) {
         }
     }
     const int pixels = widest + 2 * px(size.cellPadding);
-    return static_cast<int>(std::ceil(pixels / scale()));
+    return static_cast<int>(std::ceil(pixels / itemScale()));
 }
 
 void ListView::autoSizeColumn(int column) {
@@ -736,6 +738,99 @@ void ListView::setDetailsInset(int pixels) {
     updateHot();
 }
 
+// --- Zoom ---
+
+void ListView::setZoom(double zoom) {
+    if (!(zoom > 0)) return; // Nor NaN
+    zoom = std::clamp(zoom, kMinZoom, kMaxZoom);
+    if (zoom == zoom_) return;
+    forgetSlowClick();
+    endRect(false, Tell::Now); // Its rows are elsewhere now
+    endHeaderDrag();
+    stopSliding();
+
+    // The first row in view, or part of one, stays at the top
+    const std::optional<RowRange> before = visibleRows();
+    const SDL_Point at = offset();
+    double top = zoomTop_, left = zoomLeft_;
+    if (at.x != zoomOffset_.x || at.y != zoomOffset_.y) { // Scrolled since the last change
+        top  = static_cast<double>(at.y) / std::max(rowHeight(), 1);
+        left = at.x / static_cast<double>(itemScale());
+    }
+    zoom_ = zoom;
+    if (hasMeasured_) {
+        useFont(layoutCtx_); // The rows lie by its height
+        if (editor_) editor_->measure(zoom_ == 1.0 ? layoutCtx_ : zoomedContext(layoutCtx_, font_));
+    }
+    for (RowSlot& slot : slots_) {
+        if (slot.label) slot.label->room = -1;
+    }
+    relayout();
+    if (placed_ && !flows()) {
+        scrollTo(static_cast<int>(std::lround(left * itemScale())),
+                 static_cast<int>(std::min<double>(std::round(top * rowHeight()), INT_MAX)));
+        zoomTop_    = top;
+        zoomLeft_   = left;
+        zoomOffset_ = offset();
+    } else if (placed_) {
+        keepInView(kNone, before ? before->first : kNone);
+    }
+    placeEditor();
+    invalidate();
+    updateHot();
+
+    // The icons at the new size once it stays; until then as they are, scaled
+    iconsDue_ = std::max<Uint64>(SDL_GetTicks(), 1) + kZoomSettle;
+    if (hasMeasured_ && startTicking()) return;
+    iconsDue_ = 0;
+    iconZoom_ = zoom_;
+    if (hasMeasured_) updateIconPixels();
+}
+
+TTF_Font* ListView::zoomFontAt(float scale) {
+    Window* host = window();
+    if (!host) return nullptr;
+    Application& app = host->application();
+    if (zoomFont_ && (zoomStyle_ != textStyle() || zoomFonts_ != app.zoomFonts_)) giveBackZoomFont();
+    if (!zoomFont_) {
+        zoomStyle_ = textStyle();
+        zoomFont_  = app.takeZoomFont(zoomStyle_);
+        if (!zoomFont_) return nullptr;
+        zoomFonts_ = app.zoomFonts_;
+        zoomScale_ = 0.0f;
+    }
+    if (scale != zoomScale_) {
+        TTF_SetFontSize(zoomFont_, Application::fontSize(zoomStyle_, scale));
+        zoomScale_ = scale;
+        forgetTexts();
+    }
+    return zoomFont_;
+}
+
+void ListView::giveBackZoomFont() {
+    if (zoomFont_ && zoomFonts_) zoomFonts_->giveBack(zoomFont_);
+    zoomFont_ = nullptr;
+    zoomFonts_.reset();
+}
+
+// Everything kept with a font knows it by its address, which stays the same
+// as it is resized
+void ListView::forgetTexts() {
+    for (Cell& cell : slotCells_) {
+        cell.room = -1;
+        cell.text = CachedText();
+    }
+    for (RowSlot& slot : slots_) slot.label.reset();
+    for (const auto& column : columns_) {
+        column->fittedRoom_ = -1;
+        column->fittedFont_ = nullptr;
+        column->text_       = CachedText();
+    }
+    whole_.row = kNone;
+    whole_.texts.clear();
+    if (editor_) editor_->forgetTexts();
+}
+
 // --- Views ---
 
 void ListView::RowSlot::forget(Cell* cells, int cellCount) {
@@ -753,7 +848,7 @@ int ListView::viewIconSize() const {
     }
 }
 
-int ListView::iconPixels() const { return px(viewIconSize()); }
+int ListView::iconPixels() const { return scaled(viewIconSize(), scale() * static_cast<float>(iconZoom_)); }
 
 void ListView::forgetIcons() {
     for (RowSlot& slot : slots_) {
@@ -1529,7 +1624,7 @@ SDL_FPoint ListView::edgeScrollSpeed() const {
     const SDL_Point pointer = draggedHeader_ >= 0 ? SDL_Point{headerPointer_.x, viewport().y} : rectPointer_;
     const SDL_Rect& view = viewport();
     const SDL_Point most = maxOffset(), at = offset();
-    const float reach    = static_cast<float>(px(kRectScrollReach));
+    const float reach    = static_cast<float>(Widget::px(kRectScrollReach));
     const float ratio    = scale();
     // How far the pointer is past the rows' edge on one axis, where they can still scroll that way
     const auto speed = [reach, ratio](int pointer, int start, int length, int offset, int end) {
@@ -1886,7 +1981,7 @@ void ListView::arrangeEditor() {
     }
 
     // As wide as the cell, or as its text needs, inside the viewport
-    const int needs = textWidth(editor_->getText(), font_) + 2 * padding + px(1) + px(kEditSlack);
+    const int needs = textWidth(editor_->getText(), font_) + 2 * padding + hairline() + px(kEditSlack);
     int right       = std::max(cell.x + cell.w - insetX, x + needs);
     right           = std::min(right, view.x + view.w - insetX);
     editor_->arrange({x, y, std::max(right - x, px(kEditMinWidth)), h});
@@ -1983,7 +2078,7 @@ Uint64 ListView::nextTick() const {
     // The edit box's caret, or a rectangle or header held past an edge; 0 is never
     const Uint64 other = isEditing() && editor_ ? editor_->nextTick() : edgeScrolls() ? edgeScrollDue_ : 0;
     Uint64 next = 0; // The soonest
-    for (const Uint64 due : {glide, other, slideDue_, slowDue_}) {
+    for (const Uint64 due : {glide, other, slideDue_, slowDue_, iconsDue_}) {
         if (due && (!next || due < next)) next = due;
     }
     return next;
@@ -2011,6 +2106,12 @@ bool ListView::tick(Uint64 now) {
             // onSelectionChanged may end the rectangle
             if (dx || dy) dirty |= scrollBy(dx, dy);
         }
+    }
+    if (iconsDue_ && now >= iconsDue_) {
+        iconsDue_ = 0;
+        iconZoom_ = zoom_;
+        updateIconPixels();
+        dirty = true;
     }
     if (slowDue_ && now >= slowDue_) requestEdit(); // Last: the app may do anything
     return dirty;
@@ -2271,7 +2372,7 @@ std::optional<std::pair<size_t, int>> ListView::pressableCell() const {
 
 void ListView::drawBox(RenderContext& ctx, SDL_Rect text, const SDL_Rect& cell) const {
     // A little room round the text, inside the cell
-    const int padX = px(4), padY = px(2), line = px(1);
+    const int padX = px(4), padY = px(2), line = hairline();
     const SDL_Rect around = {text.x - padX, text.y - padY, text.w + 2 * padX, text.h + 2 * padY};
     SDL_Rect box;
     if (!SDL_GetRectIntersection(&around, &cell, &box) || box.w <= 2 * line || box.h <= 2 * line) return;
@@ -2305,7 +2406,7 @@ bool ListView::handleEvent(const SDL_Event& e) {
             if (editPressed_) return dragged;
         }
         if (resizing_ >= 0) {
-            resizeColumn(resizing_, resizeWidth_ + static_cast<int>(std::lround((x - resizeFrom_) / scale())));
+            resizeColumn(resizing_, resizeWidth_ + static_cast<int>(std::lround((x - resizeFrom_) / itemScale())));
             return true;
         }
         const bool dirty = ScrollViewer::handleEvent(e); // The bars
@@ -2728,25 +2829,28 @@ VELO_NOINLINE void ListView::findToolTip(size_t row, int column, Uint64 rowPart,
 
 // --- Layout and drawing ---
 
-SDL_Point ListView::measureContent(const LayoutContext& ctx, SDL_Point) {
+void ListView::useFont(const LayoutContext& ctx) {
     TTF_Font* const before = font_;
-    font_ = ctx.measureText ? nullptr : ctx.fontFor(textStyle());
+    font_ = ctx.measureText ? nullptr : rowsFont(ctx);
     if (ctx.measureText || measureText_) measureText_ = ctx.measureText;
     lineSkip_ = ctx.lineSkip(ctx.measureText ? nullptr : font_);
-    if (font_ != before || scale() != measuredScale_) {
-        measuredScale_ = scale();
-        listKnown_.clear(); // Another font or scale: the List view's columns are measured again
-        listShift_.clear();
-        whole_.row = kNone;
-    }
+    if (font_ == before && itemScale() == measuredScale_) return;
+    measuredScale_ = itemScale();
+    listKnown_.clear(); // Another font or scale: the List view's columns are measured again
+    listShift_.clear();
+    whole_.row = kNone;
+}
+
+SDL_Point ListView::measureContent(const LayoutContext& ctx, SDL_Point) {
+    useFont(ctx);
     updateIconPixels(); // At another scale, another size
-    editorLayoutCtx_ = ctx;
-    hasMeasured_     = true;
-    if (editor_) editor_->measure(ctx); // Its font and scale: it is placed over a cell, whatever size it wants
+    layoutCtx_   = ctx;
+    hasMeasured_ = true;
+    if (editor_) editor_->measure(zoom_ == 1.0 ? ctx : zoomedContext(ctx, font_)); // Its font and scale: it is placed over a cell, whatever size it wants
     const Sizes& size = sizes();
     SDL_Point wants   = {insetPixels() + columnsWidth(), px(size.headerHeight) + kDefaultRows * px(size.rowHeight)};
-    if (verticalScrollBar() == ScrollBar::Visible) wants.x += px(kBarSize);
-    if (horizontalScrollBar() == ScrollBar::Visible) wants.y += px(kBarSize);
+    if (verticalScrollBar() == ScrollBar::Visible) wants.x += Widget::px(kBarSize);
+    if (horizontalScrollBar() == ScrollBar::Visible) wants.y += Widget::px(kBarSize);
     return wants;
 }
 
@@ -2812,7 +2916,7 @@ void ListView::render(RenderContext& ctx) {
     ClipScope scope(renderer, bounds);
     if (scope.empty()) return;
 
-    TTF_Font* font = ctx.fontFor(textStyle());
+    TTF_Font* font = rowsFont(ctx);
     font_          = font; // What autoSizeColumn() measures with from now on
     const Sizes& size   = sizes();
     const bool enabled  = isEnabled();
@@ -2836,7 +2940,12 @@ void ListView::render(RenderContext& ctx) {
     }
     if (isEditing() && editor_ && editor_->bounds.w > 0) {
         ClipScope clip(renderer, view); // Under the header and the bars, as its row
-        if (!clip.empty()) editor_->render(ctx);
+        if (!clip.empty() && zoom_ == 1.0) {
+            editor_->render(ctx);
+        } else if (!clip.empty()) {
+            RenderContext zoomed = zoomedContext(ctx, font);
+            editor_->render(zoomed);
+        }
     }
     if (rectActive_) {
         // The rectangle being drawn, over the rows and under the header and
@@ -2844,7 +2953,7 @@ void ListView::render(RenderContext& ctx) {
         ClipScope clip(renderer, view);
         const SDL_Rect rect = rectInWindow();
         if (!clip.empty() && rect.w > 0 && rect.h > 0) {
-            const int line = std::min(px(1), std::min(rect.w, rect.h));
+            const int line = std::min(hairline(), std::min(rect.w, rect.h));
             SDL_Color fill = theme.selectionBg; // Opaque in some themes, where it is drawn behind text
             fill.a         = std::min(fill.a, kRectAlpha);
             setColor(renderer, fill);
@@ -2876,7 +2985,7 @@ void ListView::render(RenderContext& ctx) {
                 renderHeader(ctx, i, x, header, font);
             }
             setColor(renderer, theme.divider);
-            fillRect(renderer, {header.x, header.y + header.h - px(1), header.w, px(1)});
+            fillRect(renderer, {header.x, header.y + header.h - hairline(), header.w, hairline()});
             if (lifted_ >= 0) renderLiftedHeader(ctx, liftedX, header, font);
         }
     }
@@ -2894,7 +3003,7 @@ void ListView::renderHeader(RenderContext& ctx, int i, int x, const SDL_Rect& he
     const int padding = px(size.cellPadding), arrow = px(size.sortArrow), radius = px(theme.cornerRadius);
     const int insetX = px(size.shadeInsetX), insetY = px(size.shadeInsetY), lineInset = px(kDividerInset);
     if (enabled && (i == hotHeader_ || i == pressedHeader_)) {
-        fillRoundedRect(renderer, {x + insetX, header.y + insetY, width - 2 * insetX, header.h - 2 * insetY - px(1)},
+        fillRoundedRect(renderer, {x + insetX, header.y + insetY, width - 2 * insetX, header.h - 2 * insetY - hairline()},
                         radius, theme.menuHighlight);
     }
     const bool sorted = i == sortColumn_;
@@ -2933,7 +3042,7 @@ void ListView::renderHeader(RenderContext& ctx, int i, int x, const SDL_Rect& he
         }
     }
     setColor(renderer, theme.divider);
-    fillRect(renderer, {x + width - px(1), header.y + lineInset, px(1), header.h - 2 * lineInset});
+    fillRect(renderer, {x + width - hairline(), header.y + lineInset, hairline(), header.h - 2 * lineInset});
 }
 
 // The header of the column being dragged, or on its way into place
@@ -2943,7 +3052,7 @@ VELO_NOINLINE void ListView::renderLiftedHeader(RenderContext& ctx, int x, const
     fillRect(ctx.renderer, face);
     renderHeader(ctx, lifted_, x, header, font);
     // Its sides go on down its cells (renderRows())
-    const int line = px(1);
+    const int line = hairline();
     setColor(ctx.renderer, ctx.theme.menuBorder);
     fillRect(ctx.renderer, {face.x, face.y, face.w, line});
     fillRect(ctx.renderer, {face.x, face.y + face.h - line, face.w, line});
@@ -2991,14 +3100,14 @@ void ListView::renderRows(RenderContext& ctx, TTF_Font* font, int originX, int f
         if (selected) fillRoundedRect(renderer, face, radius, shade);
         if (hovered) fillRoundedRect(renderer, face, radius, theme.menuHighlight);
         if (selected) {
-            fillRoundedRect(renderer, {face.x, cy - barHeight / 2, px(3), barHeight}, px(1),
+            fillRoundedRect(renderer, {face.x, cy - barHeight / 2, px(3), barHeight}, hairline(),
                             !enabled ? theme.accentDisabled : ctx.windowActive ? theme.accentNormal : theme.accentInactive);
         }
-        if (row == ring && shaded) strokeRoundedRect(renderer, face, radius, theme.focusRing, px(1));
+        if (row == ring && shaded) strokeRoundedRect(renderer, face, radius, theme.focusRing, hairline());
         if (row == dropRow_ && shaded) {
             // Where a drag would drop: shaded and outlined in the accent color, selected or not
             fillRoundedRect(renderer, face, radius, theme.toolChecked);
-            strokeRoundedRect(renderer, face, radius, theme.accentNormal, px(1));
+            strokeRoundedRect(renderer, face, radius, theme.accentNormal, hairline());
         }
 
         const bool dimmed   = !enabled || slot.style.dimmed;
@@ -3087,8 +3196,8 @@ void ListView::renderRows(RenderContext& ctx, TTF_Font* font, int originX, int f
             }
             if (lifted) {
                 setColor(renderer, theme.menuBorder);
-                fillRect(renderer, {x, top, px(1), rowH});
-                fillRect(renderer, {x + width - px(1), top, px(1), rowH});
+                fillRect(renderer, {x, top, hairline(), rowH});
+                fillRect(renderer, {x + width - hairline(), top, hairline(), rowH});
             }
         }
         if (gridLines_) {

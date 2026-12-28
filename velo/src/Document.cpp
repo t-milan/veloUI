@@ -848,7 +848,8 @@ std::unique_ptr<Widget> buildIconButton(const MarkupNode& node, BuildContext& bu
 }
 
 std::unique_ptr<Widget> buildSlider(const MarkupNode& node, BuildContext& build) {
-    checkAttributes(node, {"orientation", "minimum", "maximum", "value", "step", "pagestep", "tickfrequency", "ticks"});
+    checkAttributes(node, {"orientation", "minimum", "maximum", "value", "step", "pagestep", "wheelstep", "tickfrequency",
+                           "ticks"});
     checkNoContent(node);
     const Attributes attrs(node);
     using Orientation = Slider::Orientation;
@@ -862,6 +863,7 @@ std::unique_ptr<Widget> buildSlider(const MarkupNode& node, BuildContext& build)
     slider->setValue(attrs.decimal("value", minimum, minimum, maximum));
     slider->setStep(attrs.decimal("step", slider->step(), 0));
     slider->setPageStep(attrs.decimal("pagestep", slider->pageStep(), 0));
+    slider->setWheelStep(attrs.decimal("wheelstep", 0, 0));
     slider->setTickFrequency(attrs.decimal("tickfrequency", 0, 0));
     slider->setTicks(attrs.decimals("ticks"));
     return finishWidget(std::move(slider), node, build, false);
@@ -988,11 +990,12 @@ std::unique_ptr<Widget> buildListView(const MarkupNode& node, BuildContext& buil
     // Its children are its columns, not widgets
     checkAttributes(node, {"compact", "gridlines", "singleselect", "vscroll", "hscroll", "scrollstep", "smoothscroll",
                            "smoothscrolltime", "view", "iconsize", "tilecolumns", "rectfromunselected", "detailsinset",
-                           "reorderablecolumns"});
+                           "reorderablecolumns", "zoom"});
     const Attributes attrs(node);
     auto list = std::make_unique<ListView>();
     list->setCompact(attrs.flag("compact", false));
     list->setGridLines(attrs.flag("gridlines", false));
+    list->setZoom(attrs.decimal("zoom", 1.0, ListView::kMinZoom, ListView::kMaxZoom));
     list->setReorderableColumns(attrs.flag("reorderablecolumns", false));
     list->setDetailsInset(attrs.number("detailsinset", 0, 0, ListView::kMaxDetailsInset));
     list->setViewMode(attrs.keyword("view", ListViewMode::Details,

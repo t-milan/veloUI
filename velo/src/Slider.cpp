@@ -111,11 +111,29 @@ bool Slider::handleEvent(const SDL_Event& e) {
         if (e.button.button != SDL_BUTTON_LEFT || !dragging_) return false;
         dragging_ = false;
         hovered_  = contains(thumbRect(), toPixel(e.button.x), toPixel(e.button.y));
+        if (onDragEnded) onDragEnded();
         return true;
     }
+    case SDL_EVENT_MOUSE_WHEEL:
+        return wheel(e.wheel);
     default:
         return false;
     }
+}
+
+bool Slider::wheel(const SDL_MouseWheelEvent& e) {
+    if (wheelStep_ <= 0 || !contains(bounds, toPixel(e.mouse_x), toPixel(e.mouse_y))) {
+        wheelRest_ = 0;
+        return false;
+    }
+    if (dragging_) return true; // The thumb is where the pointer holds it
+    wheelRest_ += e.y != 0.0f ? e.y : e.x; // Up, or right, for more
+    const double notches = std::trunc(wheelRest_);
+    wheelRest_ -= notches;
+    if (notches != 0 && userValue(snapped(value_ + notches * wheelStep_))) {
+        hovered_ = contains(thumbRect(), toPixel(e.mouse_x), toPixel(e.mouse_y)); // It moved under the pointer
+    }
+    return true; // Taken, so that nothing around it scrolls
 }
 
 bool Slider::handleKey(const SDL_KeyboardEvent& key) {

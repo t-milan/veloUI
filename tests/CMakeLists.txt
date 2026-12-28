@@ -31,6 +31,7 @@ add_executable(velo_tests
     test_listview_reorder.cpp
     test_listview_tree.cpp
     test_listview_views.cpp
+    test_listview_zoom.cpp
     test_markup.cpp
     test_menu.cpp
     test_menuicons.cpp

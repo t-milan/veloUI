@@ -235,6 +235,51 @@ TEST_CASE(slider_keys_step_page_and_jump_to_the_ends) {
     CHECK_EQ(s.value(), 4.0);
 }
 
+TEST_CASE(slider_wheel_changes_it_by_wheelstep) {
+    Laid l;
+    l.slider.setValue(50);
+    const auto wheel = [&](float y, int atX = 100, float x = 0) {
+        SDL_Event e{};
+        e.type          = SDL_EVENT_MOUSE_WHEEL;
+        e.wheel.y       = y;
+        e.wheel.x       = x;
+        e.wheel.mouse_x = static_cast<float>(atX);
+        e.wheel.mouse_y = 16;
+        return l.slider.handleEvent(e);
+    };
+    CHECK(!wheel(1)); // Not unless asked for: left to what it is in
+    CHECK(l.slider.value() == 50 && l.changes == 0);
+
+    l.slider.setWheelStep(2);
+    CHECK(wheel(1));
+    CHECK_EQ(l.slider.value(), 52.0);
+    CHECK(wheel(-3)); // Three notches at once
+    CHECK(l.slider.value() == 46 && l.changes == 2);
+    CHECK(wheel(0, 100, 1)); // Sideways
+    CHECK_EQ(l.slider.value(), 48.0);
+    CHECK(!wheel(1, 500)); // Not over it
+    CHECK_EQ(l.slider.value(), 48.0);
+
+    // Parts of a notch add up
+    l.changes = 0;
+    for (int i = 0; i < 4; ++i) CHECK(wheel(0.25f));
+    CHECK(l.slider.value() == 50 && l.changes == 1);
+
+    // Kept at the end, without a change to tell of
+    l.slider.setValue(99);
+    CHECK(wheel(1) && wheel(1));
+    CHECK(l.slider.value() == 100 && l.changes == 2);
+
+    // Not while the thumb is held
+    CHECK(mouse(l.slider, SDL_EVENT_MOUSE_BUTTON_DOWN, l.slider.positionOf(100), 16));
+    CHECK(wheel(-1));
+    CHECK_EQ(l.slider.value(), 100.0);
+    mouse(l.slider, SDL_EVENT_MOUSE_BUTTON_UP, l.slider.positionOf(100), 16);
+
+    auto doc = velo::UIFactory::loadFromMarkup(R"(<Window><Slider id="s" wheelstep="0.5" /></Window>)");
+    CHECK_EQ(doc.getById<Slider>("s")->wheelStep(), 0.5);
+}
+
 TEST_CASE(vertical_slider_has_its_minimum_at_the_bottom) {
     Slider s;
     s.setOrientation(Slider::Orientation::Vertical);

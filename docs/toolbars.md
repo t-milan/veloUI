@@ -163,6 +163,11 @@ one (`orientation="vertical"`) has it at the bottom.
 - **Keys while focused**: Left/Down and Right/Up change the value by `step`,
   or by a hundredth of the range when `step` is 0. PgDn/PgUp change it by
   `pagestep`, and Home and End go to the minimum and the maximum.
+- **The wheel**, with `wheelstep` (`setWheelStep()`): a notch over the
+  slider, focused or not, changes the value by that much, up for more. It is
+  0 by default, which leaves the wheel to what the slider is in: on a page
+  that scrolls, a slider passing under the pointer would be changed by
+  accident. With it, the slider keeps the wheel at the ends of its range too.
 - Values the user picks are **snapped** to the nearest multiple of `step`
   counted from the minimum (default 1; 0 allows any value), within the
   range. `setValue()` only keeps the value within the range, without
@@ -170,6 +175,9 @@ one (`orientation="vertical"`) has it at the bottom.
 - `onValueChanged` runs for each change the user makes, as often as the
   value changes during a drag. It doesn't run after `setValue()` or
   `setRange()`.
+- `onDragEnded` runs when the button is released after a drag. What is too
+  slow to do for every step of one, such as saving the value to a file, can
+  wait for it: leave it out of `onValueChanged` while `isDragging()`.
 - **Ticks** are short marks across the track: one every `tickfrequency`
   from the minimum, plus one at each value in `ticks`, such as 100 on a
   zoom slider.
@@ -195,5 +203,5 @@ checked. Sliders use `sliderTrack`, `sliderThumb`, `sliderThumbBorder` and
 - Images don't reload when their file changes, and bitmaps have no
   per-scale variants (such as `icon@2x.png`); use SVG for sharp icons at
   every scale.
-- Sliders can't be reversed (maximum on the left), have no tooltip showing
-  the value while dragging, and don't respond to the wheel.
+- Sliders can't be reversed (maximum on the left), and have no tooltip
+  showing the value while dragging.

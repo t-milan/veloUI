@@ -184,6 +184,11 @@ public:
     bool acceptsFocus() const override { return true; }
     bool takesFocusOnRightClick() const override { return true; }
     bool wantsTextInput() const override { return true; }
+
+    // The font it is measured with changed its size, being the same font still
+    // (TTF_SetFontSize()): what it keeps of its text drawn with it goes.
+    // Measure it again after.
+    void forgetTexts();
     bool handleEvent(const SDL_Event& e) override;
     bool handleKey(const SDL_KeyboardEvent& key) override;
     bool handleTextInput(std::string_view input) override;

@@ -19,6 +19,7 @@ namespace velo {
 //  - Keys while focused: Left/Down and Right/Up change the value by step
 //    (by a hundredth of the range when step is 0), PgDn/PgUp by pageStep,
 //    Home and End go to the minimum and the maximum.
+//  - The wheel over it, focused or not, with setWheelStep(): up for more.
 //  - Values the user picks are snapped to the nearest multiple of step from
 //    the minimum (step 0: any value), and kept within the range.
 //
@@ -42,6 +43,11 @@ public:
     // (not after setValue() or setRange())
     std::function<void()> onValueChanged;
 
+    // After a drag of the thumb ended with the button's release, whether or
+    // not it changed the value: for what is too slow to do at every step of
+    // it, such as writing a file (isDragging() tells onValueChanged to leave it)
+    std::function<void()> onDragEnded;
+
     Slider();
 
     double minimum() const { return minimum_; }
@@ -56,6 +62,12 @@ public:
     void setValue(double value); // Kept within the range, not snapped to step
     void setStep(double step) { step_ = step > 0 ? step : 0; }
     void setPageStep(double pageStep) { pageStep_ = pageStep > 0 ? pageStep : 0; }
+    // How much a notch of the wheel changes the value while the pointer is over
+    // the slider. 0, the default: not at all, and the wheel scrolls what the
+    // slider is in, which passes under the pointer as it scrolls. Otherwise the
+    // slider keeps the wheel, also at the ends of its range.
+    double wheelStep() const { return wheelStep_; }
+    void setWheelStep(double wheelStep) { wheelStep_ = wheelStep > 0 ? wheelStep : 0; }
     void setOrientation(Orientation orientation) { setField(orientation_, orientation); }
 
     double tickFrequency() const { return tickFrequency_; }
@@ -94,6 +106,8 @@ private:
     // Sets the value as the user picked it and reports a change
     bool userValue(double value);
 
+    bool wheel(const SDL_MouseWheelEvent& e);
+
     // The thumb's center to position (along the track), keeping the press's offset from it
     bool dragTo(int x, int y);
 
@@ -102,12 +116,14 @@ private:
     double value_         = 0;
     double step_          = 1;
     double pageStep_      = 10;
+    double wheelStep_     = 0;
     double tickFrequency_ = 0;
     std::vector<double> ticks_;
     Orientation orientation_ = Orientation::Horizontal;
 
     bool hovered_   = false; // The pointer is over the thumb
     bool dragging_  = false;
+    double wheelRest_ = 0; // Parts of a notch turned, from a touchpad or a fine wheel
     int dragOffset_ = 0; // From the thumb's center to where it was pressed, along the track
 };
 

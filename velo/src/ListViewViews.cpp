@@ -117,7 +117,7 @@ VELO_NOINLINE void ListView::layoutFlow(const SDL_Rect& rect) {
     const bool same                      = placed_ && old.mode == mode_;
     const std::optional<RowRange> before = same ? flowVisible() : std::nullopt;
     const bool focusShown = before && focused_ != kNone && focused_ >= before->first && focused_ <= before->last;
-    const int bar         = px(kBarSize);
+    const int bar         = Widget::px(kBarSize);
 
     if (mode_ == ListViewMode::List) {
         // Scrolls sideways only. A bar along the bottom takes room from the
@@ -387,7 +387,7 @@ void ListView::drawIcon(RenderContext& ctx, const RowSlot& slot, const SDL_Rect&
     const int w = std::max(static_cast<int>(std::lround(size.x * k)), 1), h = std::max(static_cast<int>(std::lround(size.y * k)), 1);
     const SDL_Rect picture = {square.x + (square.w - w) / 2, square.y + (square.h - h) / 2, w, h};
     slot.icon->draw(ctx.renderer, picture, alpha);
-    const int line = px(1);
+    const int line = hairline();
     setColor(ctx.renderer, ctx.theme.divider);
     fillRect(ctx.renderer, {picture.x - line, picture.y - line, w + 2 * line, line});
     fillRect(ctx.renderer, {picture.x - line, picture.y + h, w + 2 * line, line});
@@ -422,10 +422,10 @@ void ListView::drawItem(RenderContext& ctx, RowSlot& slot, const SDL_Rect& cell,
         fillRoundedRect(renderer, face, radius, selectedShade(ctx));
     }
     if (row == hotRow_ && enabled) fillRoundedRect(renderer, face, radius, theme.menuHighlight);
-    if (row == caret() && isFocused() && ctx.focusVisible) strokeRoundedRect(renderer, face, radius, theme.focusRing, px(1));
+    if (row == caret() && isFocused() && ctx.focusVisible) strokeRoundedRect(renderer, face, radius, theme.focusRing, hairline());
     if (row == dropRow_) {
         fillRoundedRect(renderer, face, radius, theme.toolChecked);
-        strokeRoundedRect(renderer, face, radius, theme.accentNormal, px(1));
+        strokeRoundedRect(renderer, face, radius, theme.accentNormal, hairline());
     }
 
     const bool dimmed   = !enabled || slot.style.dimmed;
@@ -608,7 +608,7 @@ VELO_NOINLINE void ListView::placeFlowEditor() {
         // and as tall as the text wraps to
         const int x = cell.x + px(kUnderPad) - padding;
         const int w = cell.w - 2 * px(kUnderPad) + 2 * padding;
-        const int y = cell.y + px(kUnderPad) + flow_.icon + px(kUnderGap) - px(1) - px(2); // Its border and padding
+        const int y = cell.y + px(kUnderPad) + flow_.icon + px(kUnderGap) - hairline() - px(2); // Its border and padding
         editor_->arrange({x, y, w, editor_->heightFor(w)});
         return;
     }
@@ -623,9 +623,9 @@ VELO_NOINLINE void ListView::placeFlowEditor() {
     const int skip    = textSkip();
     const int centerY = cell.y + (cell.h - lines * skip) / 2 + skip / 2;
     const int line    = std::max(editor_->lineHeight(), 1);
-    const int h       = std::min(std::max(cell.h - 2 * px(sizes().shadeInsetY), line + 2 * px(1)), line + 2 * padding);
+    const int h       = std::min(std::max(cell.h - 2 * px(sizes().shadeInsetY), line + 2 * hairline()), line + 2 * padding);
     const int x       = textX - padding;
-    const int needs   = textWidth(editor_->getText(), font_) + 2 * padding + px(1) + px(kEditSlack);
+    const int needs   = textWidth(editor_->getText(), font_) + 2 * padding + hairline() + px(kEditSlack);
     const int right   = std::min(std::max(cell.x + cell.w - pad + padding, x + needs), view.x + view.w);
     editor_->arrange({x, centerY - h / 2, std::max(right - x, px(kEditMinWidth)), h});
 }

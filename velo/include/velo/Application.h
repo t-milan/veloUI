@@ -13,6 +13,10 @@
 
 namespace velo {
 
+namespace detail {
+class ZoomFonts;
+} // namespace detail
+
 // ============================================================================
 // APPLICATION (SDL Lifetime, Shared Fonts + Demand-Driven Event Loop)
 // ============================================================================
@@ -206,6 +210,7 @@ private:
     friend class Window;
     friend class detail::TabDrag;
     friend class detail::DragSession;
+    friend class ListView;
 
     static constexpr int kTextStyles = 6; // TextStyle's values
 
@@ -236,6 +241,13 @@ private:
         bool bold   = false;
         bool italic = false;
     };
+    // For a list view's zoom (detail::ZoomFonts): a font for style that is
+    // nobody else's, to be resized at will; null if there is no font. The
+    // size of the style's font at scale.
+    TTF_Font* takeZoomFont(TextStyle style);
+    static float fontSize(TextStyle style, float scale);
+    std::shared_ptr<detail::ZoomFonts> zoomFonts_;
+
     void findStyleSources(); // Probes the font's variants, once
     std::vector<StyleSource> styleSources_;  // By TextStyle; empty until findStyleSources()
     std::vector<StyleSource> italicSources_; // Their italics, likewise

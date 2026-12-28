@@ -209,6 +209,13 @@ void TextBox::setTextStyle(TextStyle style) {
     invalidate();
 }
 
+void TextBox::forgetTexts() {
+    textCache_        = CachedText();
+    placeholderCache_ = CachedText();
+    lineTexts_.clear();
+    wrappedFont_ = nullptr;
+}
+
 bool TextBox::isMenuOpen() const {
     return (standardMenu_ && standardMenu_->isOpen()) || (contextMenu() && contextMenu()->isOpen());
 }

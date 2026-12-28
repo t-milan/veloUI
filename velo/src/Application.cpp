@@ -2,6 +2,7 @@
 #include "velo/SingleInstance.h"
 
 #include "DragSession.h"
+#include "ZoomFonts.h"
 #include "PlatformChrome.h"
 #include "TabDrag.h"
 
@@ -169,6 +170,7 @@ Application::~Application() {
     drag_.reset();
     posted_.clear(); // Not run
     SDL_DestroyMutex(postLock_);
+    if (zoomFonts_) zoomFonts_->close();
     for (const Fonts& fonts : fonts_) {
         for (TTF_Font* font : fonts.styles) {
             if (font) TTF_CloseFont(font);
@@ -256,6 +258,29 @@ TTF_Font* Application::styleFont(Fonts& fonts, TextStyle style) {
         }
     }
     return fonts.styles[index];
+}
+
+float Application::fontSize(TextStyle style, float scale) {
+    return kStyleSpecs[static_cast<size_t>(style)].size * scale;
+}
+
+TTF_Font* Application::takeZoomFont(TextStyle style) {
+    if (!zoomFonts_) zoomFonts_ = std::make_shared<detail::ZoomFonts>();
+    for (detail::ZoomFonts::Lent& lent : zoomFonts_->fonts) {
+        if (lent.style != style || lent.taken) continue;
+        lent.taken = true;
+        return lent.font;
+    }
+    if (fontFailed_) return nullptr;
+    if (styleSources_.empty()) findStyleSources();
+    // The body font is the file's own, as fontsFor() opens it
+    const StyleSource source = style == TextStyle::Body ? StyleSource{fontPath_, 0, false}
+                                                        : styleSources_[static_cast<size_t>(style)];
+    TTF_Font* font = openFont(source.path, source.face, fontSize(style, 1.0f));
+    if (!font) return nullptr;
+    if (source.bold) TTF_SetFontStyle(font, TTF_STYLE_BOLD);
+    zoomFonts_->fonts.push_back({style, font, true});
+    return font;
 }
 
 TTF_Font* Application::italicFont(Fonts& fonts, TextStyle style) {

@@ -359,6 +359,37 @@ Icons stay 16 px in the details view, and the
 in both. `ListView::kRegular` and `kCompact` hold the two sets of sizes; the other [views](#views) use the font and the
 row height for their small icons.
 
+## Zoom
+
+```xml
+<ListView id="files" compact="true" zoom="1.25">
+```
+
+```cpp
+files->setZoom(1.25); // A quarter larger than usual, whatever the window's scale
+slider->onValueChanged = [=] { files->setZoom(slider->value() / 100); };
+```
+
+`setZoom()` (`zoom`, 0.5 to 3, 1 by default) shows everything in the list
+view larger or smaller together, on top of the window's scale: the rows and
+the header, the space in them, the columns, the icons and the texts, and the
+edit box. The scroll bars, and the thin lines between things, stay as they are. It
+applies in every [view](#views), and to both the regular and the
+[compact](#compact) sizes.
+
+- **Any value goes**, not just a few steps, so that a slider can zoom
+  smoothly. The texts are drawn with a font of that very size, not stretched.
+  The first item in view stays at the top as the zoom changes, and coming back
+  to a zoom comes back to the same place.
+- **Icons are drawn scaled while the zoom changes.** Once it has stayed for
+  150 ms (`kZoomSettle`), `rowIcon` is asked for them at their new size, and
+  `onIconSizeChanged` runs, as [when the icon size changes](#icons-at-the-size-drawn).
+- **Sizes set and read are those at 1**: a column's `width()` and
+  `iconSize()` don't change with it, so an app that keeps them needs to know nothing of the
+  zoom. A column dragged wider is kept the same way.
+- **What the app draws** in a cell with `cellRender` should be scaled with it:
+  `itemScale()` is the window's scale times the zoom.
+
 ## Views
 
 ```xml
@@ -447,7 +478,7 @@ The views other than details draw **cells** where details draws rows:
 
 `rowIcon(row, pixels)` is told the size it is drawn at, in window pixels:
 the view's icon size (16 in details and List, `iconSize()` in Icons, 48 in
-Tiles) times the window's scale, so 16 px at 150% asks for 24. `iconPixels()`
+Tiles) times the window's scale and the [zoom](#zoom), so 16 px at 150% asks for 24. `iconPixels()`
 tells the size of now. The app may return an image of another size, such as
 a 16 px icon while the 256 px thumbnail is still being made on a worker
 thread; the list view scales it to fit, keeping its aspect ratio, as

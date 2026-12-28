@@ -100,8 +100,8 @@ ctest --test-dir build --output-on-failure
     text box's own keys and menu, the bar's keys, `contextCrumb()`, every
     theme and 150%
   - sliders: markup and its errors, size, range and snapping, track presses
-    and thumb drags (also outside the window), keys, vertical sliders,
-    disabling mid-drag
+    and thumb drags (also outside the window), keys, the wheel with `wheelstep`
+    and without, vertical sliders, disabling mid-drag
   - time charts: markup and its errors, round value axes that follow the points
     in view, time not going back, averaging and thinning, gaps, the mark by
     pointer and keys, linked charts, every theme
@@ -169,6 +169,12 @@ ctest --test-dir build --output-on-failure
     refreshes, tiles' columns, renaming under an icon and beside it, the
     focused item's whole name, drops on cells, Ctrl+wheel and a million
     items in each view
+  - list view zoom: `zoom` in markup and its limits, the rows, header,
+    columns and cells at a zoom and on top of a scale, the first row staying
+    at the top through every step of a slider and back; in windows the texts
+    drawn as much larger, two list views at zooms of their own, `rowIcon`
+    asked again only once the zoom settled, the edit box; and the slider's
+    `onDragEnded`
   - drag and drop: starting a drag from a list view (one row, a kept
     selection, Ctrl, none from the background or when refused) and from a
     tree view (no selection on the press, a click still selecting), the

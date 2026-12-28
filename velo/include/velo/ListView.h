@@ -16,6 +16,10 @@
 
 namespace velo {
 
+namespace detail {
+class ZoomFonts;
+} // namespace detail
+
 class ListView;
 
 // How a ListView shows its items (ListView::setViewMode()), as Explorer's views
@@ -218,6 +222,10 @@ public:
     static constexpr int kDefaultIconSize = 48;
     static constexpr int kSmallIconsBelow = 32;
     static constexpr int kTileIconSize    = 48; // In the Tiles view
+
+    // How much larger or smaller than usual it shows (setZoom())
+    static constexpr double kMinZoom = 0.5;
+    static constexpr double kMaxZoom = 3.0;
 
     static constexpr int kDefaultRows = 10; // Rows in its desired height
 
@@ -508,7 +516,8 @@ public:
 
     // The size rowIcon is asked for now, in window pixels: the view's icon
     // size (16 in Details and List, iconSize() in Icons, 48 in Tiles) times
-    // the window's scale, as of the last layout
+    // the window's scale and the zoom, as of the last layout. While the zoom
+    // is changing, the size from before it did (setZoom()).
     int iconPixels() const;
 
     // After that size changed: setIconSize(), setViewMode() or a new scale
@@ -781,6 +790,22 @@ public:
     // compact TreeView
     bool isCompact() const { return compact_; } // The edit box too
     void setCompact(bool compact);
+
+    // Everything in it larger or smaller together, on top of the window's
+    // scale: the rows and the header, the space in them, the columns, the
+    // icons and the texts, in every view; not the scroll bars. 1 is the usual
+    // size; clamped to kMinZoom to kMaxZoom. Any value goes, so a slider can
+    // zoom it smoothly: the first item in view stays at the top meanwhile, and
+    // the icons are drawn scaled, asked for at their new size (rowIcon) once
+    // the zoom has stayed for kZoomSettle ms. Column widths, iconSize() and
+    // the other sizes set and read stay as they are at 1.
+    static constexpr Uint64 kZoomSettle = 150;
+    double zoom() const { return zoom_; }
+    void setZoom(double zoom);
+
+    // Window pixels per logical pixel in it: the window's scale times the
+    // zoom. For what an app draws in its cells (cellRender).
+    float itemScale() const { return scale() * static_cast<float>(zoom_); }
     const Sizes& sizes() const { return compact_ ? kCompact : kRegular; }
 
     // Subtle horizontal and vertical spreadsheet dividers between cells in Details view
@@ -967,6 +992,29 @@ private:
     void renderHeader(RenderContext& ctx, int column, int x, const SDL_Rect& header, TTF_Font* font);
     void renderLiftedHeader(RenderContext& ctx, int x, const SDL_Rect& header, TTF_Font* font);
 
+    // Zoomed, unlike the Widget's own: everything here is in these but the
+    // scroll bars, and lines, which stay as thin as any other
+    int px(int logical) const { return scaled(logical, itemScale()); }
+    int hairline() const { return Widget::px(1); }
+
+    // The zoom
+    void useFont(const LayoutContext& ctx);          // font_ and lineSkip_, from ctx and the zoom
+    TTF_Font* zoomFontAt(float scale);               // The rows' font at scale; null for none
+    void giveBackZoomFont();
+    void forgetTexts();                              // What was drawn with zoomFont_: it has another size now
+    template <typename Context> TTF_Font* rowsFont(const Context& ctx) {
+        TTF_Font* zoomed = zoom_ == 1.0 ? nullptr : zoomFontAt(ctx.scale * static_cast<float>(zoom_));
+        return zoomed ? zoomed : ctx.fontFor(textStyle());
+    }
+    // A context for the edit box, to be as large as the rows
+    template <typename Context> Context zoomedContext(const Context& ctx, TTF_Font* font) const {
+        Context zoomed    = ctx;
+        zoomed.scale      = ctx.scale * static_cast<float>(zoom_);
+        zoomed.font       = font;
+        zoomed.styleFonts = [font](TextStyle) { return font; };
+        return zoomed;
+    }
+
     // Rows
     int rowHeight() const { return px(sizes().rowHeight); }
     long long rowTop(size_t row) const; // In window coordinates, also far out of view
@@ -1135,7 +1183,7 @@ private:
     std::vector<int> tileColumns_;
     Flow flow_;
     int lineSkip_       = 0; // Of the rows' font, from the last measure
-    float measuredScale_ = 0.0f; // The scale of the last measure
+    float measuredScale_ = 0.0f; // itemScale() at the last measure
     std::optional<RowRange> shownRows_; // visibleRows() as onScrolled last told
     std::vector<std::pair<size_t, int>> listKnown_; // The List view's measured columns: line, width
     std::vector<long long> listShift_;              // Before each of them, and after the last
@@ -1143,6 +1191,19 @@ private:
     bool listMeasuring_ = false; // measureListColumns() is on its way
     bool flowing_       = false; // layoutFlow() is on its way
     bool compact_       = false;
+    double zoom_        = 1.0;
+    double iconZoom_    = 1.0; // The zoom rowIcon is asked for: zoom_, once that has settled
+    Uint64 iconsDue_    = 0;   // When it has; 0: it did
+    std::shared_ptr<detail::ZoomFonts> zoomFonts_; // Whose zoomFont_ is
+    TTF_Font* zoomFont_ = nullptr;                 // The rows' while zoomed; kept after
+    TextStyle zoomStyle_ = TextStyle::Body;
+    float zoomScale_     = 0.0f; // What it is sized for
+    // Where the last setZoom() put the first row in view, in rows, and the
+    // offset it got: the next one goes on from there, so that rounding to
+    // pixels doesn't add up over a drag of a slider
+    double zoomTop_      = 0.0;
+    double zoomLeft_     = 0.0;
+    SDL_Point zoomOffset_ = {-1, -1};
     bool gridLines_     = false;
     int detailsInset_   = 0; // setDetailsInset(), logical pixels
     bool single_        = false;
@@ -1225,7 +1286,7 @@ private:
     int slotColumns_ = 0;
     TTF_Font* font_ = nullptr; // The rows' font, from the last measure or paint
     std::function<SDL_Point(const std::string&)> measureText_; // LayoutContext::measureText, if set
-    LayoutContext editorLayoutCtx_; // Saved for lazy editor_ initialization
+    LayoutContext layoutCtx_; // From the last measure: for the edit box, made late, and a new zoom
     bool hasMeasured_ = false;
 
     // Editing
