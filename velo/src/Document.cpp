@@ -1033,7 +1033,7 @@ std::unique_ptr<Widget> buildListView(const MarkupNode& node, BuildContext& buil
             fail(child, "<ListView> can contain only <ListViewColumn>s, a <ContextMenu> and a <HeaderContextMenu>, found " +
                             element(child));
         }
-        checkAttributes(child, {"header", "width", "minwidth", "align", "resizable", "visible"}, false);
+        checkAttributes(child, {"header", "width", "minwidth", "align", "resizable", "secondary", "visible"}, false);
         checkNoChildren(child);
         const Attributes columnAttrs(child);
         using Alignment        = ListViewColumn::Alignment;
@@ -1045,6 +1045,7 @@ std::unique_ptr<Widget> buildListView(const MarkupNode& node, BuildContext& buil
                                                  {"centre", Alignment::Center}, {"right", Alignment::Right}},
                                                 "'left', 'center' or 'right'"));
         column.setResizable(columnAttrs.flag("resizable", true));
+        column.setSecondary(columnAttrs.flag("secondary", false));
         column.setVisible(columnAttrs.flag("visible", true));
     }
     list->setTileColumns(std::move(tiles)); // Of the columns now there

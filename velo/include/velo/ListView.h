@@ -95,6 +95,12 @@ public:
     bool isResizable() const { return resizable_; }
     void setResizable(bool resizable) { resizable_ = resizable; }
 
+    // Its cells' texts in the theme's textSecondary, as Explorer shows all but
+    // the name, so that the names stand out. A color or dimming of the row's
+    // or the cell's own comes first.
+    bool isSecondary() const { return secondary_; }
+    void setSecondary(bool secondary);
+
     // A hidden column takes no room; its index stays
     bool isVisible() const { return visible_; }
     void setVisible(bool visible);
@@ -112,6 +118,7 @@ private:
     int minWidth_        = kDefaultMinWidth;
     Alignment alignment_ = Alignment::Left;
     bool resizable_      = true;
+    bool secondary_      = false;
     bool visible_        = true;
 
     // The header's text as drawn, from the last paint

@@ -259,6 +259,12 @@ void ListViewColumn::setMinWidth(int minWidth) {
     if (width_ < minWidth_) setWidth(minWidth_);
 }
 
+void ListViewColumn::setSecondary(bool secondary) {
+    if (secondary == secondary_) return;
+    secondary_ = secondary;
+    list_->invalidate(false);
+}
+
 void ListViewColumn::setAlignment(Alignment alignment) {
     if (alignment == alignment_) return;
     alignment_ = alignment;
@@ -3163,7 +3169,10 @@ void ListView::renderRows(RenderContext& ctx, TTF_Font* font, int originX, int f
             if (!customDrawn) {
                 const bool cellDimmed = dimmed || cStyle.dimmed;
                 const SDL_Color cellInk =
-                    cellDimmed ? theme.textDisabled : (cStyle.textColor ? *cStyle.textColor : ink);
+                    cellDimmed         ? theme.textDisabled
+                    : cStyle.textColor ? *cStyle.textColor
+                    : columns_[static_cast<size_t>(i)]->secondary_ && !slot.style.color ? theme.textSecondary
+                                                                                        : ink;
                 const int before = i == firstColumn ? tree + iconRoom : 0;
                 if (before && slot.icon && width >= padding + tree + iconSize) {
                     slot.icon->draw(renderer, {x + padding + tree, cy - iconSize / 2, iconSize, iconSize},

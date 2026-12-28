@@ -121,7 +121,8 @@ ctest --test-dir build --output-on-failure
     tab moving its window and merging, refusals, drag groups and hidden strips
   - list views: the set of selected rows as ranges, markup and its errors,
     the header and rows' layout, resizing, fitting, hiding and removing
-    columns, header clicks, selecting with the mouse and the keys, single
+    columns, secondary columns' fainter texts, header clicks, selecting with
+    the mouse and the keys, single
     selection, changed data, type-ahead with and without `onFindPrefix`
     from the text typed (Shift's and AltGr's characters, Alt codes, the
     keypad with and without Num Lock, a two-byte character typed again,

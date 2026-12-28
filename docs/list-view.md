@@ -115,7 +115,12 @@ Columns come from markup or from `addColumn(header, width)` and
 | `setMinWidth(px)`           | `minwidth`           | 32      |
 | `setAlignment(Left / Center / Right)` | `align`    | `left`  |
 | `setResizable(bool)`        | `resizable`          | `true`  |
+| `setSecondary(bool)`        | `secondary`          | `false` |
 | `setVisible(bool)`          | `visible`            | `true`  |
+
+A `secondary` column's texts are in the theme's `textSecondary` color, a little
+fainter than the rest, as Explorer shows all but the name. A color of the row's
+or the cell's own (`rowStyle`, `cellStyle`) and dimming come first.
 
 - The alignment is that of the cells' texts and of the header's: sizes read
   best right-aligned.
@@ -1215,7 +1220,7 @@ fitColumn->onClick = [&] { files->autoSizeColumn(*files->contextColumn()); };
 | ---------------- | -------------------------------------------------------- |
 | `ListView`       | `compact` (`false`), `detailsinset` (0, from 0 to 1000), `singleselect` (`false`), `rectfromunselected` (`false`), `view` (`details`, `icons`, `list` or `tiles`), `iconsize` (48, from 16 to 256), `tilecolumns` (column indexes such as `2,3`), `vscroll` (`auto`), `hscroll` (`auto`), `scrollstep` (48), `smoothscroll` (`false`), `smoothscrolltime` (120), and the common attributes; contains `ListViewColumn`s, a `ContextMenu` and a `HeaderContextMenu` |
 | `HeaderContextMenu` | `id`; contains `MenuItem`s and `Separator`s, as a `ContextMenu`: the [header's menu](#the-headers-menu). At most one |
-| `ListViewColumn` | `header`, `width` (120), `minwidth` (32), `align` (`left`, `center` or `right`), `resizable` (`true`), `visible` (`true`) |
+| `ListViewColumn` | `header`, `width` (120), `minwidth` (32), `align` (`left`, `center` or `right`), `resizable` (`true`), `secondary` (`false`), `visible` (`true`) |
 
 A `ListViewColumn` takes only the attributes in the table and has no `id`:
 reach it with `ListView::column(index)`. A `ListViewColumn` outside a

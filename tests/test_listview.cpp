@@ -3571,3 +3571,51 @@ TEST_CASE(list_view_rect_from_unselected_counts_from_the_next_press) {
     CHECK_EQ(t.selected(), std::string("(none)"));
     t.releaseAt(7);
 }
+
+TEST_CASE(list_view_secondary_columns_are_fainter) {
+    AppFixture f;
+    Window& window = f.app.createWindow(R"(
+        <Window title="S" width="600" height="300">
+            <ListView id="list">
+                <ListViewColumn header="A" width="150" />
+                <ListViewColumn header="B" width="150" secondary="true" />
+            </ListView>
+        </Window>)");
+    auto& list = *window.getById<ListView>("list");
+    CHECK(!list.column(0)->isSecondary() && list.column(1)->isSecondary());
+    // Blocks, whose insides are the text's color alone
+    list.cellText = [](size_t, int) { return std::string_view("\u2588\u2588\u2588\u2588"); };
+    const SDL_Color own = {200, 30, 30, 255};
+    list.rowStyle       = [&](size_t row) {
+        ListView::RowStyle style;
+        style.dimmed = row == 1;
+        if (row == 2) style.color = own;
+        return style;
+    };
+    list.setItemCount(3);
+    // Whether some pixel of the cell is of that color
+    const auto has = [&](size_t row, int column, SDL_Color color) {
+        const SDL_Rect cell = list.cellRect(row, column);
+        SDL_Surface* frame  = SDL_RenderReadPixels(SDL_GetRenderer(window.sdlWindow()), &cell);
+        bool found          = false;
+        for (int y = 0; frame && y < frame->h; ++y) {
+            for (int x = 0; x < frame->w; ++x) {
+                SDL_Color c{};
+                SDL_ReadSurfacePixel(frame, x, y, &c.r, &c.g, &c.b, &c.a);
+                found |= std::abs(c.r - color.r) + std::abs(c.g - color.g) + std::abs(c.b - color.b) <= 6;
+            }
+        }
+        SDL_DestroySurface(frame);
+        return found;
+    };
+    for (const velo::Theme& theme : {velo::Theme::light(), velo::Theme::dark(), velo::Theme::nord()}) {
+        f.app.setTheme(theme);
+        f.app.processEvents();
+        CHECK(has(0, 0, theme.textPrimary) && !has(0, 1, theme.textPrimary) && has(0, 1, theme.textSecondary));
+        CHECK(has(1, 0, theme.textDisabled) && has(1, 1, theme.textDisabled)); // Dimmed alike
+        CHECK(has(2, 0, own) && has(2, 1, own));
+    }
+    list.column(1)->setSecondary(false); // Shows at once
+    f.app.processEvents();
+    CHECK(has(0, 1, f.app.theme().textPrimary));
+}
