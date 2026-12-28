@@ -85,7 +85,7 @@ private:
     TextMeasureCache measured_;
     CachedText cache_;
     std::string fitted_; // From fitHeader()
-    TTF_Font* fittedFont_ = nullptr;
+    detail::FontKey fittedFont_;
     int fittedWidth_      = -1;         // -1: drawn in full
     int textWidth_        = 0;          // From the last measure, no more than textRoom_
     int textRoom_         = kUnbounded; // The most the header may take, from the max tab width

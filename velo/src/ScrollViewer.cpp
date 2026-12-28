@@ -112,8 +112,8 @@ void ScrollViewer::layout(const SDL_Rect& rect) {
 
     // At another scale, the same content is scrolled the same part of the way
     const SDL_Point before = offset_;
-    if (scale() != offsetScale_) {
-        const float ratio = scale() / offsetScale_;
+    if (contentScale() != offsetScale_) {
+        const float ratio = contentScale() / offsetScale_;
         auto rescale      = [ratio](SDL_Point p) { // In doubles: a long list is millions of pixels tall
             return SDL_Point{static_cast<int>(std::lround(static_cast<double>(p.x) * ratio)),
                              static_cast<int>(std::lround(static_cast<double>(p.y) * ratio))};
@@ -121,7 +121,7 @@ void ScrollViewer::layout(const SDL_Rect& rect) {
         offset_      = rescale(offset_);
         target_      = rescale(target_);
         glide_       = {glide_.x * ratio, glide_.y * ratio};
-        offsetScale_ = scale();
+        offsetScale_ = contentScale();
     }
     extent_   = {scrolls(horizontal_) ? std::max(wants.x, viewport_.w) : viewport_.w,
                  scrolls(vertical_) ? std::max(wants.y, viewport_.h) : viewport_.h};

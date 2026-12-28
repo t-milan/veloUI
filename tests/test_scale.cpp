@@ -6,6 +6,8 @@
 #include <velo/Application.h>
 #include <velo/ComboBox.h>
 #include <velo/Document.h>
+#include <velo/Image.h>
+#include <velo/ListView.h>
 #include <velo/Grid.h>
 #include <velo/ScrollViewer.h>
 #include <velo/TabControl.h>
@@ -18,6 +20,9 @@
 
 #include <cstdlib>
 #include <string>
+#include <memory>
+#include <string_view>
+#include <vector>
 
 using velo::Window;
 using namespace sdltest;
@@ -184,6 +189,139 @@ TEST_CASE(changing_the_scale_resizes_open_windows) {
     f.app.processEvents();
     CHECK_EQ(window.scale(), 1.0f);
     CHECK_EQ(windowSize(window), std::string("300x232"));
+}
+
+TEST_CASE(zoom_scales_what_windows_show_and_not_their_size) {
+    AppFixture f;
+    Window& window = f.app.createWindow(R"(
+        <Window title="W" width="600" height="300">
+            <StackPanel padding="0"><Button id="btn" text="x" width="100" height="40" halign="left" /></StackPanel>
+        </Window>)");
+    Window& fixed  = f.app.createWindow(
+        R"(<Window title="F" width="200" height="100" resizable="false"><StackPanel /></Window>)");
+    Window& held = f.app.createWindow(kMarkup);
+    held.setFollowsZoom(false);
+    int calls = 0;
+    window.onScaleChanged = [&] { ++calls; };
+    f.app.setZoom(1.5);
+    f.app.processEvents();
+    CHECK(window.scale() == 1.5f && window.zoom() == 1.5 && calls == 1);
+    CHECK_EQ(windowSize(window), std::string("600x332"));
+    CHECK_EQ(str(window.getById<velo::Button>("btn")->bounds), std::string("0,48 150x60"));
+    CHECK_EQ(windowSize(fixed), std::string("300x198"));
+    CHECK(held.scale() == 1.0f && held.zoom() == 1.0);
+    f.app.setZoom(1.5); // No change: no call
+    CHECK_EQ(calls, 1);
+
+    // On top of the scale factor, which does resize them
+    f.app.setScaleFactor(2.0f);
+    f.app.processEvents();
+    CHECK_EQ(window.scale(), 3.0f);
+    CHECK_EQ(windowSize(window), std::string("1200x664"));
+    CHECK_EQ(held.scale(), 2.0f);
+    f.app.setScaleFactor(1.0f);
+    held.setFollowsZoom(true); // From now on, and at once
+    CHECK_EQ(held.scale(), 1.5f);
+
+    f.app.setZoom(1.0);
+    f.app.processEvents();
+    CHECK_EQ(windowSize(window), std::string("600x332"));
+    CHECK_EQ(windowSize(fixed), std::string("200x132"));
+    f.app.setZoom(100);
+    CHECK_EQ(f.app.zoom(), velo::Application::kMaxZoom);
+    f.app.setZoom(0);
+    f.app.setZoom(-1);
+    CHECK_EQ(f.app.zoom(), velo::Application::kMaxZoom);
+}
+
+TEST_CASE(zoom_opens_dialogs_that_fit_the_display) {
+    AppFixture f;
+    Window& window = f.app.createWindow(kMarkup);
+    SDL_Rect usable{};
+    CHECK(SDL_GetDisplayUsableBounds(SDL_GetDisplayForWindow(window.sdlWindow()), &usable));
+    f.app.setZoom(2);
+    Window& small = window.openDialog(
+        R"(<Window title="D" width="200" height="100" resizable="false"><StackPanel /></Window>)");
+    CHECK(small.zoom() == 2.0 && windowSize(small) == "400x264");
+    small.close();
+    f.app.processEvents();
+
+    // Two thirds of the display high: at twice that, too much
+    const std::string high = std::to_string(usable.h * 2 / 3);
+    Window& large = window.openDialog(R"(<Window title="D" width="200" height=")" + high +
+                                      R"(" resizable="false"><StackPanel /></Window>)");
+    int w = 0, h = 0;
+    SDL_GetWindowSize(large.sdlWindow(), &w, &h);
+    CHECK(large.zoom() > 1.2 && large.zoom() < 1.5 && h <= usable.h && h > usable.h * 9 / 10);
+    f.app.setZoom(1.1); // Still follows, up to what fits
+    CHECK_EQ(large.zoom(), 1.1);
+    f.app.setZoom(3);
+    CHECK(large.zoom() < 1.5);
+}
+
+TEST_CASE(zoom_draws_every_text_at_its_size_with_few_fonts) {
+    AppFixture f;
+    Window& window = f.app.createWindow(kMarkup);
+    Window& other  = f.app.createWindow(kMarkup);
+    const auto width = [](Window& of) { return of.getById<velo::Button>("auto")->bounds.w; };
+    // As a window that opened at that scale shows it, whatever was shown before
+    std::vector<int> fresh;
+    const std::vector<double> zooms = {1.0, 1.25, 1.5, 2.0};
+    for (const double zoom : zooms) {
+        f.app.setZoom(zoom);
+        Window& opened = f.app.createWindow(kMarkup);
+        fresh.push_back(width(opened));
+        opened.close();
+        f.app.processEvents();
+    }
+    for (int round = 0; round < 2; ++round) {
+        for (int percent = 80; percent <= 210; percent += 5) {
+            f.app.setZoom(percent / 100.0);
+            f.app.processEvents();
+        }
+        for (size_t i = 0; i < zooms.size(); ++i) {
+            f.app.setZoom(zooms[i]);
+            f.app.processEvents();
+            CHECK_EQ(width(window), fresh[i]);
+            CHECK_EQ(width(other), fresh[i]);
+        }
+    }
+}
+
+TEST_CASE(zoom_leaves_a_list_view_that_ignores_it) {
+    AppFixture f;
+    Window& window = f.app.createWindow(R"(
+        <Window title="Z" width="600" height="400">
+            <ListView id="list" compact="true" ignorewindowzoom="true">
+                <ListViewColumn header="Name" width="200" />
+            </ListView>
+        </Window>)");
+    auto& list    = *window.getById<velo::ListView>("list");
+    int asked     = 0;
+    list.cellText = [](size_t, int) { return std::string_view("name"); };
+    list.rowIcon  = [&](size_t, int pixels) {
+        ++asked;
+        CHECK_EQ(pixels, 16);
+        return std::shared_ptr<const velo::Image>();
+    };
+    list.setItemCount(1000);
+    f.app.processEvents();
+    list.scrollTo(0, 5007);
+    f.app.processEvents();
+    asked = 0;
+    for (int percent = 75; percent <= 150; ++percent) {
+        f.app.setZoom(percent / 100.0);
+        f.app.processEvents();
+        CHECK(list.scale() == window.scale() && list.itemScale() == 1.0f);
+        CHECK(list.rowRect(260).h == 20 && list.headerRect(0).w == 200 && list.offset().y == 5007);
+    }
+    CHECK(asked < 40); // The rows that came into view, not all of them each time
+    list.rowIcon = nullptr;
+    list.setZoom(1.5); // Its own
+    CHECK(list.itemScale() == 1.5f && list.rowRect(252).h == 30);
+    list.setIgnoresWindowZoom(false);
+    f.app.processEvents();
+    CHECK(std::abs(list.itemScale() - 2.25f) < 0.001f && list.rowRect(252).h == 45);
 }
 
 TEST_CASE(scroll_position_keeps_its_place_across_scales) {

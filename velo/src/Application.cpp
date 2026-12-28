@@ -223,9 +223,35 @@ const char* Application::defaultFontPath() {
 #endif
 }
 
-Application::Fonts& Application::fontsFor(float scale) {
+void Application::releaseFonts(const Window* user) {
     for (Fonts& fonts : fonts_) {
-        if (fonts.scale == scale) return fonts;
+        fonts.users.erase(std::remove(fonts.users.begin(), fonts.users.end(), user), fonts.users.end());
+    }
+}
+
+Application::Fonts& Application::fontsFor(float scale, const Window* user) {
+    releaseFonts(user);
+    Fonts* unused = nullptr;
+    for (Fonts& fonts : fonts_) {
+        if (fonts.scale == scale) {
+            if (user) fonts.users.push_back(user);
+            return fonts;
+        }
+        if (fonts.users.empty()) unused = &fonts;
+    }
+    if (unused) { // Much quicker than opening others
+        unused->scale = scale;
+        const auto resize = [scale](TTF_Font* font, TextStyle style) {
+            if (font) TTF_SetFontSize(font, fontSize(style, scale));
+        };
+        resize(unused->font, TextStyle::Body);
+        resize(unused->captionFont, TextStyle::Caption);
+        for (int i = 0; i < kTextStyles; ++i) {
+            resize(unused->styles[i], static_cast<TextStyle>(i));
+            resize(unused->italics[i], static_cast<TextStyle>(i));
+        }
+        if (user) unused->users.push_back(user);
+        return *unused;
     }
     // Text is 16 px and the chrome's 13 px in logical pixels; SDL_ttf takes
     // fractional sizes, so 150% gets a 24 px font rather than scaled-up text
@@ -240,6 +266,7 @@ Application::Fonts& Application::fontsFor(float scale) {
         }
         fonts.captionFont = fonts.font ? TTF_OpenFont(fontPath_.c_str(), 13.0f * scale) : nullptr;
     }
+    if (user) fonts.users.push_back(user);
     fonts_.push_back(fonts);
     return fonts_.back();
 }
@@ -365,6 +392,17 @@ void Application::setScaleFactor(float factor) {
     scaleFactor_ = SDL_clamp(factor, 0.5f, 4.0f);
     for (const auto& window : windows_) {
         if (window->open_) window->updateScale(true);
+    }
+}
+
+void Application::setZoom(double zoom) {
+    if (!(zoom > 0)) return; // Nor NaN
+    zoom = std::clamp(zoom, kMinZoom, kMaxZoom);
+    if (zoom == zoom_) return;
+    zoom_ = zoom;
+    // By index: a window's onScaleChanged may open another
+    for (size_t i = 0; i < windows_.size(); ++i) {
+        if (windows_[i]->open_) windows_[i]->updateScale(true);
     }
 }
 

@@ -990,12 +990,13 @@ std::unique_ptr<Widget> buildListView(const MarkupNode& node, BuildContext& buil
     // Its children are its columns, not widgets
     checkAttributes(node, {"compact", "gridlines", "singleselect", "vscroll", "hscroll", "scrollstep", "smoothscroll",
                            "smoothscrolltime", "view", "iconsize", "tilecolumns", "rectfromunselected", "detailsinset",
-                           "reorderablecolumns", "zoom"});
+                           "reorderablecolumns", "zoom", "ignorewindowzoom"});
     const Attributes attrs(node);
     auto list = std::make_unique<ListView>();
     list->setCompact(attrs.flag("compact", false));
     list->setGridLines(attrs.flag("gridlines", false));
     list->setZoom(attrs.decimal("zoom", 1.0, ListView::kMinZoom, ListView::kMaxZoom));
+    list->setIgnoresWindowZoom(attrs.flag("ignorewindowzoom", false));
     list->setReorderableColumns(attrs.flag("reorderablecolumns", false));
     list->setDetailsInset(attrs.number("detailsinset", 0, 0, ListView::kMaxDetailsInset));
     list->setViewMode(attrs.keyword("view", ListViewMode::Details,

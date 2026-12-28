@@ -50,7 +50,7 @@ struct MenuBox {
     int maxShortcutW  = 0;
     size_t separators = 0;                // Cached separator count for incremental batches
     float measuredScale     = 0.0f;
-    TTF_Font* measuredFont  = nullptr;
+    FontKey measuredFont;
     uint64_t measurePass    = 0;
     bool incremental        = false;      // Next measure() may resume from measured
 
@@ -203,8 +203,8 @@ private:
     SDL_Point shortcutSize_         = {0, 0};
     int accessX_                    = 0; // Access key underline, relative to the text
     int accessW_                    = 0;
-    TTF_Font* measuredTextFont_     = nullptr;
-    TTF_Font* measuredShortcutFont_ = nullptr;
+    detail::FontKey measuredTextFont_;
+    detail::FontKey measuredShortcutFont_;
     std::unique_ptr<detail::MenuBox> box_; // Allocated lazily for top-level menus and submenus
     CachedText textCache_, shortcutCache_;
 };

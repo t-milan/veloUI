@@ -125,6 +125,18 @@ public:
     void setScaleFactor(float factor);
     float scaleFactor() const { return scaleFactor_; }
 
+    // How large the user wants the UI, on top of that: like a browser's zoom,
+    // windows keep their size and show their content larger or smaller in it.
+    // Dialogs and other windows that can't be resized are as large as their
+    // content, so they grow and shrink; one that wouldn't fit the display
+    // opens at the zoom that does. Any value goes, cheaply enough for a slider
+    // to set as it is dragged (see Window::setFollowsZoom() for the window it
+    // is in). 1 by default, clamped to kMinZoom to kMaxZoom.
+    static constexpr double kMinZoom = 0.5;
+    static constexpr double kMaxZoom = 3.0;
+    void setZoom(double zoom);
+    double zoom() const { return zoom_; }
+
     // When tooltips show and go, in milliseconds (see Window)
     struct ToolTipTimes {
         Uint32 initialDelay = 500;   // The pointer has been over a widget this long
@@ -214,8 +226,10 @@ private:
 
     static constexpr int kTextStyles = 6; // TextStyle's values
 
-    // The fonts for a window scale, opened on first use and kept until the
-    // application ends; a few at most, one per scale in use
+    // The fonts for a window scale, opened on first use. Those of a scale no
+    // window has any more are resized for the next one asked for, so there
+    // are few, however many scales a zoom goes through. Never closed before
+    // the application ends: texts know them by address (detail::FontKey).
     struct Fonts {
         float scale           = 1.0f;
         TTF_Font* font        = nullptr; // TextStyle::Body
@@ -224,8 +238,10 @@ private:
         bool opened[kTextStyles]      = {}; // Tried already, whether or not it opened
         TTF_Font* italics[kTextStyles] = {}; // By TextStyle, opened by italicFont()
         bool italicOpened[kTextStyles] = {};
+        std::vector<const Window*> users; // The windows at this scale
     };
-    Fonts& fontsFor(float scale);
+    Fonts& fontsFor(float scale, const Window* user = nullptr); // user no longer uses those it had
+    void releaseFonts(const Window* user);
 
     // The font for a text style at scale, opened on first use; null if there
     // is no font. The first call works out the style sources.
@@ -272,6 +288,7 @@ private:
     bool fontFailed_        = false; // The font can't be loaded: no text at any scale
     std::deque<Fonts> fonts_;        // Pointer-stable: Window contexts reference their scale's entry directly
     float scaleFactor_      = 1.0f;
+    double zoom_            = 1.0;
     ToolTipTimes toolTipTimes_;
     std::optional<bool> animations_; // Overrides the system's setting
     std::vector<std::unique_ptr<Window>> windows_;

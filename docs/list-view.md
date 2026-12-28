@@ -387,6 +387,10 @@ applies in every [view](#views), and to both the regular and the
 - **Sizes set and read are those at 1**: a column's `width()` and
   `iconSize()` don't change with it, so an app that keeps them needs to know nothing of the
   zoom. A column dragged wider is kept the same way.
+- **The window's own zoom** ([`Application::setZoom()`](high-dpi.md#zoom))
+  comes on top, unless `ignorewindowzoom="true"` (`setIgnoresWindowZoom(true)`)
+  leaves it out: then only the scroll bars and thin lines follow the window's,
+  and the user can size the list and the rest of the window apart.
 - **What the app draws** in a cell with `cellRender` should be scaled with it:
   `itemScale()` is the window's scale times the zoom.
 

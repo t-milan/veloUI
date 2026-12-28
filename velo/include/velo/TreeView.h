@@ -391,7 +391,7 @@ private:
     struct RowCache {
         const TreeViewItem* item = nullptr;
         uint32_t textVersion     = 0;
-        TTF_Font* font           = nullptr;
+        detail::FontKey font;
         int room                 = -1;
         std::string fitted;
         CachedText text;

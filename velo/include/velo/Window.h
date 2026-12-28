@@ -125,7 +125,8 @@ public:
     std::function<void()> onFullscreenChanged;
 
     // scale() changed: the window moved to a monitor at another scale, the
-    // user changed the display's scale, or Application::setScaleFactor().
+    // user changed the display's scale, Application::setScaleFactor() or
+    // Application::setZoom().
     // Runs once the window has laid out for the new scale, so an app that
     // fetched bitmaps at a size in window pixels (24 px for a 16 px icon at
     // 150%) can fetch them again. Not when the window opens.
@@ -146,10 +147,21 @@ public:
     SDL_Window* sdlWindow() const { return window_; }
 
     // Window pixels per logical pixel: the display's scale (1.5 at 150%) times
-    // Application::scaleFactor(). When it changes, e.g. as the window moves to
-    // a monitor with another scale, the window resizes to keep its logical size
-    // and lays out again.
+    // Application::scaleFactor() and zoom(). When it changes, e.g. as the
+    // window moves to a monitor with another scale, the window resizes to keep
+    // its logical size and lays out again. For another zoom, only a window
+    // that can't be resized does.
     float scale() const { return scale_; }
+
+    // The part of scale() that is Application::zoom(), or less in a dialog
+    // that wouldn't fit the display
+    double zoom() const { return zoom_; }
+
+    // Whether it follows Application::setZoom(); it does by default. For the
+    // window with the slider that sets it, which would move from under the
+    // pointer as it is dragged: false keeps the zoom the window has.
+    bool followsZoom() const { return followsZoom_; }
+    void setFollowsZoom(bool follows);
 
     // Re-runs layout and repaints before the next frame. Widget setters do this
     // themselves, and a custom widget's own setters can call invalidate(); this
@@ -331,6 +343,8 @@ private:
     void replaceRenderer(const SDL_Event& event); // For a GPU device that was reset or lost, e.g. by Remote Desktop
     void createTitleBar();
     void useScale(float scale);         // Its fonts and contexts, no layout
+    double wantedZoom() const { return followsZoom_ ? zoomWithin(zoomMost_) : zoom_; }
+    double zoomWithin(double most) const; // The application's, no more than most
     bool updateScale(bool resizeWindow); // Follows the display's scale; true if it changed
     void updateMinimumSize();
     SDL_Surface* renderIcon(int size) const; // The document's icon, or else the built-in one; caller owns it
@@ -446,6 +460,9 @@ private:
     RenderContext ctx_;
     LayoutContext layoutCtx_;
     float scale_           = 1.0f;
+    double zoom_           = 1.0;
+    double zoomMost_       = 1e9;     // What fits the display, for one that can't be resized
+    bool followsZoom_      = true;
     bool open_             = true;
     bool dirty_            = true;    // Main window repaint needed
     bool popupDirty_       = false;   // Popup/submenu repaint needed (without repainting main window)

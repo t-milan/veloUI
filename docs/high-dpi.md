@@ -35,6 +35,33 @@ zoom setting; the `VELO_SCALE` environment variable sets it at startup. With
 VELO_SCALE=1.5 build/bin/layout_demo
 ```
 
+## Zoom
+
+`Application::setZoom()` is for a UI size the user picks, as a browser's
+zoom: it multiplies the scale of every window too, but windows keep their
+size and show their content larger or smaller in it.
+
+```cpp
+app.setZoom(1.25); // A quarter larger, on top of the display's scale
+```
+
+- **Any value** from 0.5 to 3 goes, and quickly enough for a slider: fonts
+  that no window uses any more are resized for the next zoom rather than
+  others opened.
+- **Windows that can't be resized**, and dialogs, are as large as their
+  content, so they grow and shrink with it. One that wouldn't fit the display
+  opens at the zoom that does (never below 1); `Window::zoom()` tells which. A
+  window that can be resized opens no larger than the display.
+- **The window with the slider** should call `setFollowsZoom(false)`: it
+  keeps the zoom it opened with, or its slider would move from under the
+  pointer as it is dragged.
+- **A list view** can stay as large as it is, with `ignorewindowzoom="true"`
+  (`setIgnoresWindowZoom(true)`), for an app that sizes it apart with its own
+  [zoom](list-view.md#zoom).
+- `Window::scale()` includes the zoom and `onScaleChanged` runs for it, so
+  what an app draws or fetches in window pixels follows as for a display's
+  scale.
+
 `SDL_WINDOWS_DPI_AWARENESS=unaware` in the environment opts out: VeloUI then
 draws at 100% and Windows stretches the window as a bitmap, blurry but at the
 right size.

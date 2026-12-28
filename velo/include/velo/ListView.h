@@ -117,7 +117,7 @@ private:
     // The header's text as drawn, from the last paint
     CachedText text_;
     std::string fitted_;
-    TTF_Font* fittedFont_ = nullptr;
+    detail::FontKey fittedFont_;
     int fittedRoom_       = -1; // -1: none yet
     int headerWidth_      = 0;  // Of the whole text
     bool headerCut_       = false; // fitted_ is short of it
@@ -805,7 +805,13 @@ public:
 
     // Window pixels per logical pixel in it: the window's scale times the
     // zoom. For what an app draws in its cells (cellRender).
-    float itemScale() const { return scale() * static_cast<float>(zoom_); }
+    float itemScale() const { return itemScaleFor(scale(), windowZoom_); }
+
+    // Whether it stays as large as it is when the window is zoomed
+    // (Application::setZoom()), but for its scroll bars and lines: for an app
+    // that lets the user size its list and the rest apart. Off by default.
+    bool ignoresWindowZoom() const { return ignoresWindowZoom_; }
+    void setIgnoresWindowZoom(bool ignores) { setField(ignoresWindowZoom_, ignores); }
     const Sizes& sizes() const { return compact_ ? kCompact : kRegular; }
 
     // Subtle horizontal and vertical spreadsheet dividers between cells in Details view
@@ -886,7 +892,7 @@ private:
     struct Cell {
         std::string shown;        // The text, cut short to fit
         CachedText text;          // shown, rendered
-        TTF_Font* font = nullptr; // What it was fitted with
+        detail::FontKey font; // What it was fitted with
         int room       = -1;      // The width it was fitted to; -1: not asked yet
         int fullWidth  = 0;       // Of the whole text
         bool cut       = false;   // shown is short of the whole text
@@ -895,7 +901,7 @@ private:
     // An item's name under its icon (the Icons view), as last asked and drawn:
     // up to two lines, the second cut short with an ellipsis
     struct Label {
-        TTF_Font* font = nullptr; // What it was wrapped with
+        detail::FontKey font; // What it was wrapped with
         int room       = -1;      // The width it was wrapped to; -1: not asked yet
         int count      = 0;       // Lines
         bool cut       = false;   // The name doesn't all show
@@ -997,19 +1003,30 @@ private:
     int px(int logical) const { return scaled(logical, itemScale()); }
     int hairline() const { return Widget::px(1); }
 
+    // itemScale() in a window at scale, windowZoom of which is its zoom.
+    // Rounded finely, so that a size doesn't flicker between two pixels as
+    // the window's zoom is taken out of its scale again.
+    float itemScaleFor(float scale, double windowZoom, double zoom) const {
+        const double times = ignoresWindowZoom_ ? zoom / windowZoom : zoom;
+        return times == 1.0 ? scale : static_cast<float>(std::round(scale * times * 4096) / 4096);
+    }
+    float itemScaleFor(float scale, double windowZoom) const { return itemScaleFor(scale, windowZoom, zoom_); }
+    float contentScale() const override { return itemScale(); }
+
     // The zoom
     void useFont(const LayoutContext& ctx);          // font_ and lineSkip_, from ctx and the zoom
     TTF_Font* zoomFontAt(float scale);               // The rows' font at scale; null for none
     void giveBackZoomFont();
     void forgetTexts();                              // What was drawn with zoomFont_: it has another size now
     template <typename Context> TTF_Font* rowsFont(const Context& ctx) {
-        TTF_Font* zoomed = zoom_ == 1.0 ? nullptr : zoomFontAt(ctx.scale * static_cast<float>(zoom_));
+        const float at   = itemScaleFor(ctx.scale, ctx.zoom);
+        TTF_Font* zoomed = at == ctx.scale ? nullptr : zoomFontAt(at);
         return zoomed ? zoomed : ctx.fontFor(textStyle());
     }
     // A context for the edit box, to be as large as the rows
     template <typename Context> Context zoomedContext(const Context& ctx, TTF_Font* font) const {
         Context zoomed    = ctx;
-        zoomed.scale      = ctx.scale * static_cast<float>(zoom_);
+        zoomed.scale      = itemScaleFor(ctx.scale, ctx.zoom);
         zoomed.font       = font;
         zoomed.styleFonts = [font](TextStyle) { return font; };
         return zoomed;
@@ -1192,6 +1209,8 @@ private:
     bool flowing_       = false; // layoutFlow() is on its way
     bool compact_       = false;
     double zoom_        = 1.0;
+    double windowZoom_  = 1.0; // Of the last measure
+    bool ignoresWindowZoom_ = false;
     double iconZoom_    = 1.0; // The zoom rowIcon is asked for: zoom_, once that has settled
     Uint64 iconsDue_    = 0;   // When it has; 0: it did
     std::shared_ptr<detail::ZoomFonts> zoomFonts_; // Whose zoomFont_ is
@@ -1274,7 +1293,7 @@ private:
     struct WholeName {
         size_t row     = kNone; // Whose; kNone: to be found again
         int room       = -1;
-        TTF_Font* font = nullptr;
+        detail::FontKey font;
         std::vector<std::string> lines;
         std::vector<CachedText> texts;
         Box box; // The cell grown downwards to hold it
@@ -1284,7 +1303,7 @@ private:
     std::vector<RowSlot> slots_;
     std::vector<Cell> slotCells_; // Contiguous [slots_.size() * slotColumns_] buffer
     int slotColumns_ = 0;
-    TTF_Font* font_ = nullptr; // The rows' font, from the last measure or paint
+    detail::FontKey font_; // The rows' font, from the last measure or paint
     std::function<SDL_Point(const std::string&)> measureText_; // LayoutContext::measureText, if set
     LayoutContext layoutCtx_; // From the last measure: for the edit box, made late, and a new zoom
     bool hasMeasured_ = false;

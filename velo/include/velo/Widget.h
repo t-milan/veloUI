@@ -79,6 +79,29 @@ private:
 
 } // namespace detail
 
+namespace detail {
+
+// A font as what was measured or drawn with it knows it: which one, and at
+// what size, as the application resizes its fonts in place when the scale
+// changes (Application::setZoom()). Another size of the same font is another
+// key.
+struct FontKey {
+    FontKey(TTF_Font* f = nullptr) : font(f), generation(f ? TTF_GetFontGeneration(f) : 0) {}
+    operator TTF_Font*() const { return font; }
+
+    friend bool operator==(const FontKey& a, const FontKey& b) { return a.font == b.font && a.generation == b.generation; }
+    friend bool operator!=(const FontKey& a, const FontKey& b) { return !(a == b); }
+    friend bool operator==(const FontKey& a, TTF_Font* b) { return a == FontKey(b); }
+    friend bool operator!=(const FontKey& a, TTF_Font* b) { return !(a == FontKey(b)); }
+    friend bool operator==(TTF_Font* a, const FontKey& b) { return FontKey(a) == b; }
+    friend bool operator!=(TTF_Font* a, const FontKey& b) { return !(FontKey(a) == b); }
+
+    TTF_Font* font;
+    Uint32 generation;
+};
+
+} // namespace detail
+
 struct RenderContext {
     SDL_Renderer* renderer                 = nullptr;
     mutable SDL_PropertiesID rendererProps = 0; // Cached SDL_GetRendererProperties(renderer); 0 queries on demand
@@ -90,6 +113,7 @@ struct RenderContext {
     float scale                            = 1.0f;    // Window pixels per logical pixel; the fonts are sized for it
     StyleFonts styleFonts;
     StyleFonts italicFonts; // The italics of the text styles, Body's included
+    double zoom                            = 1.0;     // The part of scale that is Window::zoom()
     detail::RendererTextEngine* textEngine = nullptr; // Optional per-renderer glyph atlas engine
     mutable SDL_Renderer* cachedFor        = nullptr;
     mutable bool softwareRenderer          = false;
@@ -187,6 +211,7 @@ struct LayoutContext {
     float scale = 1.0f; // Window pixels per logical pixel; the fonts are sized for it
     StyleFonts styleFonts;
     StyleFonts italicFonts; // The italics of the text styles, Body's included
+    double zoom = 1.0;      // The part of scale that is Window::zoom()
 
     // A null withFont uses font
     SDL_Point textSize(const std::string& text, TTF_Font* withFont = nullptr) const;
@@ -213,7 +238,7 @@ public:
 
 private:
     std::string text_;
-    TTF_Font* font_ = nullptr;
+    detail::FontKey font_;
     SDL_Point size_ = {0, 0};
     bool valid_     = false;
 };
@@ -258,7 +283,7 @@ private:
 
     std::string text_;
     std::string lines_;
-    TTF_Font* font_ = nullptr;
+    detail::FontKey font_;
     int maxWidth_   = 0;
     SDL_Point size_ = {0, 0};
     bool broken_    = false; // Some line was broken to fit maxWidth_, not at '\n'
@@ -872,7 +897,7 @@ private:
 
     std::string text;
     SDL_Color color        = {0, 0, 0, 0};
-    TTF_Font* font         = nullptr;
+    detail::FontKey font;
     SDL_Renderer* renderer = nullptr;
     SDL_PropertiesID rendererProps = 0; // Unique to the renderer, unlike its address; gone with it
     bool atlasReady_       = false;

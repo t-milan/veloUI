@@ -12,6 +12,7 @@
 #include "velo/Widgets.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <iostream>
 #include <stdexcept>
@@ -241,7 +242,9 @@ Window::Window(Application& app, UIDocument document, Window* parent, const Wind
         const SDL_DisplayID display = place.position ? SDL_GetDisplayForPoint(&*place.position) : 0;
         displayScale = SDL_GetDisplayContentScale(display ? display : SDL_GetPrimaryDisplay());
     }
-    useScale((displayScale > 0.0f ? displayScale : 1.0f) * app_.scaleFactor_);
+    if (displayScale <= 0.0f) displayScale = 1.0f;
+    zoom_ = wantedZoom();
+    useScale(displayScale * app_.scaleFactor_ * static_cast<float>(zoom_));
 
     // The title bar's icon is drawn for the scale; the system's icons follow
     // once the window exists. Dialogs have none: they belong to their
@@ -255,25 +258,51 @@ Window::Window(Application& app, UIDocument document, Window* parent, const Wind
     // height above it. width/height="auto" take the content's own size, but never
     // narrower than the title bar and the menu bar need. With a width, an auto
     // height fits text wrapped to that width.
-    const int chromeHeight = (customChrome ? scaled(TitleBar::kHeight, scale_) : 0) +
-                             (showsMenu() ? scaled(MenuBar::kHeight, scale_) : 0);
-    int width              = scaled(doc_.width, scale_);
-    int height             = scaled(doc_.height, scale_);
-    if (place.size) { // The whole window
-        width  = scaled(place.size->x, scale_);
-        height = std::max(scaled(place.size->y, scale_), 1);
-    } else if (width <= 0 || height <= 0) {
-        const SDL_Point space   = {width > 0 ? width : kUnbounded, height > 0 ? height : kUnbounded};
-        const SDL_Point content = doc_.root ? doc_.root->measure(layoutCtx_, space) : SDL_Point{0, 0};
-        if (width <= 0) {
-            width = content.x;
-            if (titleBar_) width = std::max(width, titleBar_->minimumWidth(layoutCtx_));
-            if (doc_.menu) width = std::max(width, doc_.menu->measure(layoutCtx_).x);
+    int width = 0, height = 0;
+    const auto findSize = [&] {
+        const int chromeHeight = (customChrome ? scaled(TitleBar::kHeight, scale_) : 0) +
+                                 (showsMenu() ? scaled(MenuBar::kHeight, scale_) : 0);
+        width                  = scaled(doc_.width, scale_);
+        height                 = scaled(doc_.height, scale_);
+        if (place.size) { // The whole window
+            width  = scaled(place.size->x, scale_);
+            height = std::max(scaled(place.size->y, scale_), 1);
+        } else if (width <= 0 || height <= 0) {
+            const SDL_Point space   = {width > 0 ? width : kUnbounded, height > 0 ? height : kUnbounded};
+            const SDL_Point content = doc_.root ? doc_.root->measure(layoutCtx_, space) : SDL_Point{0, 0};
+            if (width <= 0) {
+                width = content.x;
+                if (titleBar_) width = std::max(width, titleBar_->minimumWidth(layoutCtx_));
+                if (doc_.menu) width = std::max(width, doc_.menu->measure(layoutCtx_).x);
+            }
+            if (height <= 0) height = content.y;
         }
-        if (height <= 0) height = content.y;
+        width = std::max(width, 1);
+        if (!place.size) height += chromeHeight;
+    };
+    findSize();
+
+    // Zoomed in, a window may not fit the display it would at 1: one that can
+    // be resized opens smaller, another at less zoom
+    SDL_Rect usable{};
+    const SDL_DisplayID on = dialog           ? SDL_GetDisplayForWindow(parent_->window_)
+                             : place.position ? SDL_GetDisplayForPoint(&*place.position)
+                                              : SDL_GetPrimaryDisplay();
+    if (zoom_ > 1 && !place.size && on && SDL_GetDisplayUsableBounds(on, &usable) && usable.w > 0 && usable.h > 0) {
+        if (doc_.resizable) {
+            width  = std::min(width, usable.w);
+            height = std::min(height, usable.h);
+        }
+        // Again, as a text may wrap otherwise at another zoom
+        for (int tries = 0; tries < 4 && zoom_ > 1 && (width > usable.w || height > usable.h); ++tries) {
+            const double fits = std::min(static_cast<double>(usable.w) / width, static_cast<double>(usable.h) / height);
+            zoomMost_         = std::max(std::floor(zoom_ * fits * 100) / 100, 1.0);
+            zoom_             = zoomMost_;
+            useScale(displayScale * app_.scaleFactor_ * static_cast<float>(zoom_));
+            if (customChrome) updateTitleBarIcon();
+            findSize();
+        }
     }
-    width = std::max(width, 1);
-    if (!place.size) height += chromeHeight;
 
     // Created hidden and shown after the renderer exists, so renderer creation
     // never shows as an empty window
@@ -374,6 +403,7 @@ Window::Window(Application& app, UIDocument document, Window* parent, const Wind
 }
 
 Window::~Window() {
+    app_.releaseFonts(this);
     // The trees go now: their ticking widgets needn't tell the window
     for (Widget* widget : ticking_) widget->ticking_ = false;
     ticking_.clear();
@@ -455,8 +485,18 @@ void Window::createTitleBar() {
     titleBar_->onClose = [this]() { requestClose(); };
 }
 
+double Window::zoomWithin(double most) const { return std::min(app_.zoom_, most); }
+
+void Window::setFollowsZoom(bool follows) {
+    if (follows == followsZoom_) return;
+    followsZoom_ = follows;
+    if (follows && open_) updateScale(true);
+}
+
 void Window::useScale(float scale) {
-    Application::Fonts* fonts = &app_.fontsFor(scale);
+    Application::Fonts* fonts = &app_.fontsFor(scale, this);
+    layoutCtx_.zoom           = zoom_;
+    ctx_.zoom                 = zoom_;
     scale_                    = scale;
     layoutCtx_.scale          = scale;
     layoutCtx_.font           = fonts->font;
@@ -473,9 +513,16 @@ void Window::useScale(float scale) {
 
 bool Window::updateScale(bool resizeWindow) {
     const float display = SDL_GetWindowDisplayScale(window_);
-    const float scale   = (display > 0.0f ? display : 1.0f) * app_.scaleFactor_;
+    const double zoom   = wantedZoom();
+    const float scale   = (display > 0.0f ? display : 1.0f) * app_.scaleFactor_ * static_cast<float>(zoom);
     if (scale == scale_) return false;
-    const float ratio = scale / scale_;
+    float ratio = scale / scale_;
+    if (doc_.resizable && !parent_) { // Keeps its size at another zoom, also the one it restores to
+        const double zoomed = zoom / zoom_;
+        ratio               = static_cast<float>(ratio / zoomed);
+        restoredScale_      = static_cast<float>(restoredScale_ * zoomed);
+    }
+    zoom_ = zoom;
     useScale(scale);
 
     // SDL keeps the window's size in pixels when it moves to another display:

@@ -286,7 +286,7 @@ VELO_NOINLINE TextBox& ListView::ensureEditor() {
         editor_->setPaddingX(sizes().editPadding);
         editor_->setWrapping(mode_ == ListViewMode::Icons && !smallIcons());
         editor_->onTextChanged = [this] { placeEditor(); }; // It grows with its text
-        if (hasMeasured_) editor_->measure(zoom_ == 1.0 ? layoutCtx_ : zoomedContext(layoutCtx_, font_));
+        if (hasMeasured_) editor_->measure(itemScale() == scale() ? layoutCtx_ : zoomedContext(layoutCtx_, font_));
     }
     return *editor_;
 }
@@ -760,7 +760,7 @@ void ListView::setZoom(double zoom) {
     zoom_ = zoom;
     if (hasMeasured_) {
         useFont(layoutCtx_); // The rows lie by its height
-        if (editor_) editor_->measure(zoom_ == 1.0 ? layoutCtx_ : zoomedContext(layoutCtx_, font_));
+        if (editor_) editor_->measure(itemScale() == scale() ? layoutCtx_ : zoomedContext(layoutCtx_, font_));
     }
     for (RowSlot& slot : slots_) {
         if (slot.label) slot.label->room = -1;
@@ -848,7 +848,7 @@ int ListView::viewIconSize() const {
     }
 }
 
-int ListView::iconPixels() const { return scaled(viewIconSize(), scale() * static_cast<float>(iconZoom_)); }
+int ListView::iconPixels() const { return scaled(viewIconSize(), itemScaleFor(scale(), windowZoom_, iconZoom_)); }
 
 void ListView::forgetIcons() {
     for (RowSlot& slot : slots_) {
@@ -2830,7 +2830,7 @@ VELO_NOINLINE void ListView::findToolTip(size_t row, int column, Uint64 rowPart,
 // --- Layout and drawing ---
 
 void ListView::useFont(const LayoutContext& ctx) {
-    TTF_Font* const before = font_;
+    const detail::FontKey before = font_;
     font_ = ctx.measureText ? nullptr : rowsFont(ctx);
     if (ctx.measureText || measureText_) measureText_ = ctx.measureText;
     lineSkip_ = ctx.lineSkip(ctx.measureText ? nullptr : font_);
@@ -2842,11 +2842,12 @@ void ListView::useFont(const LayoutContext& ctx) {
 }
 
 SDL_Point ListView::measureContent(const LayoutContext& ctx, SDL_Point) {
+    windowZoom_ = ctx.zoom;
     useFont(ctx);
     updateIconPixels(); // At another scale, another size
     layoutCtx_   = ctx;
     hasMeasured_ = true;
-    if (editor_) editor_->measure(zoom_ == 1.0 ? ctx : zoomedContext(ctx, font_)); // Its font and scale: it is placed over a cell, whatever size it wants
+    if (editor_) editor_->measure(itemScale() == scale() ? ctx : zoomedContext(ctx, font_)); // Its font and scale: it is placed over a cell, whatever size it wants
     const Sizes& size = sizes();
     SDL_Point wants   = {insetPixels() + columnsWidth(), px(size.headerHeight) + kDefaultRows * px(size.rowHeight)};
     if (verticalScrollBar() == ScrollBar::Visible) wants.x += Widget::px(kBarSize);
@@ -2940,7 +2941,7 @@ void ListView::render(RenderContext& ctx) {
     }
     if (isEditing() && editor_ && editor_->bounds.w > 0) {
         ClipScope clip(renderer, view); // Under the header and the bars, as its row
-        if (!clip.empty() && zoom_ == 1.0) {
+        if (!clip.empty() && itemScale() == scale()) {
             editor_->render(ctx);
         } else if (!clip.empty()) {
             RenderContext zoomed = zoomedContext(ctx, font);

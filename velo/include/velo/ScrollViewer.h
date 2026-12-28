@@ -192,6 +192,10 @@ protected:
     // header: the viewport and the vertical bar start below them
     virtual int topInset() const { return 0; }
 
+    // Window pixels per logical pixel in the content, by which offset() keeps
+    // its place when that changes
+    virtual float contentScale() const { return scale(); }
+
     // offset() changed, however it did; called before onScrolled
     virtual void offsetChanged() {}
 
@@ -245,7 +249,7 @@ private:
     bool measuredBarV_  = false;  // The bars the last measure found, its guess for the next one
     bool measuredBarH_  = false;
     bool laidOut_       = false;
-    float offsetScale_  = 1.0f;   // The scale offset_ is for
+    float offsetScale_  = 1.0f;   // The contentScale() offset_ is for
     SDL_FPoint wheelRest_ = {0, 0}; // Fractions of a pixel left from smooth (touchpad) scrolling
     int step_           = kDefaultStep; // Logical pixels per notch or arrow key
 

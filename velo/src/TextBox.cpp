@@ -93,8 +93,8 @@ struct TextBox::SuggestionList {
     struct Drawn {
         CachedText text;
         std::string shown; // The text, cut to fit
-        int cutFor     = -1;
-        TTF_Font* font = nullptr;
+        int cutFor = -1;
+        detail::FontKey font;
     };
 
     std::vector<Suggestion> rows;

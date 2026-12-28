@@ -169,6 +169,10 @@ ctest --test-dir build --output-on-failure
     refreshes, tiles' columns, renaming under an icon and beside it, the
     focused item's whole name, drops on cells, Ctrl+wheel and a million
     items in each view
+  - the application's zoom: windows keeping their size, dialogs and fixed
+    windows growing, one too large for the display opening at less, a window
+    that doesn't follow it, texts at each of many zooms drawn at its size
+    with few fonts, a list view that ignores it
   - list view zoom: `zoom` in markup and its limits, the rows, header,
     columns and cells at a zoom and on top of a scale, the first row staying
     at the top through every step of a slider and back; in windows the texts

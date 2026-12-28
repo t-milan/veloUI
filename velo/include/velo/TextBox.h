@@ -314,7 +314,7 @@ private:
     bool wrapping_ = false;
     mutable std::vector<Line> lines_; // With wrapping, at wrappedWidth_; at least one
     mutable int wrappedWidth_       = -1;
-    mutable TTF_Font* wrappedFont_  = nullptr;
+    mutable detail::FontKey wrappedFont_;
     mutable Uint64 wrappedVersion_  = 0;
     Uint64 textVersion_             = 1;
     std::vector<CachedText> lineTexts_; // A line each, as drawn (movable CachedText, contiguous storage)
