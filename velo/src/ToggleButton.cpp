@@ -1,7 +1,10 @@
 #include "velo/ToggleButton.h"
 #include "RadioGroup.h"
+#include "Slide.h"
+#include "velo/Application.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace velo {
 
@@ -24,7 +27,7 @@ void ToggleButton::setText(const std::string& newText) {
 
 SDL_Point ToggleButton::measureContent(const LayoutContext& ctx, SDL_Point) {
     const SDL_Point size = text.empty() ? SDL_Point{0, 0} : measured.measure(ctx, text);
-    return {px(kMarkSize) + (text.empty() ? 0 : px(kTextGap) + size.x), std::max(size.y, px(kMinHeight))};
+    return {px(markSize().x) + (text.empty() ? 0 : px(kTextGap) + size.x), std::max(size.y, px(kMinHeight))};
 }
 
 SDL_Color ToggleButton::markFill(const Theme& theme) const {
@@ -42,9 +45,9 @@ SDL_Color ToggleButton::markColor(const Theme& theme) const {
 }
 
 void ToggleButton::render(RenderContext& ctx) {
-    const int cy        = bounds.y + bounds.h / 2;
-    const int size      = px(kMarkSize);
-    const SDL_Rect mark = {bounds.x, cy - size / 2, size, size};
+    const int cy         = bounds.y + bounds.h / 2;
+    const SDL_Point size = {px(markSize().x), px(markSize().y)};
+    const SDL_Rect mark  = {bounds.x, cy - size.y / 2, size.x, size.y};
     renderMark(ctx, mark);
 
     int right = mark.x + mark.w;
@@ -72,16 +75,57 @@ CheckBox::CheckBox(std::string txt) : ToggleButton(std::move(txt)) {}
 
 void CheckBox::setChecked(bool value) {
     if (value == checked) return;
-    checked = value;
+    checked   = value;
+    slide_    = 0.0f; // There at once
+    slideDue_ = 0;
     invalidate(false);
 }
 
 void CheckBox::click() {
+    const float from = slide_;
     setChecked(!checked);
+    if (Window* host = window(); switch_ && host && host->application().animations()) {
+        const float across = static_cast<float>(px(kSwitchWidth - kMarkSize));
+        slide_             = from + (checked ? -across : across); // From where it is, also halfway
+        slideDue_          = std::max<Uint64>(SDL_GetTicks(), 1);
+        slideLast_         = 0;
+        startTicking();
+    }
     if (onChanged) onChanged();
 }
 
+bool CheckBox::tick(Uint64 now) {
+    if (!slideDue_ || now < slideDue_) return false;
+    const Uint64 frameMs = detail::displayFrameMs(window());
+    const bool moving    = detail::slideTowards(slide_, 0.0f, detail::slideKeep(detail::slideElapsed(now, slideLast_, frameMs)));
+    slideLast_           = now;
+    slideDue_            = moving ? now + frameMs : 0;
+    return true;
+}
+
+void CheckBox::renderSwitch(RenderContext& ctx, const SDL_Rect& rect) {
+    const Theme& theme   = ctx.theme;
+    const SDL_Color fill = markFill(theme);
+    const int radius     = rect.h / 2;
+    if (checked) fillRoundedRect(ctx.renderer, rect, radius, fill);
+    else fillRoundedRectWithBorder(ctx.renderer, rect, radius, fill, markBorder(theme), px(1));
+
+    // The knob grows under the pointer, and stretches towards the middle while
+    // pressed, as on Windows 11
+    const int knobH = px(isEnabled() && (isPressed() || isHovered()) ? 14 : 12);
+    const int knobW = px(isEnabled() && isPressed() ? 17 : isEnabled() && isHovered() ? 14 : 12);
+    const int inset = (rect.h - knobH) / 2;
+    const int place = checked ? rect.x + rect.w - inset - knobW : rect.x + inset;
+    const int x     = std::clamp(place + static_cast<int>(std::lround(slide_)), rect.x + inset, rect.x + rect.w - inset - knobW);
+    const SDL_Color knob = checked ? markColor(theme) : isEnabled() ? theme.textSecondary : theme.textDisabled;
+    fillRoundedRect(ctx.renderer, {x, rect.y + inset, knobW, knobH}, knobH / 2, knob);
+}
+
 void CheckBox::renderMark(RenderContext& ctx, const SDL_Rect& rect) {
+    if (switch_) {
+        renderSwitch(ctx, rect);
+        return;
+    }
     const Theme& theme   = ctx.theme;
     const int radius     = std::min(px(theme.cornerRadius), rect.w / 4);
     const SDL_Color fill = markFill(theme);

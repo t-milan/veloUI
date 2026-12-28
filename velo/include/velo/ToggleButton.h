@@ -35,7 +35,10 @@ protected:
     // The mark and its text, at least kMinHeight tall
     SDL_Point measureContent(const LayoutContext& ctx, SDL_Point available) override;
 
-    // Draws the box or circle in rect, kMarkSize square (scaled)
+    // The size of its mark, in logical pixels
+    virtual SDL_Point markSize() const { return {kMarkSize, kMarkSize}; }
+
+    // Draws the box or circle in rect, markSize() large (scaled)
     virtual void renderMark(RenderContext& ctx, const SDL_Rect& rect) = 0;
 
     // The mark's fill for the current state: the accent color while checked
@@ -52,19 +55,40 @@ private:
 };
 
 // --- CheckBox: turns an option on or off ---
+// With setSwitch(true) it is drawn as a toggle switch, a knob in a rounded
+// track, as Windows 11 has them for settings that apply at once. It works the
+// same otherwise; the knob slides as the user toggles it, unless animations
+// are off (Application::animations()).
 class CheckBox : public ToggleButton {
 public:
     std::function<void()> onChanged; // After the user checked or unchecked it (not after setChecked)
 
     explicit CheckBox(std::string txt = "");
 
+    static constexpr int kSwitchWidth = 40; // Of a switch's track, kMarkSize tall
+
     void setChecked(bool value);
+
+    bool isSwitch() const { return switch_; }
+    void setSwitch(bool isSwitch) { setField(switch_, isSwitch); } // Its mark is wider
 
     // Toggles it and calls onChanged, as a click does
     void click() override;
 
+    Uint64 nextTick() const override { return slideDue_; }
+    bool tick(Uint64 now) override;
+
 protected:
+    SDL_Point markSize() const override { return {switch_ ? kSwitchWidth : kMarkSize, kMarkSize}; }
     void renderMark(RenderContext& ctx, const SDL_Rect& rect) override;
+
+private:
+    void renderSwitch(RenderContext& ctx, const SDL_Rect& rect);
+
+    bool switch_      = false;
+    float slide_      = 0.0f; // How far from its place the knob is drawn while it slides there
+    Uint64 slideDue_  = 0;    // Its next frame; 0 while it is still
+    Uint64 slideLast_ = 0;    // The last one
 };
 
 // --- RadioButton: one choice out of a group ---

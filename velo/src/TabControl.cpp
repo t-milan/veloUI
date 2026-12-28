@@ -251,14 +251,14 @@ void TabControl::measureHeader(TabItem& tab, const LayoutContext& ctx) {
     const float at = ctx.scale;
     tab.textRoom_  = kUnbounded;
     if (maxTabWidth_ > 0) {
-        // What the limit leaves for the header: the padding and close button keep their room
+        // What the limit leaves for the header: the padding, icon and close button keep their room
         const int limit = std::max(scaled(maxTabWidth_, at), scaled(vertical() ? s.minStripWidth : s.minTabWidth, at));
         const int ends  = scaled(vertical() ? s.verticalInset : s.paddingX, at) * 2;
-        tab.textRoom_   = std::max(limit - ends - closeRoom(tab, at), 0);
+        tab.textRoom_   = std::max(limit - ends - iconRoom(tab, at) - closeRoom(tab, at), 0);
     }
     tab.textWidth_ = std::min(tab.measured_.measure(ctx, tab.header_, headerFont(ctx)).x, tab.textRoom_);
     tab.size_      = vertical() ? scaled(s.tabHeight, at)
-                                : std::max(tab.textWidth_ + scaled(s.paddingX, at) * 2 + closeRoom(tab, at),
+                                : std::max(iconRoom(tab, at) + tab.textWidth_ + scaled(s.paddingX, at) * 2 + closeRoom(tab, at),
                                            scaled(s.minTabWidth, at));
 }
 
@@ -275,7 +275,7 @@ SDL_Point TabControl::measureStrip(const LayoutContext& ctx) {
     for (int i = 0; i < count; ++i) {
         measureHeader(item(i), ctx);
         length += item(i).size_;
-        widest = std::max(widest, item(i).textWidth_ + closeRoom(item(i), ctx.scale));
+        widest = std::max(widest, iconRoom(item(i), ctx.scale) + item(i).textWidth_ + closeRoom(item(i), ctx.scale));
     }
     const Sizes& s = sizes();
     const float at = ctx.scale;
@@ -1014,22 +1014,30 @@ void TabControl::renderTab(RenderContext& ctx, int index) {
 }
 
 void TabControl::renderHeader(RenderContext& ctx, int index, const SDL_Rect& face, SDL_Color color) {
-    // Centered on a horizontal tab, after the inset on a vertical one, either
-    // way clear of the close button
+    // The icon and the header, centered on a horizontal tab, after the inset on
+    // a vertical one, either way clear of the close button
     TabItem& tab = item(index);
     TTF_Font* font = headerFont(ctx) ? headerFont(ctx) : ctx.font;
     if (maxTabWidth_ <= 0) tab.fittedWidth_ = -1;
     const std::string& shown = maxTabWidth_ > 0 ? tab.fitHeader(font, tab.textRoom_) : tab.header_;
     tab.cache_.update(ctx, shown, color, font);
-    if (!tab.cache_.texture) return;
+    if (!tab.cache_.texture && !tab.icon_) return;
+    const int textWidth = tab.cache_.texture ? tab.cache_.width : 0, icon = iconRoom(tab, scale());
     const int textInset = px(sizes().verticalInset), close = closeRoom(tab);
-    const int textX     = vertical() ? face.x + textInset : face.x + (face.w - close - tab.cache_.width) / 2;
-    const SDL_Rect text = {textX, face.y + (face.h - tab.cache_.height) / 2, tab.cache_.width, tab.cache_.height};
+    const int startX    = vertical() ? face.x + textInset : face.x + (face.w - close - icon - textWidth) / 2;
+    const SDL_Rect text = {startX + icon, face.y + (face.h - tab.cache_.height) / 2, tab.cache_.width, tab.cache_.height};
     const int closeEnd  = close ? close + px(sizes().paddingX) / 2 : 0; // The button and the gap before it
     const SDL_Rect room = vertical() ? SDL_Rect{face.x + textInset, face.y, face.w - textInset * 2 - close, face.h}
                                      : SDL_Rect{face.x, face.y, face.w - closeEnd, face.h};
     ClipScope scope(ctx.renderer, room);
-    if (!scope.empty()) drawTexture(ctx.renderer, tab.cache_.texture, text);
+    if (scope.empty()) return;
+    if (tab.icon_) {
+        const int side     = px(tab.iconSize_);
+        const SDL_Rect dst = {startX, face.y + (face.h - side) / 2, side, side};
+        if (tab.monochromeIcon_) tab.icon_->drawMask(ctx.renderer, dst, color);
+        else tab.icon_->draw(ctx.renderer, dst, tabEnabled(tab) ? 255 : 100);
+    }
+    if (tab.cache_.texture) drawTexture(ctx.renderer, tab.cache_.texture, text);
 }
 
 void TabControl::renderCloseButton(RenderContext& ctx, int index, SDL_Color color) {

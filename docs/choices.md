@@ -7,6 +7,7 @@
     <Item text="Large" />
 </ComboBox>
 <CheckBox id="chkWrap" text="Wrap long lines" checked="true" />
+<CheckBox id="chkSync" switch="true" />
 <RadioButton id="optLf" text="LF" group="eol" checked="true" />
 <RadioButton id="optCrLf" text="CRLF" group="eol" />
 ```
@@ -39,6 +40,26 @@ A group is a single tab stop, its checked button (or its first, while none is
 checked), and the arrow keys move to the previous or next button of the group
 and check it, as in native dialogs. Markup should check at most one button
 per group.
+
+### Switches
+
+`switch="true"`, or `CheckBox::setSwitch(true)`, draws a check box as a toggle
+switch: a knob in a 40 by 20 px track, filled with the accent color while on,
+as in Windows 11's Settings. It suits a setting that applies at once, often at
+the right end of a row with its name at the left and no `text` of its own:
+
+```xml
+<Grid columns="*,auto">
+    <Label column="0" text="Smooth scrolling" valign="center" />
+    <CheckBox id="chkSmooth" column="1" switch="true" />
+</Grid>
+```
+
+It is a check box in every other way: `isChecked()`, `setChecked()`,
+`onChanged`, clicks and Space. The knob slides over as the user toggles it,
+unless [animations are off](scrolling.md#smooth-scrolling); `setChecked()`
+moves it at once. Unchecked, the track has the colors of an unchecked box and
+the knob is drawn in `textSecondary`.
 
 **Combo boxes** pick one item of a list, like a native drop-down list (the
 text can't be edited). The box shows the selected item, or the placeholder

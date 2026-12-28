@@ -1,5 +1,6 @@
 #pragma once
 
+#include "velo/Image.h"
 #include "velo/TextBox.h"
 #include "velo/Widget.h"
 
@@ -38,6 +39,21 @@ public:
     // (TabControl::setMaxTabWidth()); header() until then, or without a limit
     const std::string& shownHeader() const { return fittedWidth_ >= 0 ? fitted_ : header_; }
 
+    // An icon before the header on its tab; null for none. Monochrome, only its
+    // shape counts, drawn in the header's color.
+    static constexpr int kIconSize = 16; // Logical pixels
+    static constexpr int kIconGap  = 8;  // Between the icon and the header
+    const std::shared_ptr<const Image>& icon() const { return icon_; }
+    void setIcon(std::shared_ptr<const Image> icon) {
+        if (icon == icon_) return;
+        icon_ = std::move(icon);
+        invalidate(); // Its tab gets longer or shorter
+    }
+    int iconSize() const { return iconSize_; }
+    void setIconSize(int size) { setField(iconSize_, std::max(size, 1)); }
+    bool isMonochromeIcon() const { return monochromeIcon_; }
+    void setMonochromeIcon(bool monochrome) { setField(monochromeIcon_, monochrome, false); }
+
     // Whether its tab has a close button while the tab control shows them
     // (see TabControl::setCloseButtons()); true by default
     bool isClosable() const { return closable_; }
@@ -62,7 +78,10 @@ private:
     }
 
     std::string header_;
-    bool closable_ = true;
+    bool closable_       = true;
+    bool monochromeIcon_ = false;
+    int iconSize_        = kIconSize;
+    std::shared_ptr<const Image> icon_;
     TextMeasureCache measured_;
     CachedText cache_;
     std::string fitted_; // From fitHeader()
@@ -395,6 +414,11 @@ private:
         return hasCloseButton(tab) ? scaled(sizes().closeButton, scale) : 0;
     }
     int closeRoom(const TabItem& tab) const { return closeRoom(tab, scale()); }
+    // The icon and the gap after it
+    static int iconRoom(const TabItem& tab, float scale) {
+        if (!tab.icon_) return 0;
+        return scaled(tab.iconSize_, scale) + (tab.header_.empty() ? 0 : scaled(TabItem::kIconGap, scale));
+    }
     SDL_Rect tabFace(int index) const; // Where the tab is drawn: the folder style's other tabs sit lower
     bool tabEnabled(const TabItem& tab) const; // Drawn enabled: not while the control or its TabStrip is disabled
     bool closeByUser(int index);       // closeTab(), calling onSelectionChanged

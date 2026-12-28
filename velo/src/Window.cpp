@@ -137,7 +137,8 @@ void collectTabCandidates(Widget& widget, const Widget* focus, bool ancestorEnab
         }
     }
     for (const auto& child : widget.getChildren()) {
-        collectTabCandidates(*child, focus, enabled, visible, groups, candidates);
+        // Hidden tab pages have no size, but a widget with a width and height of its own keeps it there
+        collectTabCandidates(*child, focus, enabled, visible && widget.showsChild(*child), groups, candidates);
     }
 }
 

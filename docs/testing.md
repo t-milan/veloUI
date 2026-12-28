@@ -74,7 +74,8 @@ ctest --test-dir build --output-on-failure
     scrolling, caret blinking, text input routing, clipboard; wrapping:
     the lines and the height they take, Up/Down, Home/End and clicks by line
   - check boxes and radio buttons: markup, toggling, radio groups, their Tab
-    order and arrow keys
+    order and arrow keys; check boxes drawn as switches, in every theme, and
+    their knob sliding over
   - images: PNG, BMP and SVG files told apart by their contents, SVG sizes
     and `currentColor`, rendering at other sizes (sharp SVG, averaged
     bitmaps without color bleeding, masks), load errors, textures per

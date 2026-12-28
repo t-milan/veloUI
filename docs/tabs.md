@@ -149,7 +149,7 @@ window out again, so the strip comes and goes with them. While it is hidden:
   still selects one, showing its page with everything on it disabled.
 - The tab control takes focus from clicks on its tabs, not on its pages, and
   is a tab stop before the widgets of the shown page. Widgets on hidden pages
-  are laid out with no size, so they take no clicks and Tab skips them. If the
+  take no clicks, as the page is laid out with no size, and Tab skips them. If the
   focused widget's page is hidden, the tab control gets the focus; focusing a
   widget on a hidden page with `setFocus()` shows its page.
 - **Tooltips and context menus**: a `TabItem`'s `tooltip` and
@@ -247,6 +247,26 @@ the line, and a dragged tab is lifted in `menuBg` with a `menuBorder`. A close
 button's cross has its header's color, over `menuHighlight` while hovered
 and twice that while pressed.
 
+## Icons
+
+```xml
+<TabItem header="General" icon="icons/gear.svg" monochrome="true"> ... </TabItem>
+```
+
+```cpp
+tab->setIcon(velo::Image::fromSvg(kGearSvg)); // Null takes it away
+tab->setMonochromeIcon(true);                 // Drawn in the header's color
+tab->setIconSize(20);
+```
+
+A tab can have an icon before its header, 16 px large (`iconsize`), with 8 px
+between them; the tab, or a vertical strip, gets that much longer or wider.
+In its own colors it is drawn fainter while the tab is disabled; a monochrome
+one takes the color of the header, so it follows the theme, and is dimmer on
+the tabs that aren't selected in the `selector` style. A tab without a header
+shows just its icon: give it a `tooltip`. Among vertical tabs, give every tab
+an icon or none, so that their headers line up.
+
 ## Long headers
 
 `maxtabwidth` (`setMaxTabWidth()`, in logical pixels) limits how long a tab
@@ -327,7 +347,7 @@ control's; over the rest of the strip, the strip's own.
 
 ## Limitations
 
-- Tabs have no icons. A tab dragged between windows can't be dropped onto
+- A tab dragged between windows can't be dropped onto
   a hidden strip outside the title bar, there's no translucent preview of it while it is over
   another strip, and the drag doesn't scroll a strip whose tabs don't fit. There's no built-in key for closing a tab; give the window a
   menu item with a shortcut that calls `closeTab()`.

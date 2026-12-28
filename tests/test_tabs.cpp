@@ -609,6 +609,29 @@ TEST_CASE(tab_order_skips_hidden_pages_and_set_focus_shows_the_page) {
     CHECK(window.focusedWidget() == &tabs);
 }
 
+TEST_CASE(tab_order_skips_widgets_with_a_size_of_their_own_on_hidden_pages) {
+    AppFixture f;
+    velo::Window& window = f.app.createWindow(R"(
+        <Window title="Pages" width="400" height="300">
+            <TabControl id="tabs" placement="left">
+                <TabItem header="One"><StackPanel><Button id="one" text="One" width="80" height="32" /></StackPanel></TabItem>
+                <TabItem header="Two"><StackPanel><Button id="two" text="Two" width="80" height="32" /></StackPanel></TabItem>
+            </TabControl>
+        </Window>)");
+    auto* tabs = window.getById<velo::TabControl>("tabs");
+    window.setFocus(tabs);
+    tabs->setSelectedIndex(1);
+    f.app.processEvents();
+    tap(window, SDLK_TAB);
+    f.app.processEvents();
+    CHECK(window.focusedWidget() == window.getById<velo::Widget>("two"));
+    CHECK_EQ(tabs->selectedIndex(), 1);
+    tap(window, SDLK_TAB); // Around, past the hidden page's
+    f.app.processEvents();
+    CHECK(window.focusedWidget() == tabs);
+    CHECK_EQ(tabs->selectedIndex(), 1);
+}
+
 TEST_CASE(tab_keys_switch_pages_behind_a_hidden_strip) {
     AppFixture f;
     Window& window   = f.app.createWindow(windowWith(R"(strip="never" allowrename="true" allowreorder="true")"));
@@ -1492,4 +1515,54 @@ TEST_CASE(max_tab_width_cuts_the_drawn_header_with_an_ellipsis) {
     f.app.processEvents();
     CHECK_EQ(tabs.tab(0)->shownHeader(), full);
     CHECK(tabs.tabRect(0).w > 140);
+}
+
+TEST_CASE(a_tab_with_an_icon_has_room_for_it) {
+    const auto icon = velo::Image::fromSvg(
+        R"(<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16"/></svg>)");
+    auto doc   = layOut(threeTabs(R"(tabstyle="selector")"));
+    auto* tabs = doc.getById<TabControl>("tabs");
+    CHECK(!tabs->tab(0)->icon() && tabs->tab(0)->iconSize() == velo::TabItem::kIconSize);
+    tabs->tab(0)->setIcon(icon);
+    velo::layoutTree(*doc.root, {0, 0, 400, 300}, fakeText());
+    CHECK_EQ(str(tabs->tabRect(0)), std::string("0,0 104x36")); // 80 + 16 + 8
+    tabs->tab(0)->setHeader("");
+    tabs->tab(0)->setIconSize(32);
+    velo::layoutTree(*doc.root, {0, 0, 400, 300}, fakeText());
+    CHECK_EQ(str(tabs->tabRect(0)), std::string("0,0 56x36")); // 32 + 2 x 12, without the gap
+
+    // Vertical: the strip is as wide as the widest, its icon included
+    auto left = layOut(threeTabs(R"(tabstyle="selector" placement="left")"));
+    tabs      = left.getById<TabControl>("tabs");
+    tabs->tab(0)->setIcon(icon);
+    velo::layoutTree(*left.root, {0, 0, 400, 300}, fakeText());
+    CHECK_EQ(str(tabs->tabRect(0)), std::string("0,0 112x36")); // 56 + 24 + 2 x 16
+}
+
+TEST_CASE(a_monochrome_tab_icon_takes_the_headers_color) {
+    AppFixture f;
+    Window& window = f.app.createWindow(R"(
+        <Window title="Icons" width="400" height="300">
+            <TabControl id="tabs" placement="left" tabstyle="selector">
+                <TabItem header="One" monochrome="true" /><TabItem header="Two" monochrome="true" />
+            </TabControl>
+        </Window>)");
+    auto* tabs = window.getById<TabControl>("tabs");
+    for (int i = 0; i < 2; ++i) {
+        CHECK(tabs->tab(i)->isMonochromeIcon());
+        tabs->tab(i)->setIcon(velo::Image::fromSvg(
+            R"(<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16"/></svg>)"));
+    }
+    f.app.processEvents();
+    SDL_Surface* frame = SDL_RenderReadPixels(SDL_GetRenderer(window.sdlWindow()), nullptr);
+    CHECK(frame != nullptr);
+    if (!frame) return;
+    const SDL_Color colors[] = {f.app.theme().textPrimary, f.app.theme().textSecondary};
+    for (int i = 0; i < 2; ++i) {
+        const SDL_Rect tab = tabs->tabRect(i);
+        SDL_Color c{};
+        SDL_ReadSurfacePixel(frame, tab.x + TabControl::kRegular.verticalInset + 8, tab.y + tab.h / 2, &c.r, &c.g, &c.b, &c.a);
+        CHECK(c.r == colors[i].r && c.g == colors[i].g && c.b == colors[i].b);
+    }
+    SDL_DestroySurface(frame);
 }

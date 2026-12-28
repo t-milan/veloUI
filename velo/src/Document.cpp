@@ -603,11 +603,14 @@ std::unique_ptr<Widget> finishWidget(std::unique_ptr<Widget> widget, const Marku
 }
 
 std::unique_ptr<Widget> buildTabItem(const MarkupNode& node, BuildContext& build) {
-    checkAttributes(node, {"header", "closable"});
+    checkAttributes(node, {"header", "closable", "icon", "iconsize", "monochrome"});
     if (node.hasAttr("visible")) fail(node, "<TabItem> can't be hidden: remove the tab instead");
     const Attributes attrs(node);
     auto tab = std::make_unique<TabItem>(attrs.text("header"));
     tab->setClosable(attrs.flag("closable", true));
+    if (const std::string path = attrs.text("icon"); !path.empty()) tab->setIcon(iconAt(node, path));
+    tab->setIconSize(attrs.number("iconsize", TabItem::kIconSize, 1));
+    tab->setMonochromeIcon(attrs.flag("monochrome", false));
     return finishWidget(std::move(tab), node, build);
 }
 
@@ -875,10 +878,11 @@ std::unique_ptr<Widget> buildTextBox(const MarkupNode& node, BuildContext& build
 }
 
 std::unique_ptr<Widget> buildCheckBox(const MarkupNode& node, BuildContext& build) {
-    checkAttributes(node, {"text", "checked"});
+    checkAttributes(node, {"text", "checked", "switch"});
     checkNoContent(node);
     const Attributes attrs(node);
     auto box = std::make_unique<CheckBox>(attrs.text("text"));
+    box->setSwitch(attrs.flag("switch", false));
     box->setChecked(attrs.flag("checked", false));
     return finishWidget(std::move(box), node, build, false);
 }

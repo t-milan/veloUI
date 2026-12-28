@@ -884,7 +884,7 @@ int main(int argc, char* argv[]) try {
                                     <Item text="Classic" />
                                     <Item text="Nord" />
                                 </ComboBox>
-                                <CheckBox id="chkStatus" text="Show the status line" />
+                                <CheckBox id="chkStatus" text="Show the status line" switch="true" />
                             </StackPanel>
                         </TabItem>
                         <TabItem header="Counter">

@@ -309,3 +309,76 @@ TEST_CASE(toggles_render_in_every_theme) {
     }
     CHECK(window.isOpen());
 }
+
+TEST_CASE(checkbox_as_a_switch_measures_and_toggles) {
+    velo::UIDocument doc = layOut(R"(
+        <Window><StackPanel padding="0" spacing="0">
+            <CheckBox id="bare" switch="true" />
+            <CheckBox id="text" switch="true" text="Wrap" checked="true" />
+        </StackPanel></Window>)");
+    auto* bare = doc.getById<CheckBox>("bare");
+    auto* text = doc.getById<CheckBox>("text");
+    CHECK(bare->isSwitch() && !bare->isChecked() && text->isChecked() && !CheckBox().isSwitch());
+    CHECK_EQ(bare->bounds.w, CheckBox::kSwitchWidth);
+    CHECK_EQ(bare->bounds.h, ToggleButton::kMinHeight);
+    CHECK_EQ(text->bounds.w, CheckBox::kSwitchWidth + ToggleButton::kTextGap + 4 * kCharWidth);
+
+    int changes     = 0;
+    bare->onChanged = [&] { ++changes; };
+    clickOn(*bare);
+    CHECK(bare->isChecked());
+    keyTo(*bare, SDLK_SPACE);
+    keyTo(*bare, SDLK_SPACE, false);
+    CHECK(!bare->isChecked());
+    CHECK_EQ(changes, 2);
+}
+
+TEST_CASE(checkbox_as_a_switch_draws_its_knob_at_its_side) {
+    AppFixture f;
+    Window& window = f.app.createWindow(R"(
+        <Window title="Switch" width="200" height="120">
+            <StackPanel padding="20"><CheckBox id="s" switch="true" /></StackPanel>
+        </Window>)");
+    auto* s       = window.getById<CheckBox>("s");
+    const auto at = [&](int x) { // Along the middle of the track
+        SDL_Color c{};
+        if (SDL_Surface* frame = SDL_RenderReadPixels(SDL_GetRenderer(window.sdlWindow()), nullptr)) {
+            SDL_ReadSurfacePixel(frame, s->bounds.x + x, s->bounds.y + s->bounds.h / 2, &c.r, &c.g, &c.b, &c.a);
+            SDL_DestroySurface(frame);
+        }
+        return c;
+    };
+    const auto is = [](SDL_Color a, SDL_Color b) { return a.r == b.r && a.g == b.g && a.b == b.b; };
+    for (const velo::Theme& theme : {velo::Theme::light(), velo::Theme::dark(), velo::Theme::classic(), velo::Theme::nord()}) {
+        f.app.setTheme(theme);
+        s->setChecked(false);
+        f.app.processEvents();
+        CHECK(is(at(10), theme.textSecondary) && is(at(30), theme.toggleBg));
+        s->setChecked(true);
+        f.app.processEvents();
+        CHECK(is(at(30), theme.accentText) && is(at(10), theme.accentNormal));
+        s->setEnabled(false);
+        f.app.processEvents();
+        CHECK(is(at(30), theme.accentTextDisabled) && is(at(10), theme.accentDisabled));
+        s->setEnabled(true);
+    }
+
+    // Toggled by the user with animations on, the knob slides there, then all is still
+    f.app.setAnimations(true);
+    s->setChecked(false);
+    f.app.processEvents();
+    clickCenter(window, "s");
+    f.app.processEvents();
+    CHECK(s->isChecked() && s->nextTick() != 0);
+    for (int i = 0; i < 200 && s->nextTick(); ++i) {
+        f.app.processEvents();
+        SDL_Delay(5);
+    }
+    CHECK_EQ(s->nextTick(), Uint64{0});
+    mouseMove(window, 1, 100); // Off it: it is drawn as it was
+    f.app.processEvents();
+    CHECK(is(at(30), f.app.theme().accentText));
+    // From code it is there at once
+    s->setChecked(false);
+    CHECK_EQ(s->nextTick(), Uint64{0});
+}
