@@ -1533,6 +1533,20 @@ TEST_CASE(list_view_cut_cells_show_their_text_as_a_tooltip) {
     t.run();
     CHECK(t.window.toolTipWidget() == &t.list);
 
+    // A cell's own goes before the row's, which the other cells keep, from either side
+    t.list.cellToolTip = [](size_t row, int column) -> std::string_view { return row == 2 && column == 0 ? "A cell" : ""; };
+    t.list.refresh();
+    t.run();
+    const SDL_Point first = t.at(2, 0), second = t.at(2, 1);
+    Uint64 cellPart = 0, rowPart = 0;
+    CHECK_EQ(t.list.toolTipAt(second.x, second.y, rowPart), std::string("Second row"));
+    CHECK_EQ(t.list.toolTipAt(first.x, first.y, cellPart), std::string("A cell"));
+    CHECK(cellPart != rowPart && cellPart != 0);
+    CHECK_EQ(t.list.toolTipAt(second.x, second.y, other), std::string("Second row"));
+    CHECK_EQ(other, rowPart);
+    CHECK_EQ(t.list.toolTipAt(next.x, next.y, other), std::string("A file with quite a long name 3"));
+    t.list.cellToolTip = nullptr;
+
     // Wide enough for the names: no tooltips left, but the list view's own
     t.list.rowToolTip = nullptr;
     t.list.column(0)->setWidth(400);

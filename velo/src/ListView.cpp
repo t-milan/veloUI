@@ -2782,11 +2782,16 @@ const std::string& ListView::toolTipAt(int x, int y, Uint64& part) {
     const int column      = columnAt(x);
     const Uint64 rowPart  = (static_cast<Uint64>(row) + 1) * 1024;
     const Uint64 cellPart = rowPart + static_cast<Uint64>(column + 1);
-    if (tipPart_ == rowPart || tipPart_ == cellPart) { // As found before: the pointer moved within it
+    // As found before: the pointer moved within it. Not a row's, over another
+    // cell, which can have its own.
+    if (tipPart_ == cellPart || (tipPart_ == rowPart && (!cellToolTip || column == tipColumn_))) {
         part = tipPart_;
         return tip_;
     }
-    if (tipMiss_ != cellPart) findToolTip(row, column, rowPart, cellPart);
+    if (tipMiss_ != cellPart) {
+        findToolTip(row, column, rowPart, cellPart);
+        tipColumn_ = column;
+    }
     if (tipPart_ == rowPart || tipPart_ == cellPart) {
         part = tipPart_;
         return tip_;
@@ -2798,6 +2803,14 @@ const std::string& ListView::toolTipAt(int x, int y, Uint64& part) {
 VELO_NOINLINE void ListView::findToolTip(size_t row, int column, Uint64 rowPart, Uint64 cellPart) {
     tipPart_ = 0;
     tipMiss_ = cellPart;
+    if (cellToolTip && column >= 0) { // None in the views without columns
+        const std::string_view text = cellToolTip(row, column);
+        if (!text.empty()) {
+            tip_.assign(text.data(), text.size());
+            tipPart_ = cellPart;
+            return;
+        }
+    }
     if (rowToolTip) {
         const std::string_view text = rowToolTip(row);
         if (!text.empty()) {

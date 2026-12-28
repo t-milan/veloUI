@@ -185,7 +185,7 @@ private:
 //    right-click on it opens the header's own menu, if it has one (see
 //    setHeaderContextMenu()).
 // A cell whose text is cut short shows the whole text as its tooltip, unless
-// rowToolTip gives the row one.
+// rowToolTip gives the row one, or cellToolTip the cell.
 //
 // Rows are dragged out, and dropped on, as files in Explorer, once the app
 // sets onDragStarting and onDragOver: see "Dragging rows out, and dropping
@@ -330,6 +330,12 @@ public:
     // whose text is cut short shows its whole text. Asked as the pointer
     // comes to rest on a row. Lines break at '\n'.
     std::function<std::string_view(size_t row)> rowToolTip;
+
+    // A cell's own tooltip in the Details view, before the row's; empty for
+    // none, when rowToolTip is asked. Asked as the pointer comes to rest on a
+    // cell. For what a cell's text leaves out: a size to the byte. Lines
+    // break at '\n'.
+    std::function<std::string_view(size_t row, int column)> cellToolTip;
 
     // Type-ahead: the first row at or after startRow, going on from row 0
     // after the last, whose first column starts with text (UTF-8 as typed,
@@ -1357,6 +1363,7 @@ private:
 
     std::string tip_;    // The tooltip toolTipAt() last found, for part tipPart_ (0: none)
     Uint64 tipPart_ = 0;
+    int tipColumn_  = -1; // The column it was found over
     Uint64 tipMiss_ = 0; // The cell last found to have no tooltip (0: none)
 };
 

@@ -61,6 +61,7 @@ either way, and a repaint draws, and asks for, only the rows in view.
 | `rowIcon(row, pixels)` | The row's icon, a `std::shared_ptr<const velo::Image>`, for a square of `pixels` window pixels; null for none |
 | `rowStyle(row)` | A `RowStyle`: `dimmed` for greyed out text and a faded icon, as Explorer shows hidden files, `color` for a text color of the row's own, and `thumbnail` for an icon that is a picture's thumbnail |
 | `rowToolTip(row)` | The row's tooltip; empty for none (see [Tooltips](#context-menus-and-tooltips)) |
+| `cellToolTip(row, column)` | A cell's own tooltip in the details view, before the row's; empty for none |
 
 All are optional and are only called with `row < itemCount()`; `column` is the
 column's index, hidden columns included. Set them before the first
@@ -1144,7 +1145,9 @@ pasteItem->onClick = [&] {
 A cell whose text is cut short shows the whole text as its
 [tooltip](tooltips.md), and so does a header. `rowToolTip` gives a row a
 tooltip of its own instead, over any of its cells; rows it returns nothing
-for go on showing cut texts. Where neither applies, the list view's own
+for go on showing cut texts. `cellToolTip` gives a single cell one, before
+the row's, for what its text leaves out, such as a size to the byte; the
+views without columns don't ask for it. Where none applies, the list view's own
 `tooltip` shows, if it has one. Each cell (or row) is a tooltip target of its
 own: moving on to the next one shows its tooltip after the usual delay.
 
