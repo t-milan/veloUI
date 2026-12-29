@@ -509,6 +509,48 @@ TEST_CASE(a_title_bar_strip_takes_tabs_close_to_its_own) {
     CHECK_EQ(headers(tabsOf(source)), std::string("Two"));
 }
 
+TEST_CASE(the_only_tab_in_a_title_bar_moves_its_window_at_once) {
+    AppFixture f;
+    Window& window = f.app.createWindow(R"(<Window title="W" width="600" height="300">
+            <TitleBar><TabStrip for="tabs" /></TitleBar>
+            <TabControl id="tabs" allowreorder="true" allowtearoff="true" draggroup="docs" mintabwidth="180">
+                <TabItem header="One" />
+            </TabControl></Window>)", at(100, 100));
+    Pointer pointer{f, window};
+    const SDL_Point tab = offset(tabOnScreen(window, 0), 20, 7); // Not its middle
+
+    // Along the bar, with the pointer staying where it is on the tab
+    pointer.press(tab);
+    pointer.moveTo(offset(tab, 3, 0)); // Not far enough for a drag
+    CHECK_EQ(positionOf(window).x, 100);
+    pointer.moveTo(offset(tab, 30, 0));
+    CHECK_EQ(positionOf(window).x, 130);
+    CHECK_EQ(positionOf(window).y, 100);
+    pointer.moveTo(offset(tab, 50, 40));
+    CHECK_EQ(positionOf(window).x, 150);
+    CHECK_EQ(positionOf(window).y, 140);
+    pointer.release(offset(tab, 50, 40));
+    CHECK(!tabsOf(window).isDragging());
+
+    // Straight down too
+    const SDL_Point again = tabOnScreen(window, 0);
+    pointer.press(again);
+    pointer.moveTo(offset(again, 0, 10));
+    CHECK_EQ(positionOf(window).x, 150);
+    CHECK_EQ(positionOf(window).y, 150);
+    pointer.release(offset(again, 0, 10));
+
+    // One of two moves along the strip, and the window stays
+    tabsOf(window).addTab("Two");
+    f.app.processEvents();
+    const SDL_Point first = tabOnScreen(window, 0);
+    pointer.press(first);
+    pointer.moveTo(offset(first, 120, 0));
+    CHECK_EQ(positionOf(window).x, 150);
+    CHECK_EQ(headers(tabsOf(window)), std::string("Two|One"));
+    pointer.release(offset(first, 120, 0));
+}
+
 TEST_CASE(a_window_moved_by_its_title_bar_goes_into_another_as_a_tab) {
     AppFixture f;
     const auto window = [&](const char* title, const char* tabs, int x) -> Window& {

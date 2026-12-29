@@ -261,12 +261,53 @@ void TabControl::measureHeader(TabItem& tab, const LayoutContext& ctx) {
         tab.textRoom_   = std::max(limit - ends - iconRoom(tab, at) - closeRoom(tab, at), 0);
     }
     tab.textWidth_ = std::min(tab.measured_.measure(ctx, tab.header_, headerFont(ctx)).x, tab.textRoom_);
-    tab.size_      = vertical() ? scaled(s.tabHeight, at)
+    tab.least_     = vertical() ? scaled(s.tabHeight, at)
                                 : std::max(iconRoom(tab, at) + tab.textWidth_ + scaled(s.paddingX, at) * 2 + closeRoom(tab, at),
                                            scaled(s.minTabWidth, at));
 }
 
-SDL_Point TabControl::measureStrip(const LayoutContext& ctx) {
+int TabControl::minTab() const {
+    const float at  = metrics_.scale;
+    const int least = scaled(vertical() ? sizes().minStripWidth : sizes().minTabWidth, at);
+    const int limit = maxTabWidth_ > 0 ? std::min(minTabWidth_, maxTabWidth_) : minTabWidth_;
+    return std::max(scaled(limit, at), least);
+}
+
+int TabControl::fitTabs(int room) {
+    const int count = tabCount();
+    const auto sum  = [&](int least) {
+        int length = 0;
+        for (int i = 0; i < count; ++i) length += item(i).size_ = std::max(item(i).least_, least);
+        return length;
+    };
+    if (vertical()) return sum(0);
+    const int length = sum(minTab());
+    if (length <= room) return length;
+    // Too long: the tabs that need more than an even share of the room keep
+    // what they need, and the others share the rest
+    int share = 0, spare = 0;
+    for (int before = -1; share != before;) {
+        before   = share;
+        int rest = room, sharing = 0;
+        for (int i = 0; i < count; ++i) {
+            if (before > 0 && item(i).least_ > before) rest -= item(i).least_;
+            else ++sharing;
+        }
+        if (sharing == 0 || rest <= 0) return sum(0); // They need more than there is: the strip scrolls
+        share = rest / sharing;
+        spare = rest % sharing;
+    }
+    int fitted = sum(share);
+    for (int i = 0; i < count && spare > 0; ++i) { // The pixels left over, so that the strip is full
+        if (item(i).least_ > share) continue;
+        ++item(i).size_;
+        ++fitted;
+        --spare;
+    }
+    return fitted;
+}
+
+SDL_Point TabControl::measureStrip(const LayoutContext& ctx, int room) {
     // In ctx's scale throughout: a TabStrip can be measured before the control
     metrics_     = ctx;
     hasMeasured_ = true;
@@ -275,24 +316,25 @@ SDL_Point TabControl::measureStrip(const LayoutContext& ctx) {
     if (selected_ >= count) selected_ = count - 1;
     if (selected_ < 0 && count > 0) selected_ = 0; // Tabs added with addChild()
 
-    int length = 0, widest = 0;
+    int widest = 0;
     for (int i = 0; i < count; ++i) {
         measureHeader(item(i), ctx);
-        length += item(i).size_;
         widest = std::max(widest, iconRoom(item(i), ctx.scale) + item(i).textWidth_ + closeRoom(item(i), ctx.scale));
     }
     const Sizes& s = sizes();
     const float at = ctx.scale;
-    thickness_     = vertical() ? std::max(widest + scaled(s.verticalInset, at) * 2, scaled(s.minStripWidth, at))
+    thickness_     = vertical() ? std::max(widest + scaled(s.verticalInset, at) * 2, minTab())
                                 : std::max(ctx.textSize("Ag", headerFont(ctx)).y + scaled(s.textGap, at),
                                            scaled(s.tabHeight, at));
-    return {length, thickness_};
+    return {fitTabs(room), thickness_};
 }
 
 SDL_Point TabControl::measureContent(const LayoutContext& ctx, SDL_Point available) {
     // The strip first: the pages get the space beside it
     const int count  = tabCount();
-    const int length = measureStrip(ctx).x;
+    // In a TabStrip, the tabs are as long as they fit in there, whichever is measured first
+    const int room   = stripWidget_ ? stripView() : vertical() ? available.y : available.x;
+    const int length = measureStrip(ctx, room).x;
     // With the line between strip and page, the folder pane's border; joined tabs have none
     const int strip  = thickness_ + (joined() ? 0 : px(1));
     // The folder style's pane also has a border on the other three sides, and
@@ -377,6 +419,7 @@ void TabControl::offsetBounds(int dx, int dy) {
 }
 
 void TabControl::placeStrip() {
+    fitTabs(stripView()); // Maybe not as long as when it was measured
     placeTabs();
     scrollStrip(offset_); // Clamped: the strip may have grown, or its tabs shrunk
     scrollToTab(selected_);
@@ -544,6 +587,7 @@ void TabControl::endRename(bool keep) {
     tab.header_      = name;
     tab.fittedWidth_ = -1;
     measureHeader(tab, metrics_);
+    fitTabs(stripView());
     placeTabs();
     if (laidOut_) scrollToTab(index);
     invalidate(); // The control or a vertical strip may grow to fit the header
@@ -668,8 +712,13 @@ bool TabControl::tick(Uint64 now) {
     return dirty;
 }
 
+bool TabControl::movesWindow() const {
+    return tabCount() == 1 && allowTearOff && !dragGroup.empty() && stripWidget_ && stripWidget_->inTitleBar();
+}
+
 bool TabControl::tearsOff(int x, int y) const {
     if (!allowTearOff || dragGroup.empty() || tearOffRefused_) return false;
+    if (movesWindow()) return true; // As the bar around it does
     const SDL_Rect strip = stripBox();
     const int distance   = px(kTearOffDistance);
     return vertical() ? x < strip.x - distance || x >= strip.x + strip.w + distance
@@ -703,7 +752,8 @@ bool TabControl::handleStripEvent(const SDL_Event& e, bool& dirty) {
         if (isRenaming() && editor_) dirty |= editor_->handleEvent(e);
         if (pressed_ >= 0 && allowReorder) {
             const int at = along(x, y);
-            if (!dragging_ && std::abs(at - pressAt_) >= px(kDragThreshold)) beginDrag();
+            const int moved = std::max(std::abs(at - pressAt_), movesWindow() ? std::abs(across(x, y) - pressAcross_) : 0);
+            if (!dragging_ && moved >= px(kDragThreshold)) beginDrag();
             if (dragging_ && tearsOff(x, y) && detail::TabDrag::begin(*this, {x, y})) {
                 dirty = true; // The Application has the drag now
                 return true;
@@ -772,8 +822,9 @@ bool TabControl::handleStripEvent(const SDL_Event& e, bool& dirty) {
             select(index, true);
             pressed_        = index;
             tearOffRefused_ = false;
-            pressAt_ = along(x, y);
-            grab_    = pressAt_ - (stripStart() + item(index).pos_ - offset_);
+            pressAt_     = along(x, y);
+            pressAcross_ = across(x, y);
+            grab_        = pressAt_ - (stripStart() + item(index).pos_ - offset_);
             return true;
         }
         break;
@@ -1029,8 +1080,8 @@ void TabControl::renderTab(RenderContext& ctx, int index) {
 }
 
 void TabControl::renderHeader(RenderContext& ctx, int index, const SDL_Rect& face, SDL_Color color) {
-    // The icon and the header, centered on a horizontal tab, after the inset on
-    // a vertical one, either way clear of the close button
+    // The icon and the header, centered on a horizontal tab, at the start of a
+    // vertical or joined one, either way clear of the close button
     TabItem& tab = item(index);
     TTF_Font* font = headerFont(ctx) ? headerFont(ctx) : ctx.font;
     if (maxTabWidth_ <= 0) tab.fittedWidth_ = -1;
@@ -1039,7 +1090,9 @@ void TabControl::renderHeader(RenderContext& ctx, int index, const SDL_Rect& fac
     if (!tab.cache_.texture && !tab.icon_) return;
     const int textWidth = tab.cache_.texture ? tab.cache_.width : 0, icon = iconRoom(tab, scale());
     const int textInset = px(sizes().verticalInset), close = closeRoom(tab);
-    const int startX    = vertical() ? face.x + textInset : face.x + (face.w - close - icon - textWidth) / 2;
+    const int startX    = vertical() ? face.x + textInset
+                          : joined() ? face.x + px(sizes().paddingX)
+                                     : face.x + (face.w - close - icon - textWidth) / 2;
     const SDL_Rect text = {startX + icon, face.y + (face.h - tab.cache_.height) / 2, tab.cache_.width, tab.cache_.height};
     const int closeEnd  = close ? close + px(sizes().paddingX) / 2 : 0; // The button and the gap before it
     const SDL_Rect room = vertical() ? SDL_Rect{face.x + textInset, face.y, face.w - textInset * 2 - close, face.h}
@@ -1218,10 +1271,11 @@ bool TabStrip::tick(Uint64 now) {
     return control_ && control_->isRenaming() && control_->editor_ && control_->editor_->tick(now);
 }
 
-SDL_Point TabStrip::measureContent(const LayoutContext& ctx, SDL_Point) {
+SDL_Point TabStrip::measureContent(const LayoutContext& ctx, SDL_Point available) {
     if (!control_ || !control_->isStripShown()) return {0, 0};
-    const SDL_Point strip = control_->measureStrip(ctx); // {length, thickness}
-    return control_->vertical() ? SDL_Point{strip.y, strip.x} : strip;
+    const bool vertical   = control_->vertical();
+    const SDL_Point strip = control_->measureStrip(ctx, vertical ? available.y : available.x); // {length, thickness}
+    return vertical ? SDL_Point{strip.y, strip.x} : strip;
 }
 
 void TabStrip::layout(const SDL_Rect& rect) {

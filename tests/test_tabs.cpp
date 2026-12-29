@@ -1517,6 +1517,52 @@ TEST_CASE(max_tab_width_from_markup_limits_long_tabs) {
     CHECK(failed); // Not negative
 }
 
+TEST_CASE(min_tab_width_goes_down_as_the_strip_fills_up) {
+    CHECK_EQ(layOut(threeTabs("")).getById<TabControl>("tabs")->minTabWidth(), 0); // Only the sizes' own by default
+
+    // 80, 48 and 72 px wide without it, in a strip of 400
+    velo::UIDocument doc = layOut(threeTabs(R"(mintabwidth="120")"));
+    auto& tabs           = *doc.getById<TabControl>("tabs");
+    CHECK_EQ(tabs.minTabWidth(), 120);
+    const auto widths = [&](int strip) {
+        velo::layoutTree(*doc.root, {0, 0, strip, 300}, fakeText());
+        std::string out;
+        for (int i = 0; i < tabs.tabCount(); ++i) out += (i ? " " : "") + std::to_string(tabs.tabRect(i).w);
+        return out;
+    };
+    CHECK_EQ(widths(400), std::string("120 120 120"));
+    CHECK_EQ(widths(360), std::string("120 120 120"));
+    CHECK_EQ(widths(359), std::string("120 120 119")); // To the strip's end, whatever is left over
+    CHECK_EQ(widths(300), std::string("100 100 100"));
+    CHECK_EQ(widths(230), std::string("80 75 75")); // Those that need more keep it
+    CHECK_EQ(widths(210), std::string("80 58 72"));
+    CHECK_EQ(widths(200), std::string("80 48 72")); // Only what they need: then it scrolls
+    CHECK_EQ(widths(150), std::string("80 48 72"));
+    CHECK_EQ(widths(400), std::string("120 120 120")); // And back
+    CHECK_EQ(tabs.tabRect(2).x, 240);
+
+    // A tab that goes gives its room to the others; a longer header takes some
+    widths(300);
+    tabs.removeTab(1);
+    CHECK_EQ(widths(300), std::string("120 120"));
+    tabs.tab(0)->setHeader("A header of 160 px..");
+    CHECK_EQ(widths(400), std::string("184 120"));
+    CHECK_EQ(widths(290), std::string("184 106"));
+
+    // Not past the max tab width, nor under the sizes' own minimum
+    tabs.setMaxTabWidth(100);
+    CHECK_EQ(widths(400), std::string("100 100"));
+    tabs.setMaxTabWidth(0);
+    tabs.setMinTabWidth(20);
+    tabs.tab(0)->setHeader("A");
+    CHECK_EQ(widths(400), std::string("48 72"));
+
+    // Vertical tabs: the strip's width
+    velo::UIDocument side = layOut(threeTabs(R"(placement="left" mintabwidth="150")"));
+    CHECK_EQ(side.getById<TabControl>("tabs")->stripRect().w, 150);
+    CHECK_EQ(side.getById<TabControl>("tabs")->tabRect(1).h, 36);
+}
+
 TEST_CASE(max_tab_width_cuts_the_drawn_header_with_an_ellipsis) {
     const std::string kEllipsis = "\xE2\x80\xA6";
     const std::string full      = "A really rather long document name.txt";

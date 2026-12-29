@@ -93,6 +93,7 @@ bool TabDrag::begin(TabControl& control, SDL_Point pointer) {
         control.dragging_ = false;
         control.pressed_  = -1;
         drag->grab_       = grabIn(control, index, drag->grabAlong_, pointer); // Where it was pressed
+        (control.vertical() ? drag->grab_.x : drag->grab_.y) = control.pressAcross_;
         drag->startPosition_ = positionOf(*window);
         if (SDL_GetWindowFlags(window->sdlWindow()) & SDL_WINDOW_MAXIMIZED) {
             // Restored first, the pointer as far across the narrower window

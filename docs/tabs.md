@@ -206,7 +206,7 @@ tabs->onTabMovedIn = [&](int index) { showDocument(index); };
   released. Returning null refuses, and the drag stays a reorder until
   release. The only tab of a window has nothing to tear off from: dragging it
   off the strip moves its whole window instead (restoring it first if it is
-  maximized).
+  maximized), and in the title bar dragging it anywhere does, at once.
 - **Dropping**: over the strip of a tab control of the group in another
   window, or back over the strip it came from, the tab joins that strip, the
   other tabs making room as in a reorder, the window that followed the
@@ -294,6 +294,27 @@ when compact).
 Only the drawn header is cut: `TabItem::header()` returns it whole, and
 renaming edits it whole. `TabItem::shownHeader()` returns the header as the
 tab last drew it, e.g. to give a cut tab a `tooltip` with the full name.
+
+## Short headers
+
+```xml
+<TabControl tabstyle="joined" mintabwidth="180" maxtabwidth="220"> ... </TabControl>
+```
+
+`mintabwidth` (`setMinTabWidth()`, in logical pixels) makes short tabs longer
+while there is room, as a web browser's: a few tabs are then easy to hit, and
+all as long as each other unless a header needs more. As the strip fills up
+the minimum goes down, the same for every tab, so that they still fit, until
+each is only as long as its header needs; from then on the strip scrolls. It
+goes up again as tabs close or the window grows. `0`, the default, leaves
+only the minimum tab width of the size (48 px, 40 when compact), which it
+never goes below. `maxtabwidth` goes first if it is smaller. In a
+[tab strip](#tab-strips), the room is what the strip is given: in the title
+bar, all of it but the stretch that stays empty. For vertical tabs it is the
+least width of the strip.
+
+In a tab longer than its header, the header is centered, or with the `joined`
+style at the start.
 
 ## Tab strips
 

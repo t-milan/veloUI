@@ -90,7 +90,8 @@ private:
     int textWidth_        = 0;          // From the last measure, no more than textRoom_
     int textRoom_         = kUnbounded; // The most the header may take, from the max tab width
     int pos_              = 0;          // The tab's start along the strip, in strip coordinates
-    int size_             = 0;          // The tab's length along the strip
+    int least_            = 0;          // The least length that shows it whole, from the last measure
+    int size_             = 0;          // The tab's length along the strip: least_, or more (TabControl::fitTabs())
     float slide_          = 0.0f;       // How far past pos_ it is drawn while it slides there
 };
 
@@ -139,7 +140,8 @@ private:
 // A disabled TabItem's tab is greyed out, can't be pressed or renamed, and the
 // keys skip it; setSelectedIndex() still selects it, showing its disabled page.
 // setMaxTabWidth() limits how long a tab gets: a longer header is cut short
-// with an ellipsis, though renaming edits it in full.
+// with an ellipsis, though renaming edits it in full. setMinTabWidth() makes
+// short tabs longer while there is room for it.
 // With setCloseButtons(true), closable tabs get a close button at their end;
 // clicking it, or middle-clicking the tab, closes the tab (see closeTab()). A
 // click on a close button doesn't select the tab or take the focus.
@@ -163,7 +165,7 @@ private:
 //    keeping the tab under it, until the button is released. A null window
 //    refuses: the drag stays a reorder until the button is released. The only
 //    tab of a window has nothing to tear off from: the whole window follows
-//    the pointer instead.
+//    the pointer instead, and at once if the tab is in its title bar.
 //  - Dropping: while the pointer is over the strip of a tab control of the
 //    group in another window (or back over the strip it came from), the tab
 //    joins that strip, the other tabs making room as in a reorder, and the
@@ -282,6 +284,16 @@ public:
     int maxTabWidth() const { return maxTabWidth_; }
     void setMaxTabWidth(int logical) { setField(maxTabWidth_, std::max(logical, 0)); }
 
+    // The shortest a horizontal tab is while the strip has room, in logical
+    // pixels, its padding and close button included. As the strip fills up,
+    // the minimum goes down, the same for every tab, so that they still fit,
+    // until each is only as long as its header needs; from then on the strip
+    // scrolls. No more than maxTabWidth(), and no less than minTabWidth, which
+    // 0, the default, leaves as the minimum. For vertical tabs, the least
+    // width of the strip.
+    int minTabWidth() const { return minTabWidth_; }
+    void setMinTabWidth(int logical) { setField(minTabWidth_, std::max(logical, 0)); }
+
     // Adds a page with content (may be null) as the last tab. The first tab added
     // is selected.
     TabItem& addTab(std::string header, std::unique_ptr<Widget> content = nullptr);
@@ -382,7 +394,7 @@ private:
 
     // The strip's parts that a TabStrip shares
     void attachStrip(TabStrip* strip);         // Binds or (null) unbinds it, ending a drag or rename
-    SDL_Point measureStrip(const LayoutContext& ctx); // Measures the headers; {length, thickness}
+    SDL_Point measureStrip(const LayoutContext& ctx, int room); // Measures the headers, for a strip room long; {length, thickness}
     void placeStrip();                          // After the strip's rect changed
     bool handleStripEvent(const SDL_Event& e, bool& dirty); // True if the strip used the event up
     bool handleStripKey(const SDL_KeyboardEvent& key);
@@ -406,6 +418,8 @@ private:
 
     void select(int index, bool byUser);
     void arrangePages();   // The selected page in the content area, the others with no size
+    int fitTabs(int room); // The tabs' sizes in a strip room long; returns their length together
+    int minTab() const;    // minTabWidth() within its bounds, or a vertical strip's; in pixels of the last measure
     void placeTabs();      // Tab positions along the strip, from their sizes
     int stripLength() const;
     int stripView() const; // The strip's visible length
@@ -444,11 +458,13 @@ private:
     // tabs) moved out by stripSide, and the opposite edge by pageSide
     SDL_Rect growAcross(SDL_Rect r, int stripSide, int pageSide) const;
     int along(int x, int y) const { return vertical() ? y : x; }
+    int across(int x, int y) const { return vertical() ? x : y; }
     int stripStart() const {
         const SDL_Rect strip = stripBox();
         return vertical() ? strip.y : strip.x;
     }
 
+    bool movesWindow() const; // The only tab, in its window's title bar: dragging it moves the window
     void beginDrag();
     void dragTo(int pointer);
     void endDrag(bool keep);
@@ -474,6 +490,7 @@ private:
     bool compact_        = false;
     bool closeButtons_   = false;
     int maxTabWidth_     = 0; // Logical; 0: no limit
+    int minTabWidth_     = 0; // Logical; 0: only the sizes' own
     StripVisibility stripVisibility_ = StripVisibility::Always;
     TabStrip* stripWidget_ = nullptr; // Shows the strip elsewhere
     int selected_ = -1;
@@ -489,6 +506,7 @@ private:
     // A press on a tab, and dragging it
     int pressed_   = -1; // The pressed tab, until release
     int pressAt_   = 0;  // Pointer along the strip at the press
+    int pressAcross_ = 0; // And across it
     int grab_      = 0;  // Pointer's distance from the tab's start at the press
     bool dragging_ = false;
     int dragFrom_  = 0;  // The dragged tab's index when the drag started
@@ -524,7 +542,7 @@ private:
 // in the title bar (Window::setTitleBarWidget()), the menu bar's row
 // (MenuBar::setTrailing()) or a toolbar, and the tab control then shows only
 // its pages. The tabs look and work as they would in
-// the control: its placement, style, compact sizes, close buttons, max tab
+// the control: its placement, style, compact sizes, close buttons, min and max tab
 // width, reordering and renaming apply, and so do its callbacks. The strip
 // draws only the tabs, without the selector style's line or the folder style's
 // pane. In a menu bar's row with a bottom line (MenuBar::setBottomLine()),

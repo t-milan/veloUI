@@ -919,7 +919,7 @@ std::unique_ptr<Widget> buildComboBox(const MarkupNode& node, BuildContext& buil
 std::unique_ptr<Widget> buildTabControl(const MarkupNode& node, BuildContext& build) {
     // Its children are its tabs
     checkAttributes(node, {"placement", "tabstyle", "compact", "selectedindex", "allowreorder", "allowrename",
-                           "allowtearoff", "draggroup", "closebuttons", "strip", "maxtabwidth"});
+                           "allowtearoff", "draggroup", "closebuttons", "strip", "maxtabwidth", "mintabwidth"});
     const Attributes attrs(node);
     using Placement = TabControl::Placement;
     auto tabs       = std::make_unique<TabControl>();
@@ -945,6 +945,7 @@ std::unique_ptr<Widget> buildTabControl(const MarkupNode& node, BuildContext& bu
     tabs->dragGroup    = attrs.text("draggroup");
     tabs->setCloseButtons(attrs.flag("closebuttons", false));
     tabs->setMaxTabWidth(attrs.number("maxtabwidth", 0, 0));
+    tabs->setMinTabWidth(attrs.number("mintabwidth", 0, 0));
     for (const auto& child : node.children) {
         if (isContextMenu(child)) continue;
         if (child.tag != "TabItem") fail(child, "<TabControl> can contain only <TabItem>s, found " + element(child));

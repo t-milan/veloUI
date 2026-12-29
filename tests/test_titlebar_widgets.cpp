@@ -703,6 +703,28 @@ TEST_CASE(joined_tabs_darken_the_title_bar) {
     CHECK(is(at(bare, 16), light.windowBg));
 }
 
+TEST_CASE(title_bar_tabs_share_the_room_with_a_min_width) {
+    TitleWindow t;
+    t.tabs.setMinTabWidth(120);
+    t.run();
+    const int count = t.tabs.tabCount();
+    CHECK_EQ(t.strip.bounds.w, count * 120);
+    for (int i = 0; i < count; ++i) CHECK_EQ(t.tabs.tabRect(i).w, 120);
+
+    // More than fit at that width fill the bar up to the stretch it keeps
+    // empty, the same width give or take a pixel
+    while (t.tabs.tabCount() < 6) t.tabs.addTab("X");
+    t.run();
+    const int end = t.pin.bounds.x - TitleBar::kDragRoom;
+    CHECK_EQ(t.strip.bounds.x + t.strip.bounds.w, end);
+    const SDL_Rect last = t.tabs.tabRect(5);
+    CHECK_EQ(last.x + last.w, end);
+    CHECK(last.w < 120 && std::abs(last.w - t.tabs.tabRect(4).w) <= 1);
+    while (t.tabs.tabCount() > count) t.tabs.removeTab(count);
+    t.run();
+    CHECK_EQ(t.strip.bounds.w, count * 120);
+}
+
 TEST_CASE(least_width_shrinks_with_the_scale) {
     TitleWindow t(2.0f);
     t.pin.setWidth(300); // Decides the least width
