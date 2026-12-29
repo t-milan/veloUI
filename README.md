@@ -5,7 +5,148 @@ while staying light enough for old hardware. UIs are declared in a XAML-like
 markup, and application logic follows Model–View–Presenter so it can be tested
 without a window.
 
-![The layout demo in the light and dark themes](docs/images/layout-demo.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/explorer-photos-dark.png">
+  <img src="docs/images/explorer-photos-light.png" alt="veloExplorer, a file manager built with VeloUI, showing a folder of photos">
+</picture>
+
+*veloExplorer, a file manager built with VeloUI. The screenshots on this page
+follow your GitHub theme, as VeloUI's apps follow the system's.*
+
+[Built with VeloUI](#built-with-veloui) · [Examples](#examples) ·
+[Features](#features) · [Getting started](#getting-started) ·
+[Documentation](docs/README.md)
+
+## Built with VeloUI
+
+VeloUI grows with real apps, and these are three of them.
+
+### veloExplorer
+
+A fast alternative to Windows Explorer, for Windows and Linux: tabs, a folder
+tree, thumbnails, search as you type, drag and drop with other programs, and
+undo. It uses the list view, tree view, breadcrumb bar, tabs in the title bar
+and splitters.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/explorer-details-dark.png">
+  <img src="docs/images/explorer-details-light.png" alt="veloExplorer showing a project folder in its details view">
+</picture>
+
+### veloPDF
+
+A minimal PDF viewer on MuPDF: continuous, side by side and grid layouts,
+bookmarks, search and tabs that tear off into windows of their own. Its pages
+are a [custom widget](docs/custom-widgets.md) inside a `ScrollViewer`.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/pdf-search-dark.png">
+  <img src="docs/images/pdf-search-light.png" alt="veloPDF searching a document, with its bookmarks beside the pages">
+</picture>
+
+### veloUnison
+
+[veloUnison](https://github.com/t-milan/unison) compares two folders and shows
+what a sync will copy, replace, rename and delete before it runs. Three list
+views scroll as one, and its tests load a review of 100,000 changes.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/unison-review-dark.png">
+  <img src="docs/images/unison-review-light.png" alt="veloUnison reviewing the differences between two folders">
+</picture>
+
+## Examples
+
+The form and the menu below are exactly the markup under them.
+
+### A form
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/form-dark.png">
+  <img src="docs/images/form-light.png" alt="An export form with a text box, combo box, slider, check box and two buttons" width="380">
+</picture>
+
+```xml
+<Window title="Export" width="380" height="auto">
+    <Grid columns="auto,*" rows="auto,auto,auto,auto,auto" padding="20" columnspacing="16" rowspacing="12">
+        <Label text="File name" valign="center" />
+        <TextBox column="1" text="holiday.mp4" />
+        <Label row="1" text="Format" valign="center" />
+        <ComboBox row="1" column="1" halign="stretch" selectedindex="0">
+            <Item text="MP4 (H.264)" />
+            <Item text="WebM (VP9)" />
+        </ComboBox>
+        <Label row="2" text="Quality" valign="center" />
+        <Slider row="2" column="1" value="70" ticks="0,50,100" />
+        <CheckBox row="3" column="1" text="Include subtitles" checked="true" />
+        <StackPanel row="4" column="1" orientation="horizontal" halign="right" padding="0" spacing="8">
+            <Button text="Export" width="96" default="true" />
+            <Button text="Cancel" width="96" cancel="true" />
+        </StackPanel>
+    </Grid>
+</Window>
+```
+
+`Export` is the default button, so Enter clicks it, and Esc clicks `Cancel`.
+More in [Layout](docs/layout.md), [Text boxes](docs/text-boxes.md) and
+[Choices](docs/choices.md).
+
+### Menus
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/menu-dark.png">
+  <img src="docs/images/menu-light.png" alt="A File menu with shortcuts, a check mark and an open submenu" width="420">
+</picture>
+
+```xml
+<Window title="Notes" width="420" height="250">
+    <Menu>
+        <MenuItem header="_File">
+            <MenuItem header="_New" shortcut="Ctrl+N" />
+            <MenuItem header="_Open..." shortcut="Ctrl+O" />
+            <Separator />
+            <MenuItem header="_Theme">
+                <MenuItem header="_Light" group="theme" checked="true" />
+                <MenuItem header="_Dark" group="theme" />
+            </MenuItem>
+            <MenuItem header="_Word Wrap" checked="true" />
+        </MenuItem>
+        <MenuItem header="_Edit" />
+    </Menu>
+</Window>
+```
+
+Access keys, shortcuts, check marks and radio groups work as they do in native
+menus. More in [Menus](docs/menus.md) and [Context menus](docs/context-menus.md).
+
+### Live charts
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/chart-dark.png">
+  <img src="docs/images/chart-light.png" alt="Two charts of temperature and fan speed that share a time axis and a mark" width="560">
+</picture>
+
+```xml
+<TimeChart id="temperature" color="#C42B1C" darkcolor="#FF7882" />
+```
+
+```cpp
+window.getById<velo::TimeChart>("temperature")->addPoint(seconds, degrees); // Each reading
+```
+
+The whole program is [examples/chart](examples/chart/main.cpp). More in
+[Time charts](docs/time-chart.md).
+
+### Themes
+
+![The same window in the light, dark, Nord and classic themes](docs/images/themes.png)
+
+```cpp
+app.setTheme(velo::Theme::nord()); // Or light(), dark(), classic() or your own
+```
+
+Without a call, an app follows the system's light or dark mode, also when it
+changes. More in [Themes](docs/themes.md).
 
 ## Features
 
@@ -73,6 +214,11 @@ int main(int argc, char* argv[]) {
     return app.run(); // Returns once the last window has closed
 }
 ```
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/hello-dark.png">
+  <img src="docs/images/hello-light.png" alt="The window before and after a click on its button" width="620">
+</picture>
 
 ### Adding VeloUI to your project
 
@@ -214,7 +360,8 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ```
 
-Only the Windows/MinGW build has been tested so far.
+VeloUI is developed on Windows 11 with MinGW. It also runs on Linux, on Wayland
+and X11, where veloExplorer uses it.
 
 ### Options
 
@@ -231,7 +378,13 @@ Only the Windows/MinGW build has been tested so far.
 build/bin/diagnostics_demo                 # uses the platform's default font
 build/bin/diagnostics_demo path/to/font.ttf
 build/bin/layout_demo
+build/bin/toolbar_demo
+build/bin/chart_demo
 ```
+
+`layout_demo` shows most of the widgets in one window:
+
+![The layout demo: a tree with columns in the light theme, a tiles view in the dark theme](docs/images/layout-demo.png)
 
 The `SDL_RENDER_DRIVER` environment variable (e.g. `software`, `direct3d`,
 `direct3d11`, `direct3d12`, `opengl`) overrides the renderer chosen in the markup, which is
@@ -297,10 +450,9 @@ public API, even when it works around what VeloUI does.
 
 - Widgets: `StackPanel`, `Grid`, `ScrollViewer`, `Label`, `Button`, `TextBox`,
   `CheckBox`, `RadioButton`, `ComboBox`, `TabControl`, `TabStrip`, `TreeView`, `ListView`,
-  `IconButton`, `Slider`, `TimeChart` and `BreadcrumbBar`. Only labels wrap their text.
+  `IconButton`, `Slider`, `ProgressBar`, `TimeChart` and `BreadcrumbBar`. Only labels wrap their text.
 - One font family, with text sizes and weights limited to five label styles.
-- Only Windows has been tested: the build, custom chrome (on Windows 11) and
-  high DPI.
+- Windows 11 gets the most testing. Linux is newer, and macOS hasn't been tested.
 
 Each guide in [docs](docs/README.md) ends with the limitations in its area.
 
