@@ -26,7 +26,8 @@ ctest --test-dir build --output-on-failure
   - widgets in the title bar: markup and its errors, the room they get and
     leave empty, their bare parts dragging the window, the title showing or
     not, tabs and an icon button used there, tab stops, drops, open menus and
-    dialogs, fullscreen, scales, the window's minimum width, dimming
+    dialogs, fullscreen, scales, the window's minimum width, dimming, joined
+    tabs darkening the bar
   - the menu bar: markup, shortcut parsing, dropdown layout, mouse and
     keyboard navigation
   - long menus: a menu cut to its area scrolling with the wheel, the
@@ -108,8 +109,8 @@ ctest --test-dir build --output-on-failure
   - trimmed labels: cuts at the end and in the middle, two-byte characters
   - combo boxes: markup, keys while closed and open, mouse, list placement
     and scrolling, how the open list takes the input in a window
-  - tab controls: markup, strip and page layout on every side, strip
-    scrolling; in windows selecting with the mouse and keys, Ctrl+Tab from
+  - tab controls: markup, strip and page layout on every side and in every
+    style, the joined style's colors in every theme, strip scrolling; in windows selecting with the mouse and keys, Ctrl+Tab from
     inside a page and nested tab controls, the focus leaving hidden pages,
     dragging tabs, renaming them, close buttons, `onTabCloseRequested`,
     `removeTab()` and `closeTab()`

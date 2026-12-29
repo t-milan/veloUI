@@ -68,6 +68,7 @@ Theme Theme::dark() {
 
     t.titleText         = rgb(0xFFFFFF);
     t.titleTextInactive = rgb(0x8A8A8A);
+    t.tabStripBg        = rgb(0x0C0C0C);
     t.captionHover      = rgb(0xFFFFFF, 15);
     t.captionPressed    = rgb(0xFFFFFF, 10);
     t.closePressed      = rgb(0xB3291C); // 90% over the dark background
@@ -146,6 +147,7 @@ Theme Theme::classic() {
 
     t.titleText         = rgb(0xE4E4E7); // Zinc 200
     t.titleTextInactive = rgb(0x71717A);
+    t.tabStripBg        = rgb(0x09090B); // Zinc 950
     t.captionHover      = rgb(0xFFFFFF, 24);
     t.captionPressed    = rgb(0xFFFFFF, 14);
     t.closePressed      = rgb(0xB3291C);
@@ -223,6 +225,7 @@ Theme Theme::nord() {
 
     t.titleText         = rgb(0xD8DEE9);
     t.titleTextInactive = rgb(0x616E88);
+    t.tabStripBg        = rgb(0x242933);
     t.captionHover      = rgb(0xFFFFFF, 20);
     t.captionPressed    = rgb(0xFFFFFF, 12);
     t.closePressed      = rgb(0xB3291C);

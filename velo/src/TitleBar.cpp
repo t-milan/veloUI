@@ -1,5 +1,7 @@
 #include "velo/TitleBar.h"
 
+#include "velo/TabControl.h"
+
 #include <algorithm>
 #include <utility>
 
@@ -240,9 +242,22 @@ void TitleBar::layout(const SDL_Rect& available) {
     if (widget_) widget_->arrange(slot_);
 }
 
+namespace {
+
+bool showsJoinedTabs(const Widget& widget) {
+    if (!widget.isVisible()) return false;
+    if (const auto* strip = dynamic_cast<const TabStrip*>(&widget)) return strip->showsJoinedTabs();
+    const auto& children = widget.getChildren();
+    return std::any_of(children.begin(), children.end(), [](const auto& child) { return showsJoinedTabs(*child); });
+}
+
+} // namespace
+
 void TitleBar::render(RenderContext& ctx) {
-    if (ctx.theme.titleBarBg.a > 0) {
-        const SDL_Color& bg = ctx.theme.titleBarBg;
+    // Joined tabs stand out against a darker bar, which their strip leaves to it
+    const bool tabs    = ctx.theme.titleBarBg.a == 0 && widget_ && showsJoinedTabs(*widget_);
+    const SDL_Color bg = tabs ? ctx.theme.tabStripBg : ctx.theme.titleBarBg;
+    if (bg.a > 0) {
         SDL_SetRenderDrawColor(ctx.renderer, bg.r, bg.g, bg.b, bg.a);
         fillRect(ctx.renderer, bounds);
     }

@@ -9,6 +9,7 @@
 </TabControl>
 <TabControl placement="left" selectedindex="1"> ... </TabControl>
 <TabControl tabstyle="selector"> ... </TabControl>
+<TabControl tabstyle="joined"> ... </TabControl>
 <TabControl compact="true"> ... </TabControl>
 <TabControl strip="multiple"> ... </TabControl>
 <TabControl closebuttons="true">
@@ -59,8 +60,16 @@ vertical tabs stacked in a strip as wide as the widest header.
   shaded and marked with an accent bar (on the page's side of horizontal tabs,
   on the outer side of vertical ones), and a line separates the strip from the
   page. The pages get no padding: give their content a `margin`.
+- **`joined`** (`TabStyle::Joined`): like a web browser's. The strip is darker
+  than the window, and the selected tab, with rounded outer corners, has the
+  window's color and runs into the page without a line. The others are only
+  their headers, dimmer, with a thin line between them, and shaded while
+  hovered. The tabs are drawn 4 px (`kJoinedInset`) in from the strip's outer
+  edge, but take the mouse up to it. The pages get no padding here either.
+  Made for the title bar, which turns as dark as the strip: see
+  [Tab strips](#tab-strips).
 
-`compact="true"` (`setCompact(true)`) makes the tabs of either look smaller,
+`compact="true"` (`setCompact(true)`) makes the tabs of any look smaller,
 for a denser strip: headers in the 13 px caption font (the title bar's and
 menus') rather than the 16 px body font, also in the rename box, tabs 28 px tall rather than 36 (or
 the header's height plus 8 rather than 12, if more), 8 px either side of a
@@ -243,7 +252,10 @@ them with `dialogBorder`; the other tabs are as far below `windowBg` as
 `inputBg` is above it (darker in both light and dark themes), with
 `menuHighlight` over them while hovered. Selector tabs use the menu colors:
 `menuHighlight` shades the selected and hovered tabs, `menuSeparator` draws
-the line, and a dragged tab is lifted in `menuBg` with a `menuBorder`. A close
+the line, and a dragged tab is lifted in `menuBg` with a `menuBorder`. Joined
+tabs are drawn on `tabStripBg`, the selected one in `windowBg`, with `divider`
+between the others and `menuHighlight` over a hovered one; their corners are
+3 px rounder than `cornerRadius`, unless that is 0. A close
 button's cross has its header's color, over `menuHighlight` while hovered
 and twice that while pressed.
 
@@ -263,7 +275,7 @@ A tab can have an icon before its header, 16 px large (`iconsize`), with 8 px
 between them; the tab, or a vertical strip, gets that much longer or wider.
 In its own colors it is drawn fainter while the tab is disabled; a monochrome
 one takes the color of the header, so it follows the theme, and is dimmer on
-the tabs that aren't selected in the `selector` style. A tab without a header
+the tabs that aren't selected in the `selector` and `joined` styles. A tab without a header
 shows just its icon: give it a `tooltip`. Among vertical tabs, give every tab
 an icon or none, so that their headers line up.
 
@@ -326,6 +338,13 @@ control. Ctrl+Tab and the like still work from the widgets on the pages,
 through the tab control, which takes the focus from a page that is hidden.
 Over a tab, the tooltip and context menu are its `TabItem`'s, or else the tab
 control's; over the rest of the strip, the strip's own.
+
+With the `joined` style, a strip in the title bar's main widget makes the
+whole bar `tabStripBg`, so that the selected tab stands out and runs into
+whatever is at the top of the content: leave that in the window's color. While
+the strip shows no tabs, as with `strip="multiple"` and one tab, the bar is as
+it is without a strip. A theme with a `titleBarBg` keeps that instead. Anywhere
+else, `tabStripBg` is only behind the strip itself.
 
 - It is as long as its tabs and as thick as the strip, unless it is stretched
   (in the menu row it fills the rest of the row; in the title bar it stops

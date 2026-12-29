@@ -4,6 +4,7 @@
 #include "TabDrag.h"
 #include "velo/Application.h"
 #include "velo/Menu.h"
+#include "velo/TitleBar.h"
 
 #include <algorithm>
 #include <cmath>
@@ -16,7 +17,10 @@ namespace {
 constexpr int kInset              = 2;  // Between a tab's slot and its shading
 constexpr int kIndicatorThickness = 2;  // The selected tab's accent bar
 constexpr int kIndicatorMinInset  = 4;  // Between the ends of the bar and the ends of the tab's shading
-constexpr int kFolderFocusInset   = 3;  // Folder style: the focus ring inside the selected tab
+constexpr int kFolderFocusInset   = 3;  // Folder and joined styles: the focus ring inside the selected tab
+constexpr int kJoinedRounding     = 3;  // Joined style: added to the theme's corner radius, unless that is 0
+constexpr int kJoinedHoverGap     = 4;  // Joined style: between a hovered tab's shading and the page
+constexpr int kJoinedDividerInset = 6;  // Joined style: either end of the line between two tabs
 
 // Far outside any content: where a hidden page is told the pointer is
 constexpr float kFarAway = -1.0e9f;
@@ -289,7 +293,8 @@ SDL_Point TabControl::measureContent(const LayoutContext& ctx, SDL_Point availab
     // The strip first: the pages get the space beside it
     const int count  = tabCount();
     const int length = measureStrip(ctx).x;
-    const int strip  = thickness_ + px(1); // With the line between strip and page, the folder pane's border
+    // With the line between strip and page, the folder pane's border; joined tabs have none
+    const int strip  = thickness_ + (joined() ? 0 : px(1));
     // The folder style's pane also has a border on the other three sides, and
     // padding all round. A hidden strip takes no room, nor does the pane then,
     // nor do they with the strip in a TabStrip.
@@ -347,7 +352,7 @@ void TabControl::layout(const SDL_Rect& rect) {
         const int frame = line + px(kPanePadding);
         content_        = {pane_.x + frame, pane_.y + frame, pane_.w - frame * 2, pane_.h - frame * 2};
     } else {
-        content_ = growAcross(pane_, -line, 0); // Past the line
+        content_ = joined() ? pane_ : growAcross(pane_, -line, 0); // Past the line
     }
     pane_.w    = std::max(pane_.w, 0);
     pane_.h    = std::max(pane_.h, 0);
@@ -459,6 +464,7 @@ int TabControl::tabAt(int x, int y) const {
 
 SDL_Rect TabControl::tabFace(int index) const {
     const SDL_Rect slot = tabRect(index);
+    if (joined()) return growAcross(slot, -px(kJoinedInset), 0);
     return folder() && index != selected_ ? growAcross(slot, -px(sizes().folderDrop), 0) : slot;
 }
 
@@ -546,7 +552,7 @@ void TabControl::endRename(bool keep) {
 
 void TabControl::placeEditor() {
     if (renaming_ < 0 || !editor_) return;
-    const SDL_Rect tab   = tabRect(renaming_);
+    const SDL_Rect tab   = joined() ? tabFace(renaming_) : tabRect(renaming_);
     const SDL_Rect strip = stripBox();
     const int inset      = px(kInset), minWidth = px(kMinRenameWidth);
     const int h          = std::min(std::max(editor_->desiredSize().y, 1), std::max(tab.h - inset * 2, 1));
@@ -913,10 +919,11 @@ void TabControl::render(RenderContext& ctx) {
     if (folder()) renderPane(ctx);
     if (TabItem* page = selectedTab(); page && page->isVisible()) page->render(ctx);
 
-    // A line between the strip and the page; the folder pane has its own border
+    // A line between the strip and the page; the folder pane has its own border,
+    // and joined tabs run into the page
     SDL_Renderer* renderer = ctx.renderer;
     const int line         = px(1);
-    if (!folder()) {
+    if (!folder() && !joined()) {
         setDrawColor(renderer, ctx.theme.menuSeparator);
         switch (placement_) {
         case Placement::Top:    fillRect(renderer, {bounds.x, strip_.y + strip_.h, bounds.w, line}); break;
@@ -933,7 +940,11 @@ void TabControl::renderStrip(RenderContext& ctx) {
     // joining it. A TabStrip has no pane, but on a menu bar's bottom line the
     // tab covers that line the same way.
     const SDL_Rect strip = stripBox();
-    const bool join      = folder() && (!stripWidget_ || stripWidget_->drawsOverLine());
+    const bool join      = (folder() && !stripWidget_) || (stripWidget_ && stripWidget_->drawsOverLine());
+    if (joined() && !(stripWidget_ && stripWidget_->inTitleBar())) { // A title bar is in this color all over
+        setDrawColor(ctx.renderer, ctx.theme.tabStripBg);
+        fillRect(ctx.renderer, strip);
+    }
     ClipScope clip(ctx.renderer, join ? growAcross(strip, 0, px(1)) : strip);
     if (clip.empty()) return;
     const bool onTop = dragging_ || settling_ || folder();
@@ -969,6 +980,10 @@ void TabControl::renderPane(RenderContext& ctx) {
 void TabControl::renderTab(RenderContext& ctx, int index) {
     if (folder()) {
         renderFolderTab(ctx, index);
+        return;
+    }
+    if (joined()) {
+        renderJoinedTab(ctx, index);
         return;
     }
     const Theme& theme     = ctx.theme;
@@ -1093,6 +1108,48 @@ void TabControl::renderFolderTab(RenderContext& ctx, int index) {
     renderCloseButton(ctx, index, color);
 }
 
+void TabControl::renderJoinedTab(RenderContext& ctx, int index) {
+    const Theme& theme     = ctx.theme;
+    SDL_Renderer* renderer = ctx.renderer;
+    TabItem& tab           = item(index);
+    const bool selected    = index == selected_;
+    const bool enabled     = tabEnabled(tab);
+    const int radius       = theme.cornerRadius > 0 ? px(theme.cornerRadius + kJoinedRounding) : 0;
+    const int line         = px(1);
+
+    // Like a browser's tabs: the selected one is a piece of the window below
+    // it, the others only their headers on the strip, shaded while hovered
+    const SDL_Rect face = tabFace(index);
+    if (selected) {
+        // Rounded on the strip's outer side only, and over a menu bar's line
+        const int past = stripWidget_ && stripWidget_->drawsOverLine() ? line : 0;
+        ClipScope clip(renderer, growAcross(face, 0, past));
+        if (!clip.empty()) fillRoundedRect(renderer, growAcross(face, 0, radius + line * 2), radius, theme.windowBg);
+        if (stripFocused() && ctx.focusVisible && !isRenaming()) {
+            const int inset = px(kFolderFocusInset);
+            strokeRoundedRect(renderer, {face.x + inset, face.y + inset, face.w - inset * 2, face.h - inset * 2},
+                              std::max(radius - inset, 0), theme.focusRing, line);
+        }
+    } else {
+        if (index == hot_) {
+            const SDL_Rect shade = growAcross(face, 0, -px(kJoinedHoverGap));
+            fillRoundedRect(renderer, shade, px(theme.cornerRadius), theme.menuHighlight);
+        }
+        // A line after it, but not beside the selected tab or a shaded one
+        if (index != hot_ && index + 1 != hot_ && index + 1 != selected_) {
+            const int inset = px(kJoinedDividerInset);
+            setDrawColor(renderer, theme.divider);
+            fillRect(renderer, vertical() ? SDL_Rect{face.x + inset, face.y + face.h - line, face.w - inset * 2, line}
+                                          : SDL_Rect{face.x + face.w - line, face.y + inset, line, face.h - inset * 2});
+        }
+    }
+
+    if (index == renaming_) return; // The rename box covers the header
+    const SDL_Color color = !enabled ? theme.textDisabled : (selected ? theme.textPrimary : theme.textSecondary);
+    renderHeader(ctx, index, face, color);
+    renderCloseButton(ctx, index, color);
+}
+
 bool TabControl::tabEnabled(const TabItem& tab) const {
     return tab.isEnabled() && (!stripWidget_ || stripWidget_->isEnabled());
 }
@@ -1179,13 +1236,21 @@ void TabStrip::offsetBounds(int dx, int dy) {
 }
 
 bool TabStrip::drawsOverLine() const {
-    if (!openOntoLine_ || !control_ || !control_->folder() || control_->placement() != TabControl::Placement::Top) return false;
+    if (!openOntoLine_ || !control_ || control_->placement() != TabControl::Placement::Top) return false;
+    if (!control_->folder() && !control_->joined()) return false;
     // In the menu bar's row, maybe inside a panel there, right above its line
     for (const Widget* widget = parent(); widget; widget = widget->parent()) {
         if (const auto* bar = dynamic_cast<const MenuBar*>(widget)) {
             const SDL_Rect line = bar->bottomLineRect();
             return line.h > 0 && bounds.y + bounds.h == line.y;
         }
+    }
+    return false;
+}
+
+bool TabStrip::inTitleBar() const {
+    for (const Widget* widget = parent(); widget; widget = widget->parent()) {
+        if (dynamic_cast<const TitleBar*>(widget)) return true;
     }
     return false;
 }

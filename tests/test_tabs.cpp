@@ -262,8 +262,39 @@ TEST_CASE(folder_tabs_put_the_page_in_a_padded_pane) {
         velo::UIFactory::loadFromMarkup(threeTabs(R"(tabstyle="qt")"));
         CHECK(false);
     } catch (const velo::MarkupError& error) {
-        CHECK(error.message().find("'folder' or 'selector'") != std::string::npos);
+        CHECK(error.message().find("'folder', 'selector' or 'joined'") != std::string::npos);
     }
+}
+
+TEST_CASE(joined_tabs_run_into_the_page) {
+    auto doc   = layOut(threeTabs(R"(tabstyle="joined" closebuttons="true")"));
+    auto* tabs = doc.getById<TabControl>("tabs");
+    CHECK(tabs->tabStyle() == TabControl::TabStyle::Joined);
+    CHECK_EQ(str(tabs->stripRect()), std::string("0,0 400x36"));
+    CHECK_EQ(str(tabs->pageRect()), std::string("0,36 400x264")); // No line or padding between them
+    CHECK_EQ(str(doc.getById<Widget>("t0")->bounds), std::string("0,36 400x264"));
+
+    // The tabs are drawn 4 px down in the strip, the selected one level with the
+    // others, but take clicks up to its edge
+    CHECK_EQ(str(tabs->tabRect(1)), std::string("100,0 52x36"));
+    CHECK_EQ(tabs->tabAt(120, 0), 1);
+    CHECK_EQ(tabs->closeButtonRect(0).y, 4 + (32 - 20) / 2);
+    CHECK_EQ(tabs->closeButtonRect(1).y, tabs->closeButtonRect(0).y);
+
+    for (const auto& [placement, page] : {std::pair{"bottom", "0,0 400x264"}, std::pair{"left", "96,0 304x300"},
+                                          std::pair{"right", "0,0 304x300"}}) {
+        auto side = layOut(threeTabs((std::string(R"(tabstyle="joined" placement=")") + placement + '"').c_str()));
+        CHECK_EQ(str(side.getById<TabControl>("tabs")->pageRect()), std::string(page));
+    }
+
+    auto sized = velo::UIFactory::loadFromMarkup(R"(<Window><StackPanel padding="0">
+            <TabControl id="tabs" tabstyle="joined" halign="left">
+                <TabItem header="Large"><Button text="L" width="250" height="90" /></TabItem>
+            </TabControl>
+        </StackPanel></Window>)");
+    velo::layoutTree(*sized.root, {0, 0, 800, 600}, fakeText());
+    CHECK_EQ(sized.getById<TabControl>("tabs")->desiredSize().x, 250);
+    CHECK_EQ(sized.getById<TabControl>("tabs")->desiredSize().y, 36 + 90);
 }
 
 TEST_CASE(folder_tabs_want_room_for_the_pane) {
@@ -1172,8 +1203,8 @@ TEST_CASE(wheel_scrolls_an_overflowing_strip) {
 TEST_CASE(tab_controls_render_in_every_theme_and_state) {
     AppFixture f;
     Window& window = f.app.createWindow(R"(
-        <Window title="Tabs" chrome="system" width="500" height="420">
-            <Grid columns="*,*" rows="*,*,*">
+        <Window title="Tabs" chrome="system" width="500" height="560">
+            <Grid columns="*,*" rows="*,*,*,*">
                 <TabControl id="top" tabstyle="selector" allowrename="true" allowreorder="true">
                     <TabItem header="One"><Label text="1" /></TabItem>
                     <TabItem header="Two" />
@@ -1194,9 +1225,18 @@ TEST_CASE(tab_controls_render_in_every_theme_and_state) {
                 <TabControl id="folderLeft" placement="left" compact="true" closebuttons="true" row="2" column="1">
                     <TabItem header="One" /><TabItem header="Two" />
                 </TabControl>
+                <TabControl id="joined" tabstyle="joined" allowrename="true" allowreorder="true" row="3">
+                    <TabItem header="One"><Label text="1" /></TabItem>
+                    <TabItem header="Two" />
+                    <TabItem header="Three" enabled="false" />
+                </TabControl>
+                <TabControl id="joinedLeft" tabstyle="joined" placement="left" compact="true" closebuttons="true" row="3" column="1">
+                    <TabItem header="One" /><TabItem header="Two" /><TabItem header="Three" />
+                </TabControl>
             </Grid>
         </Window>)");
-    for (TabControl* top : {window.getById<TabControl>("top"), window.getById<TabControl>("folder")}) {
+    for (TabControl* top : {window.getById<TabControl>("top"), window.getById<TabControl>("folder"),
+                            window.getById<TabControl>("joined")}) {
         for (const velo::Theme& theme : {velo::Theme::light(), velo::Theme::dark(), velo::Theme::classic(),
                                          velo::Theme::nord()}) {
             f.app.setTheme(theme);

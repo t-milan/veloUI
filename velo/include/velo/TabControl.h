@@ -99,14 +99,18 @@ private:
 // ============================================================================
 // Shows one TabItem at a time, picked with a strip of tabs along one side:
 // horizontal tabs at the top or bottom, vertical tabs on the left or right.
-// Two looks (TabStyle):
+// Three looks (TabStyle):
 //  - Folder (the default): bordered tabs with rounded outer corners, like Qt's
 //    (Fusion) tabs. The selected tab stands out and joins a framed pane around
 //    the page; the others sit lower and darker. The pane pads the page by
 //    kPanePadding.
 //  - Selector: the selected tab is shaded and marked with an accent bar, like
 //    Windows 11's selector bars; a line separates the strip from the page.
-// Either look comes in two sizes (Sizes): kRegular, and kCompact with shorter
+//  - Joined: like a web browser's tabs. The strip is darker than the window,
+//    and the selected tab has the window's color, running into the page (or
+//    the toolbar, or whatever is there) without a line; the others are just
+//    their headers, with a thin line between them.
+// Each look comes in two sizes (Sizes): kRegular, and kCompact with shorter
 // tabs, less room around their headers and the smaller caption font (13 px
 // rather than 16) for them. The page gets the same room in both.
 // The other pages are laid out with no size, so their widgets take no clicks
@@ -186,7 +190,7 @@ private:
 class TabControl : public Widget {
 public:
     enum class Placement { Top, Bottom, Left, Right }; // Side of the tab strip
-    enum class TabStyle { Folder, Selector };          // How the tabs and page look
+    enum class TabStyle { Folder, Selector, Joined };  // How the tabs and page look
     enum class StripVisibility { Always, Multiple, Never }; // Multiple: only with two or more tabs
 
     // The sizes of the tabs, in logical pixels
@@ -207,6 +211,7 @@ public:
     static constexpr int kWheelStep      = 48;  // Strip scrolled per wheel notch
     static constexpr int kMinRenameWidth = 120; // Rename box over a narrower horizontal tab
     static constexpr int kPanePadding    = 8;   // Folder style: inside the pane's border, around the page
+    static constexpr int kJoinedInset    = 4;   // Joined style: the strip above the tabs (beside vertical ones)
     static constexpr int kCloseGlyph     = 8;   // The cross on a close button
     static constexpr int kTearOffDistance = 24; // Across the strip, from where a dragged tab tears off
 
@@ -419,7 +424,8 @@ private:
         if (!tab.icon_) return 0;
         return scaled(tab.iconSize_, scale) + (tab.header_.empty() ? 0 : scaled(TabItem::kIconGap, scale));
     }
-    SDL_Rect tabFace(int index) const; // Where the tab is drawn: the folder style's other tabs sit lower
+    // Where the tab is drawn: the folder style's other tabs sit lower, and the joined style's all do
+    SDL_Rect tabFace(int index) const;
     bool tabEnabled(const TabItem& tab) const; // Drawn enabled: not while the control or its TabStrip is disabled
     bool closeByUser(int index);       // closeTab(), calling onSelectionChanged
     // The headers' font: the caption font when compact; null for the body font
@@ -428,10 +434,12 @@ private:
     }
     void renderTab(RenderContext& ctx, int index);
     void renderFolderTab(RenderContext& ctx, int index);
+    void renderJoinedTab(RenderContext& ctx, int index);
     void renderPane(RenderContext& ctx); // The folder style's frame around the page
     void renderHeader(RenderContext& ctx, int index, const SDL_Rect& face, SDL_Color color);
     void renderCloseButton(RenderContext& ctx, int index, SDL_Color color);
     bool folder() const { return tabStyle_ == TabStyle::Folder; }
+    bool joined() const { return tabStyle_ == TabStyle::Joined; }
     // r with its edge on the strip's side of the control (the top edge for Top
     // tabs) moved out by stripSide, and the opposite edge by pageSide
     SDL_Rect growAcross(SDL_Rect r, int stripSide, int pageSide) const;
@@ -523,7 +531,9 @@ private:
 // folder tabs at the Top sit on that line and the selected one is drawn over
 // it, joining the page below as it would join the pane; setOpenOntoLine(false)
 // keeps the line unbroken under every tab, the selected one still lighter and
-// a little higher.
+// a little higher. Joined tabs do the same there, and in the title bar the
+// whole bar gets the strip's color (see showsJoinedTabs()); anywhere else that
+// is only behind the strip.
 //  - Mouse: selecting, dragging, closing, double-clicking to rename and the
 //    wheel, as in the tab control. A press on a tab focuses the strip.
 //  - Keys while the strip is focused: those of a focused tab control (arrows,
@@ -549,11 +559,16 @@ public:
     TabControl* tabControl() const { return control_; }
     void setTabControl(TabControl* control); // Null unbinds; the tabs go back into the control
 
-    // Whether the selected folder tab is drawn over a menu bar's bottom line
+    // Whether the selected folder or joined tab is drawn over a menu bar's bottom line
     // under the strip, opening onto the page below; on by default. Off, the
     // line runs unbroken under every tab.
     bool opensOntoLine() const { return openOntoLine_; }
     void setOpenOntoLine(bool open) { setField(openOntoLine_, open, false); }
+
+    // Tabs of the joined style show here now. A title bar with the strip in
+    // its main widget is then drawn in Theme::tabStripBg, unless the theme has
+    // a titleBarBg; without tabs to show, it looks as it does without a strip.
+    bool showsJoinedTabs() const { return control_ && control_->joined() && control_->isStripShown(); }
 
     bool acceptsFocus() const override { return control_ != nullptr; }
     bool inTabOrder() const override { return control_ && control_->isStripShown(); }
@@ -579,10 +594,11 @@ protected:
 private:
     friend class TabControl;
 
-    // Folder style with Top placement, right above a menu bar's bottom line
+    // Folder or joined style with Top placement, right above a menu bar's bottom line
     // (MenuBar::setBottomLine()), and opensOntoLine(): the selected tab is
     // drawn over the line
     bool drawsOverLine() const;
+    bool inTitleBar() const;
 
     TabControl* control_ = nullptr;
     bool openOntoLine_   = true;

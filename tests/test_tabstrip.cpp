@@ -247,7 +247,7 @@ TEST_CASE(tab_strip_binds_to_its_tab_control_in_markup) {
 }
 
 TEST_CASE(tab_strip_holds_the_tabs_and_the_control_only_its_pages) {
-    for (const char* style : {R"(tabstyle="selector")", R"(tabstyle="folder")"}) {
+    for (const char* style : {R"(tabstyle="selector")", R"(tabstyle="folder")", R"(tabstyle="joined")"}) {
         velo::UIDocument doc = velo::UIFactory::loadFromMarkup(stripAbove(style));
         velo::layoutTree(*doc.root, {0, 0, 400, 300}, fakeText());
         auto& strip = *doc.getById<TabStrip>("strip");
@@ -613,6 +613,71 @@ TEST_CASE(menu_bottom_line_has_a_gap_under_the_selected_folder_tab) {
     CHECK(sameColor(pixelColor(surface, 2, line), theme.menuBarLine));  // Before the tabs
     CHECK(sameColor(pixelColor(surface, 40, line), theme.menuBarLine)); // Under another tab
 
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroySurface(surface);
+}
+
+TEST_CASE(joined_tabs_have_the_window_color_on_a_darker_strip) {
+    auto doc = velo::UIFactory::loadFromMarkup(std::string(R"(
+        <Window>
+            <Menu bottomline="true"><MenuItem header="_File" /><TabStrip id="strip" for="tabs" /></Menu>
+            <TabControl id="tabs" tabstyle="joined">)") + kTabs + "</TabControl></Window>");
+    MenuBar& bar = *doc.menu;
+    auto& strip  = *doc.getById<TabStrip>("strip");
+    auto& tabs   = *doc.getById<TabControl>("tabs");
+    tabs.setCompact(true);
+    tabs.setSelectedIndex(1);
+
+    SDL_Surface* surface   = SDL_CreateSurface(440, 200, SDL_PIXELFORMAT_ARGB8888);
+    SDL_Renderer* renderer = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
+    CHECK(renderer != nullptr);
+    if (!renderer) return;
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    velo::RenderContext ctx;
+    ctx.renderer = renderer;
+    const auto draw = [&](Widget& widget, const SDL_Rect& rect) {
+        velo::layoutTree(widget, rect, fakeText());
+        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0);
+        SDL_RenderClear(renderer);
+        widget.render(ctx);
+        SDL_FlushRenderer(renderer);
+    };
+    for (const velo::Theme& theme : {velo::Theme::light(), velo::Theme::dark(), velo::Theme::classic(),
+                                     velo::Theme::nord()}) {
+        ctx.theme = theme;
+        CHECK(!sameColor(theme.tabStripBg, theme.windowBg));
+
+        // In a menu row: only the strip is darker, and the selected tab covers the line
+        draw(bar, {0, 0, 440, MenuBar::kHeight});
+        const SDL_Rect selected = tabs.tabRect(1), other = tabs.tabRect(0);
+        const int line = 27, middle = selected.x + selected.w / 2;
+        CHECK_EQ(str(selected), std::string("128,0 40x27"));
+        CHECK(sameColor(pixelColor(surface, middle, 2), theme.tabStripBg)); // Above the tab
+        CHECK(sameColor(pixelColor(surface, middle, 6), theme.windowBg));
+        CHECK(sameColor(pixelColor(surface, middle, line - 1), theme.windowBg));
+        CHECK(sameColor(pixelColor(surface, middle, line), theme.windowBg));
+        CHECK(sameColor(pixelColor(surface, other.x + 4, 6), theme.tabStripBg)); // Nothing behind the others
+        CHECK(sameColor(pixelColor(surface, other.x + 4, line), theme.menuBarLine));
+        CHECK(pixelColor(surface, 20, 2).a == 0); // The menus' part is the menu bar's
+        strip.setOpenOntoLine(false);
+        draw(bar, {0, 0, 440, MenuBar::kHeight});
+        CHECK(sameColor(pixelColor(surface, middle, line), theme.menuBarLine));
+        strip.setOpenOntoLine(true);
+
+        // In the control: the strip is dark to its end, right down to the page
+        strip.setTabControl(nullptr);
+        draw(tabs, {0, 0, 440, 200});
+        const SDL_Rect inside = tabs.tabRect(1);
+        const int bottom      = tabs.stripRect().h - 1;
+        CHECK(sameColor(pixelColor(surface, inside.x + inside.w / 2, bottom), theme.windowBg));
+        CHECK(sameColor(pixelColor(surface, 430, bottom), theme.tabStripBg));
+        CHECK(pixelColor(surface, 430, bottom + 1).a == 0); // No line
+        // A line after the last tab, but none beside the selected one
+        const SDL_Rect last = tabs.tabRect(2), first = tabs.tabRect(0);
+        CHECK(!sameColor(pixelColor(surface, last.x + last.w - 1, 14), theme.tabStripBg));
+        CHECK(sameColor(pixelColor(surface, first.x + first.w - 1, 14), theme.tabStripBg));
+        strip.setTabControl(&tabs);
+    }
     SDL_DestroyRenderer(renderer);
     SDL_DestroySurface(surface);
 }

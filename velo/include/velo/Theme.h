@@ -85,6 +85,10 @@ struct Theme {
     SDL_Color titleBarBg        = {0, 0, 0, 0};         // Transparent: inherits the window background
     SDL_Color titleText         = {26, 26, 26, 255};    // #1A1A1A
     SDL_Color titleTextInactive = {138, 138, 138, 255}; // #8A8A8A
+    // Behind joined tabs (TabControl::TabStyle::Joined), and the title bar they
+    // are in while titleBarBg is transparent: darker than windowBg, which the
+    // selected tab has
+    SDL_Color tabStripBg        = {222, 224, 228, 255}; // #DEE0E4
     SDL_Color captionHover      = {0, 0, 0, 15};        // Dark overlay on hover
     SDL_Color captionPressed    = {0, 0, 0, 10};        // Fainter overlay while pressed
     SDL_Color closeHover        = {196, 43, 28, 255};   // #C42B1C (Windows 11 close button)

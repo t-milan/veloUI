@@ -929,8 +929,9 @@ std::unique_ptr<Widget> buildTabControl(const MarkupNode& node, BuildContext& bu
                                      "'top', 'bottom', 'left' or 'right'"));
     using TabStyle = TabControl::TabStyle;
     tabs->setTabStyle(attrs.keyword("tabstyle", TabStyle::Folder,
-                                    {{"folder", TabStyle::Folder}, {"selector", TabStyle::Selector}},
-                                    "'folder' or 'selector'"));
+                                    {{"folder", TabStyle::Folder}, {"selector", TabStyle::Selector},
+                                     {"joined", TabStyle::Joined}},
+                                    "'folder', 'selector' or 'joined'"));
     tabs->setCompact(attrs.flag("compact", false));
     using StripVisibility = TabControl::StripVisibility;
     tabs->setStripVisibility(attrs.keyword("strip", StripVisibility::Always,

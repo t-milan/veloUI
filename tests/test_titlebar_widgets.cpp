@@ -654,6 +654,55 @@ TEST_CASE(title_bar_widgets_dim_with_the_window) {
     CHECK_EQ(ink(t.window, text), active);
 }
 
+TEST_CASE(joined_tabs_darken_the_title_bar) {
+    TitleWindow t;
+    const auto at = [&t](int x, int y) {
+        t.run();
+        SDL_Color c        = {0, 0, 0, 0};
+        SDL_Surface* frame = SDL_RenderReadPixels(SDL_GetRenderer(t.window.sdlWindow()), nullptr);
+        if (frame) SDL_ReadSurfacePixel(frame, x, y, &c.r, &c.g, &c.b, &c.a);
+        SDL_DestroySurface(frame);
+        return c;
+    };
+    const auto is = [](SDL_Color a, SDL_Color b) { return a.r == b.r && a.g == b.g && a.b == b.b; };
+    const int bare = t.captionLeft() - 60; // Beside the tabs
+    CHECK(is(at(bare, 16), t.window.theme().windowBg)); // Not with the other styles
+
+    t.tabs.setTabStyle(TabControl::TabStyle::Joined);
+    for (const velo::Theme& theme : {velo::Theme::light(), velo::Theme::dark(), velo::Theme::classic(),
+                                     velo::Theme::nord()}) {
+        t.f.app.setTheme(theme);
+        CHECK(is(at(bare, 16), theme.tabStripBg));
+        CHECK(is(at(2, 16), theme.tabStripBg)); // Before the icon
+        const SDL_Rect selected = t.tabs.tabRect(0);
+        CHECK(is(at(selected.x + 12, 31), theme.windowBg)); // Down to the bar's last row
+        CHECK(is(at(selected.x + 12, 2), theme.tabStripBg));
+    }
+
+    // In a panel too
+    const velo::Theme light = velo::Theme::light();
+    t.f.app.setTheme(light);
+    auto panel = std::make_unique<velo::StackPanel>();
+    panel->addChild(t.window.setTitleBarWidget(nullptr));
+    CHECK(is(at(bare, 16), light.windowBg)); // Without the strip there
+    t.window.setTitleBarWidget(std::move(panel));
+    CHECK(is(at(bare, 16), light.tabStripBg));
+
+    // A theme's own title bar color goes first, and the strip leaves it be
+    velo::Theme own = light;
+    own.titleBarBg  = {200, 220, 240, 255};
+    t.f.app.setTheme(own);
+    CHECK(is(at(bare, 16), own.titleBarBg));
+    CHECK(is(at(t.tabs.tabRect(0).x + 12, 2), own.titleBarBg));
+    t.f.app.setTheme(light);
+
+    // With one tab, whose strip="multiple" hides it, the bar is as without tabs
+    t.tabs.removeTab(2);
+    t.tabs.removeTab(1);
+    CHECK(!t.strip.showsJoinedTabs());
+    CHECK(is(at(bare, 16), light.windowBg));
+}
+
 TEST_CASE(least_width_shrinks_with_the_scale) {
     TitleWindow t(2.0f);
     t.pin.setWidth(300); // Decides the least width

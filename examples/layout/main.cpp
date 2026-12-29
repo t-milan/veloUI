@@ -3,8 +3,8 @@
 // summary, whose slider sets how smoothly it and the device tree scroll, or
 // turns that off) and wrapped text (the About tab, which
 // wraps again as the window is resized), plus a menu bar, message boxes, keyboard
-// focus (Tab, and Enter for the default button), Windows 11 style tabs (untick
-// View > Folder Tabs) and compact ones (View > Compact Tabs), a dialog with a
+// focus (Tab, and Enter for the default button), tabs like Windows 11's or a web
+// browser's (View > Tab Style) and compact ones (View > Compact Tabs), a dialog with a
 // text box (File > Rename Window...) and one with vertical tabs holding a combo
 // box, check box and radio buttons (View > Options...). Tooltips explain the
 // buttons and tabs; right-clicking a tab offers to rename or move it, the system
@@ -133,7 +133,11 @@ int main(int argc, char* argv[]) try {
                 </MenuItem>
                 <MenuItem header="_View">
                     <MenuItem id="mnuStatus" header="_Status Line" checked="true" />
-                    <MenuItem id="mnuFolderTabs" header="_Folder Tabs" checked="true" />
+                    <MenuItem header="Tab St_yle">
+                        <MenuItem id="mnuFolderTabs" header="_Folder" group="tabstyle" checked="true" />
+                        <MenuItem id="mnuSelectorTabs" header="_Selector" group="tabstyle" />
+                        <MenuItem id="mnuJoinedTabs" header="_Joined" group="tabstyle" />
+                    </MenuItem>
                     <MenuItem id="mnuCompactTabs" header="_Compact Tabs" checkable="true" />
                     <MenuItem id="mnuAlwaysOnTop" header="Always on _Top" checkable="true" />
                     <Separator />
@@ -804,12 +808,13 @@ int main(int argc, char* argv[]) try {
         status->setText("Copied the system summary");
     };
 
-    // View > Folder Tabs switches the tabs between the Qt-like look and Windows 11's
-    auto* folderTabs    = window.getById<velo::MenuItem>("mnuFolderTabs");
-    folderTabs->onClick = [tabs, folderTabs]() {
-        using TabStyle = velo::TabControl::TabStyle;
-        tabs->setTabStyle(folderTabs->isChecked() ? TabStyle::Folder : TabStyle::Selector);
-    };
+    // View > Tab Style switches between the Qt-like look, Windows 11's and a browser's
+    using TabStyle = velo::TabControl::TabStyle;
+    for (const auto& [id, style] : {std::pair{"mnuFolderTabs", TabStyle::Folder},
+                                    std::pair{"mnuSelectorTabs", TabStyle::Selector},
+                                    std::pair{"mnuJoinedTabs", TabStyle::Joined}}) {
+        window.getById<velo::MenuItem>(id)->onClick = [tabs, style = style]() { tabs->setTabStyle(style); };
+    }
     auto* compactTabs    = window.getById<velo::MenuItem>("mnuCompactTabs");
     compactTabs->onClick = [tabs, compactTabs]() { tabs->setCompact(compactTabs->isChecked()); };
     window.getById<velo::MenuItem>("mnuRefresh")->onClick = refresh;

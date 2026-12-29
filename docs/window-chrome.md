@@ -29,7 +29,7 @@ Window management is still left to the OS, so it behaves like a native window:
         <TitleBarAfter><IconButton id="btnNew" icon="plus.svg" monochrome="true" /></TitleBarAfter>
         <TitleBarEnd><IconButton id="btnPin" icon="pin.svg" monochrome="true" checkable="true" /></TitleBarEnd>
     </TitleBar>
-    <TabControl id="documents" compact="true" tabstyle="selector" strip="multiple"> ... </TabControl>
+    <TabControl id="documents" compact="true" tabstyle="joined" strip="multiple"> ... </TabControl>
 </Window>
 ```
 
@@ -71,7 +71,10 @@ back the widget they replace, and null takes one away.
   corners still resize it over the widgets.
 - **Colors**: text and monochrome icons drawn in the theme's `textPrimary`
   take `titleText` here. While the window is inactive, they and those in
-  `textSecondary` take `titleTextInactive`, dimming with the title.
+  `textSecondary` take `titleTextInactive`, dimming with the title. The bar is
+  in `titleBarBg`, or if that is transparent, as in the built-in themes, in the
+  window's color, or `tabStripBg` while the main widget shows
+  [`joined` tabs](tabs.md#tab-strips).
 - The window's minimum width leaves room for the icon, the 48 px, the after
   and end widgets and the caption buttons.
 - With `chrome="system"`, the title bar is the system's: a `<TitleBar>` is a
