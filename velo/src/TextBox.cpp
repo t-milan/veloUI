@@ -162,7 +162,22 @@ int TextBox::rightPadding() const {
     return btn.w > 0 ? (bounds.x + bounds.w - btn.x) + px(4) : px(paddingX_);
 }
 
+void TextBox::setMasked(bool masked) {
+    if (masked == masked_) return;
+    if (masked) setWrapping(false);
+    masked_ = masked;
+    scrollToCaret();
+    invalidate(false);
+}
+
+std::string TextBox::dots(size_t bytes) const {
+    std::string shown;
+    for (size_t i = 0; i < bytes; i = nextBoundary(text_, i)) shown += "\u2022";
+    return shown;
+}
+
 void TextBox::setWrapping(bool wrap) {
+    wrap = wrap && !masked_;
     if (wrap == wrapping_) return;
     wrapping_ = wrap;
     scrollX_  = 0;
@@ -361,6 +376,13 @@ size_t TextBox::hitIndex(int x, int y) const {
 
 int TextBox::textWidth(size_t bytes) const {
     if (bytes == 0) return 0;
+    if (masked_) {
+        const std::string shown = dots(bytes);
+        if (measureText_) return measureText_(shown).x;
+        int w = 0, h = 0;
+        if (font_) TTF_GetStringSize(font_, shown.c_str(), shown.size(), &w, &h);
+        return w;
+    }
     if (measureText_) return measureText_(text_.substr(0, bytes)).x;
     int w = 0, h = 0;
     if (font_) TTF_GetStringSize(font_, text_.c_str(), bytes, &w, &h);
@@ -372,7 +394,7 @@ size_t TextBox::indexAt(int x) const {
     if (target <= 0 || text_.empty()) return 0;
 
     // Fast single-pass hit-test with TTF_MeasureString (zero heap allocations)
-    if (!measureText_ && font_) {
+    if (!measureText_ && font_ && !masked_) {
         int before      = 0;
         size_t measured = 0;
         TTF_MeasureString(font_, text_.c_str(), text_.size(), target, &before, &measured);
@@ -518,11 +540,11 @@ void TextBox::deleteForward(bool word) {
 }
 
 void TextBox::copy() const {
-    if (hasSelection()) SDL_SetClipboardText(selectedText().c_str());
+    if (hasSelection() && !masked_) SDL_SetClipboardText(selectedText().c_str());
 }
 
 void TextBox::cut() {
-    if (!hasSelection()) return;
+    if (!hasSelection() || masked_) return;
     copy();
     replaceSelection({}, Edit::Other);
     textEdited();
@@ -566,8 +588,8 @@ ContextMenu* TextBox::standardContextMenu() {
 
     menu.onOpening = [=](Widget&) {
         undoItem->setEnabled(!undo_.empty());
-        cutItem->setEnabled(hasSelection());
-        copyItem->setEnabled(hasSelection());
+        cutItem->setEnabled(hasSelection() && !masked_);
+        copyItem->setEnabled(hasSelection() && !masked_);
         pasteItem->setEnabled(SDL_HasClipboardText());
         deleteItem->setEnabled(hasSelection());
         selectAllItem->setEnabled(selectionEnd() - selectionStart() < text_.size());
@@ -592,6 +614,7 @@ void TextBox::undo() { restore(undo_, redo_); }
 void TextBox::redo() { restore(redo_, undo_); }
 
 size_t TextBox::wordLeft(size_t from) const {
+    if (masked_) return 0;
     size_t i = from;
     while (i > 0 && classOf(text_[i - 1]) == CharClass::Space) --i;
     if (i > 0) {
@@ -602,6 +625,7 @@ size_t TextBox::wordLeft(size_t from) const {
 }
 
 size_t TextBox::wordRight(size_t from) const {
+    if (masked_) return text_.size();
     size_t i = from;
     const size_t n = text_.size();
     if (i < n && classOf(text_[i]) != CharClass::Space) {
@@ -613,6 +637,7 @@ size_t TextBox::wordRight(size_t from) const {
 }
 
 void TextBox::selectWordAt(size_t index) {
+    if (masked_) return selectAll();
     if (text_.empty()) return;
     // The character under the pointer; at the end, the last one
     const size_t at     = index < text_.size() ? index : prevBoundary(text_, index);
@@ -841,7 +866,7 @@ void TextBox::render(RenderContext& ctx) {
             }
 
             if (!text_.empty()) {
-                textCache_.prepare(ctx, text_, enabled ? theme.textPrimary : theme.textDisabled, font);
+                textCache_.prepare(ctx, masked_ ? dots(text_.size()) : text_, enabled ? theme.textPrimary : theme.textDisabled, font);
                 if (textCache_.ready()) {
                     textCache_.draw(ctx, originX, bounds.y + (bounds.h - textCache_.height) / 2);
                 }

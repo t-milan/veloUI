@@ -52,6 +52,11 @@ A `TextBox` edits one line of UTF-8 text and behaves like a native edit box:
   it, and clicking it clears the text as a user edit (running `onTextChanged`
   and pushing an undo step). `clearButtonRect()` gives its rectangle in window
   coordinates (empty while hidden).
+- `setMasked(true)` (or `masked="true"` in markup) is for a password: every
+  character shows as a dot, and the text can't be copied or cut (it can be
+  pasted). A double-click, Ctrl+Left/Right and Ctrl+Backspace/Delete take all
+  of it up to that end, as where its words end isn't told either.
+  `getText()` has the text as typed. A masked box doesn't wrap.
 - `setTextStyle(style)` uses the font of a [text style](text-styles.md)
   instead, and `setPaddingX(px)` sets the room between the box's sides and
   its text (8 px by default). A list view's
@@ -179,7 +184,7 @@ Matching, sorting and history are the app's.
 ## Limitations
 
 - Text boxes edit one line of text (wrapped onto several, with wrapping),
-  with no password mode, read-only mode or length limit. A wrapping box
+  with no read-only mode or length limit. A wrapping box
   doesn't scroll: it shows every line, and its owner makes room for them.
 - A list view's [edit box](list-view.md#editing-a-cell-in-place) can't show
   suggestions: it isn't the window's focused widget.

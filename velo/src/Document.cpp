@@ -870,12 +870,13 @@ std::unique_ptr<Widget> buildSlider(const MarkupNode& node, BuildContext& build)
 }
 
 std::unique_ptr<Widget> buildTextBox(const MarkupNode& node, BuildContext& build) {
-    checkAttributes(node, {"text", "placeholder", "clearbutton"});
+    checkAttributes(node, {"text", "placeholder", "clearbutton", "masked"});
     checkNoContent(node);
     const Attributes attrs(node);
     auto box = std::make_unique<TextBox>(attrs.text("text"));
     box->setPlaceholder(attrs.text("placeholder"));
     box->setClearButton(attrs.flag("clearbutton", false));
+    box->setMasked(attrs.flag("masked", false));
     return finishWidget(std::move(box), node, build, false);
 }
 

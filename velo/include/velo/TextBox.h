@@ -73,6 +73,13 @@ public:
     // In window coordinates; empty while the button isn't shown
     SDL_Rect clearButtonRect() const;
 
+    // Masked, for a password: every character shows as a dot, and the text
+    // can't be copied or cut. A double-click and the keys that go by words
+    // take all of it, as where its words end isn't told either. getText() has
+    // the text as typed. On one line only: it turns wrapping off. Off by default.
+    bool isMasked() const { return masked_; }
+    void setMasked(bool masked);
+
     // The smaller caption font (window chrome's) rather than the body font, as
     // in a compact tab control's rename box
     bool usesCaptionFont() const { return captionFont_; }
@@ -255,6 +262,7 @@ private:
     void selectWordAt(size_t index);
 
     int textWidth(size_t bytes) const; // Width of the first bytes of the text
+    std::string dots(size_t bytes) const; // What a masked box shows for them
     size_t indexAt(int x) const;       // The code point boundary nearest to window x
     size_t hitIndex(int x, int y) const; // Nearest to window x, y: indexAt(), or with wrapping on its line
 
@@ -294,6 +302,7 @@ private:
     std::vector<Snapshot> undo_, redo_;
     Edit lastEdit_ = Edit::None;
 
+    bool masked_       = false;
     bool hovered_      = false;
     bool dragging_     = false;
     bool clearButton_  = false;

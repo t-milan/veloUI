@@ -699,3 +699,53 @@ TEST_CASE(textbox_clear_button_shows_with_text_and_clears_on_click) {
     box->setClearButton(false);
     CHECK_EQ(box->clearButtonRect().w, 0);
 }
+
+TEST_CASE(textbox_masked_shows_dots_and_keeps_its_text) {
+    BoxFixture f("a b\xc3\xa9"); // Four characters in five bytes
+    f.box.setMasked(true);
+    CHECK_EQ(text(f.box), std::string("a b\xc3\xa9"));
+    // Each character is a dot, of three bytes in the fake metrics
+    const int dot = 3 * kCharWidth;
+    f.mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, TextBox::kPaddingX + 2 * dot + 2);
+    f.mouse(SDL_EVENT_MOUSE_BUTTON_UP, TextBox::kPaddingX + 2 * dot + 2);
+    CHECK_EQ(f.box.caret(), size_t(2));
+    f.mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, TextBox::kPaddingX + 4 * dot + 2);
+    f.mouse(SDL_EVENT_MOUSE_BUTTON_UP, TextBox::kPaddingX + 4 * dot + 2);
+    CHECK_EQ(f.box.caret(), size_t(5));
+
+    // Nothing says where its words end
+    f.key(SDLK_LEFT, SDL_KMOD_LCTRL);
+    CHECK_EQ(f.box.caret(), size_t(0));
+    f.key(SDLK_RIGHT, SDL_KMOD_LCTRL);
+    CHECK_EQ(f.box.caret(), size_t(5));
+    f.mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, TextBox::kPaddingX + 2, 2);
+    CHECK_EQ(f.box.selectionEnd() - f.box.selectionStart(), size_t(5));
+
+    f.box.setWrapping(true);
+    CHECK(!f.box.isWrapping());
+    f.box.setMasked(false);
+    f.box.setWrapping(true);
+    f.box.setMasked(true);
+    CHECK(!f.box.isWrapping());
+}
+
+TEST_CASE(textbox_masked_is_not_copied) {
+    AppFixture f;
+    Window& window = f.app.createWindow(R"(
+        <Window width="320" height="120"><StackPanel><TextBox id="name" masked="true" /></StackPanel></Window>)");
+    CHECK(nameBox(window).isMasked());
+    window.setFocus(&nameBox(window));
+    SDL_SetClipboardText("before");
+    typeKey(window, SDLK_A, "a");
+    tap(window, SDLK_A, SDL_KMOD_LCTRL);
+    tap(window, SDLK_C, SDL_KMOD_LCTRL);
+    tap(window, SDLK_X, SDL_KMOD_LCTRL);
+    f.app.processEvents();
+    CHECK_EQ(text(nameBox(window)), std::string("a"));
+    char* copied = SDL_GetClipboardText();
+    CHECK_EQ(std::string(copied ? copied : ""), std::string("before"));
+    SDL_free(copied);
+    tap(window, SDLK_V, SDL_KMOD_LCTRL); // Over the selection
+    f.app.processEvents();
+    CHECK_EQ(text(nameBox(window)), std::string("before"));
+}
